@@ -29,7 +29,7 @@ export const containerSpec = ({task, apiKey, config}) => {
     const memoryMb = config.taskMemoryMb
     return {
         name: containerName(task),
-        Image: `${config.dockerRegistryHost}/openforis/task:${config.sepalVersion}`,
+        Image: config.taskImage,
         Labels: {
             [LABELS.MANAGED]: 'true',
             [LABELS.TASK_ID]: task.id,

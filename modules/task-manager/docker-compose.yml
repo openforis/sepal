@@ -19,7 +19,7 @@ services:
       MYSQL_USER: "root"
       MYSQL_PASSWORD: "${MYSQL_ROOT_PASSWORD}"
       HTTP_PORT: "80"
-      SEPAL_VERSION: "${SEPAL_VERSION:-latest}"
+      TASK_IMAGE: "${TASK_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/task:${SEPAL_VERSION:-latest}}"
       DOCKER_REGISTRY_HOST: "${DOCKER_REGISTRY_HOST:-localhost}"
       SEPAL_HOST_DATA_DIR: "${SEPAL_DATA_DIR}"
       SYSLOG_ADDRESS: "${SYSLOG_ADDRESS:-udp://172.20.128.2}"
