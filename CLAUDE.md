@@ -227,6 +227,12 @@ that list; a module missing from it will not be deployed. Each image is also tag
 inputs at the built commit, and a build whose module inputs are unchanged retags that image instead of
 rebuilding it, so deploys leave the module running.
 
+A deployed module's compose `image:` line must use
+`${<M>_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/<m>:${SEPAL_VERSION:-latest}}` so the deploy can pin
+it by digest. Modules run by `deploy-sepal-apps.yml` or `deploy-sepal-storage.yml` must also be listed in that
+playbook's `images.py env {{ version }} …` arguments (`deploy.yml` derives its list from `modules` and `images`);
+`module-images.test.sh` checks both.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution and review policy.

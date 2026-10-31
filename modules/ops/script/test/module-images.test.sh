@@ -10,6 +10,8 @@ source "$HERE/module-images.sh" || exit 1
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+PLAYBOOKS=$REPO/hosting-services/aws/sepal
+COMPOSE_DIR=$REPO/modules
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 passed=0
 
@@ -24,6 +26,34 @@ every_dockerfile_source_is_a_hash_input() {
     (( count > 0 )) || fail "no Dockerfile sources found"
     (( ${#uncovered[@]} == 0 )) || fail "Dockerfile sources missing from module_inputs" "${uncovered[@]}"
     pass "every source the published Dockerfiles read is a hash input ($count sources)"
+}
+
+every_deployed_module_is_pinned_by_its_compose_image() {
+    local module var count=0 unpinned=()
+    while read -r module; do
+        count=$((count + 1))
+        var=$(tr 'a-z-' 'A-Z_' <<< "$module")_IMAGE
+        grep -qF "image: \"\${$var:-" "$COMPOSE_DIR/$module/docker-compose.yml" 2>/dev/null ||
+            unpinned+=("modules/$module/docker-compose.yml has no image line using \${$var:-")
+    done < <(deployed_modules)
+    (( count > 0 )) || fail "no deployed modules found"
+    (( ${#unpinned[@]} == 0 )) || fail "deployed modules not digest-pinnable" "${unpinned[@]}"
+    pass "every deployed module's compose image line is pinnable ($count modules)"
+}
+
+every_module_run_by_a_playbook_has_its_digest_pinned() {
+    local playbook module unpinned=() count=0
+    for playbook in deploy-sepal-apps deploy-sepal-storage; do
+        while read -r module; do
+            count=$((count + 1))
+            grep -E "images\.py env " "$PLAYBOOKS/$playbook.yml" | grep -qE "[[:space:]]$module([[:space:]]|\$)" ||
+                unpinned+=("$playbook.yml runs $module but images.py env does not list it")
+        done < <(grep -E '^[[:space:]]*-[[:space:]]*\{[[:space:]]*role: run-module' "$PLAYBOOKS/$playbook.yml" |
+            sed -E 's/.*module: *([a-z0-9-]+).*/\1/')
+    done
+    (( count > 0 )) || fail "no run-module entries found"
+    (( ${#unpinned[@]} == 0 )) || fail "modules run without a pinned digest" "${unpinned[@]}"
+    pass "every module a playbook runs has its digest pinned ($count modules)"
 }
 
 a_change_to_a_module_changes_only_its_hash() {
@@ -103,6 +133,10 @@ hash_of() {
     (cd "$1" && source_hash "$2")
 }
 
+deployed_modules() {
+    grep -hoE 'module: *[a-z0-9-]+' "$PLAYBOOKS"/deploy*.yml | awk '{print $2}' | sort -u
+}
+
 # Prints the repo paths a module's Dockerfile reads: ADD/COPY sources from the build context, and
 # for a FROM openforis/<base>, the base module and the sources its own Dockerfile reads.
 dockerfile_sources() {
@@ -155,6 +189,8 @@ fail() {
 }
 
 every_dockerfile_source_is_a_hash_input
+every_deployed_module_is_pinned_by_its_compose_image
+every_module_run_by_a_playbook_has_its_digest_pinned
 a_change_to_a_module_changes_only_its_hash
 a_library_change_changes_every_module_that_reads_it
 the_hash_ignores_uncommitted_edits
