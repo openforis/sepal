@@ -33,7 +33,7 @@ services:
         nofile:
           soft: 65536
           hard: 65536
-    image: "${DOCKER_REGISTRY_HOST:-localhost}/openforis/email:${SEPAL_VERSION:-latest}"
+    image: "${EMAIL_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/email:${SEPAL_VERSION:-latest}}"
     container_name: email
     init: true
     environment:

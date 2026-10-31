@@ -6,7 +6,7 @@ services:
     build:
       context: ../..
       dockerfile: ./modules/user/Dockerfile
-    image: "${DOCKER_REGISTRY_HOST:-localhost}/openforis/user:${SEPAL_VERSION:-latest}"
+    image: "${USER_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/user:${SEPAL_VERSION:-latest}}"
     container_name: user
     init: true
     environment:

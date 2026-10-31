@@ -220,6 +220,18 @@
           SEPAL_VERSION={{ version }}
           SYSLOG_ADDRESS={{ syslog_address }}
 
+    - name: Resolve module image digests
+      command: python3 {{ playbook_dir }}/images.py env {{ version }} storage
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      register: module_images
+
+    - name: Creating env-images file
+      copy:
+        dest: "/etc/sepal/env.d/env-images"
+        content: "{{ module_images.stdout }}\n"
+
     - name: Assemble a single env file
       ansible.builtin.assemble:
         src: /etc/sepal/env.d

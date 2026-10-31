@@ -10,7 +10,7 @@ services:
         nofile:
           soft: 65536
           hard: 65536
-    image: "${DOCKER_REGISTRY_HOST:-localhost}/openforis/mysql-backup:${SEPAL_VERSION:-latest}"
+    image: "${MYSQL_BACKUP_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/mysql-backup:${SEPAL_VERSION:-latest}}"
     container_name: mysql-backup
     volumes:
       - "${SEPAL_BACKUP_DIR}/mysql:/backup"

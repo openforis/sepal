@@ -6,7 +6,7 @@ services:
     build:
       context: ../..
       dockerfile: ./modules/task-manager/Dockerfile
-    image: "${DOCKER_REGISTRY_HOST:-localhost}/openforis/task-manager:${SEPAL_VERSION:-latest}"
+    image: "${TASK_MANAGER_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/task-manager:${SEPAL_VERSION:-latest}}"
     container_name: task-manager
     init: true
     volumes:

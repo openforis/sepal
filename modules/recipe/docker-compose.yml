@@ -6,7 +6,7 @@ services:
     build:
       context: ../..
       dockerfile: ./modules/recipe/Dockerfile
-    image: "${DOCKER_REGISTRY_HOST:-localhost}/openforis/recipe:${SEPAL_VERSION:-latest}"
+    image: "${RECIPE_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/recipe:${SEPAL_VERSION:-latest}}"
     container_name: recipe
     init: true
     environment:
