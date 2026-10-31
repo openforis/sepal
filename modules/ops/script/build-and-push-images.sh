@@ -28,11 +28,9 @@ function publish {
     echo "reused ${MODULE} ${SOURCE_TAG}"
   else
     build "${MODULE}"
-    local IMAGE=${DOCKER_REGISTRY_HOST}/openforis/${MODULE}
-    docker tag "${IMAGE}:${SEPAL_VERSION}" "${IMAGE}:${SOURCE_TAG}"
     push "${MODULE}" "${SEPAL_VERSION}"
-    # Pushed last, so a source tag only ever names a completely pushed image
-    push "${MODULE}" "${SOURCE_TAG}"
+    # Copied last, so a source tag only ever names a completely pushed image, with the same digest
+    copy_manifest "${MODULE}" "${SEPAL_VERSION}" "${SOURCE_TAG}"
     echo "built ${MODULE} ${SOURCE_TAG}"
   fi
 }
