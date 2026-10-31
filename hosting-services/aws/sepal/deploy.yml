@@ -337,7 +337,7 @@
     - import_role: {name: aws-mount-efs}
     - import_role: {name: docker-login}
 
-    # Every release pulls a full set of images, so older ones are removed first to leave room for it. docker rmi
+    # Older images are removed before the pull to leave room for the images that changed. docker rmi
     # refuses an image a container still uses: the running release, and task containers still running the
     # release that started them, keep theirs.
     - name: Remove unused images of other releases
