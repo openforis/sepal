@@ -20,3 +20,5 @@ fi
 
 template "${DIST}/index-template.html" "${DIST}/index.html"
 template "${DIST}/404-template.html" "${DIST}/404.html"
+
+printf '{"buildNumber": "%s"}\n' "${BUILD_NUMBER}" > "${DIST}/version.json"

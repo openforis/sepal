@@ -9,7 +9,6 @@ import {clientTag, moduleTag, userTag} from './tag.js'
 const log = getLogger('websocket/downlink')
 
 const HEARTBEAT_INTERVAL_MS = 10 * 1000
-const BUILD_NUMBER = process.env.BUILD_NUMBER
 
 const initializeDownlink = ({servers, clients, wss, userStore, event$}) => {
 
@@ -161,14 +160,10 @@ const initializeDownlink = ({servers, clients, wss, userStore, event$}) => {
         }
     }
 
-    const isSameVersion = (clientVersion, serverVersion) =>
-        String(clientVersion) === String(serverVersion)
-
+    // Only GUIs older than the self-checking one report their version.
     const onVersion = (username, clientId, {buildNumber}) => {
-        if (!isSameVersion(buildNumber, BUILD_NUMBER)) {
-            log.info(`${clientTag(username, clientId)} running different version:`, buildNumber)
-            event$.next({type: CLIENT_VERSION_MISMATCH, data: {username, clientId}})
-        }
+        log.info(`${clientTag(username, clientId)} running outdated version:`, buildNumber)
+        event$.next({type: CLIENT_VERSION_MISMATCH, data: {username, clientId}})
     }
 
     const onHeartbeat = (username, clientId, hb) => {

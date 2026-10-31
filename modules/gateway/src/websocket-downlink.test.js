@@ -5,7 +5,7 @@ import {afterEach, beforeEach, describe, mock, test} from 'node:test'
 import {of, Subject} from 'rxjs'
 import {WebSocket} from 'ws'
 
-import {CLIENT_DOWN, CLIENT_UP, USER_DOWN, USER_UP} from '#sepal/event/definitions'
+import {CLIENT_DOWN, CLIENT_UP, CLIENT_VERSION_MISMATCH, USER_DOWN, USER_UP} from '#sepal/event/definitions'
 
 import {Clients} from './websocket-client.js'
 import {initializeDownlink} from './websocket-downlink.js'
@@ -62,6 +62,18 @@ describe('heartbeat', () => {
     })
 })
 
+describe('version', () => {
+    test('a client that reports its version is told it is outdated', () => {
+        const {connect, eventsOf} = aDownlink()
+        const socket = connect('alice')
+        const [{data: {clientId}}] = eventsOf(CLIENT_UP)
+
+        socket.emit('message', JSON.stringify({version: {buildNumber: '1'}}))
+
+        assert.deepEqual(eventsOf(CLIENT_VERSION_MISMATCH).map(({data}) => data), [{username: 'alice', clientId}])
+    })
+})
+
 const HEARTBEAT_INTERVAL_MS = 10 * 1000
 
 const openSockets = []
@@ -71,8 +83,9 @@ afterEach(() => openSockets.splice(0).forEach(socket => socket.emit('close')))
 const aDownlink = () => {
     const wss = new EventEmitter()
     const event$ = new Subject()
-    const events = []
-    event$.subscribe(({type}) => events.push(type))
+    const allEvents = []
+    event$.subscribe(event => allEvents.push(event))
+    const events = () => allEvents.map(({type}) => type)
     initializeDownlink({
         servers: {list: () => []},
         clients: Clients(),
@@ -86,9 +99,10 @@ const aDownlink = () => {
         wss.emit('connection', socket, null, username, 'session')
         return socket
     }
-    const userEvents = () => events.filter(type => [USER_UP, USER_DOWN].includes(type))
-    const clientEvents = () => events.filter(type => [CLIENT_UP, CLIENT_DOWN].includes(type))
-    return {connect, userEvents, clientEvents}
+    const userEvents = () => events().filter(type => [USER_UP, USER_DOWN].includes(type))
+    const clientEvents = () => events().filter(type => [CLIENT_UP, CLIENT_DOWN].includes(type))
+    const eventsOf = type => allEvents.filter(event => event.type === type)
+    return {connect, userEvents, clientEvents, eventsOf}
 }
 
 // Like ws: terminate() emits 'close' asynchronously.
