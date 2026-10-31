@@ -6,7 +6,6 @@ import {createTask, State} from './task.js'
 
 const CONFIG = {
     taskImage: 'registry.test/openforis/task@sha256:abc',
-    dockerRegistryHost: 'registry.test',
     sepalHostDataDir: '/data',
     sepalHostProjectDir: '/src/sepal',
     deployEnvironment: 'PROD',

@@ -26,7 +26,6 @@ program
     .addOption(new Option('--port <number>').env('HTTP_PORT').argParser(Number).default(80))
     .addOption(new Option('--deploy-environment <value>').env('DEPLOY_ENVIRONMENT').default('PROD'))
     .addOption(new Option('--task-image <value>').env('TASK_IMAGE').makeOptionMandatory())
-    .addOption(new Option('--docker-registry-host <value>').env('DOCKER_REGISTRY_HOST').default('localhost'))
     .addOption(new Option('--sepal-host-data-dir <value>').env('SEPAL_HOST_DATA_DIR').makeOptionMandatory())
     .addOption(new Option('--sepal-host-project-dir <value>').env('SEPAL_HOST_PROJECT_DIR'))
     .addOption(new Option('--syslog-address <value>').env('SYSLOG_ADDRESS'))
