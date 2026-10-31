@@ -172,7 +172,7 @@ function verify_images() {
                 echo "  $DOCKER_REGISTRY_HOST/$IMAGE:$BUILD_NUMBER"
             done
             echo ""
-            echo "Either the build didn't complete, or the module is missing from build-and-push-images.sh."
+            echo "Either the build didn't complete, or the module is missing from PUBLISHED_MODULES in modules/ops/script/module-images.sh."
             exit 1
         fi
         wait_for_build "$(echo $MISSING | wc -w | tr -d ' ') images missing"

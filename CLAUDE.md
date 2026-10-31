@@ -220,10 +220,12 @@ AMI's (the script refuses the AMI's own build, whose AMI the running worker laun
 build so the worker switches to it. One AMI can serve many builds, so check which one the current
 deployment resolves to before deleting old AMIs.
 
-When adding a new deployable module (or renaming an existing one), you MUST update
-`modules/ops/script/build-and-push-images.sh` to include `build <module>` and `push <module>`
-entries for it. This script builds and pushes all production Docker images; a module missing
-from it will not be deployed.
+When adding a new deployable module (or renaming an existing one), you MUST add it to
+`PUBLISHED_MODULES` in `modules/ops/script/module-images.sh`, and to `module_inputs` there if its
+Dockerfile reads anything outside `modules/<module>`. `build-and-push-images.sh` publishes every module in
+that list; a module missing from it will not be deployed. Each image is also tagged `src-<hash>` of its
+inputs at the built commit, and a build whose module inputs are unchanged retags that image instead of
+rebuilding it, so deploys leave the module running.
 
 ## Contributing
 
