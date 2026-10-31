@@ -79,6 +79,17 @@ describe('VersionCheck', () => {
         expect(notifications).toHaveLength(1)
     })
 
+    it.each([[null], [undefined], ['<html></html>']])('ignores a response of %j and still notifies on the next mismatch', response => {
+        server.response = of(response)
+        mount()
+        pass(POLL_INTERVAL_MS)
+
+        server.response = of({buildNumber: '8'})
+        pass(POLL_INTERVAL_MS)
+
+        expect(notifications).toHaveLength(1)
+    })
+
     it.each([[''], ['%VITE_BUILD_NUMBER%'], ['${BUILD_NUMBER}']])('does not poll when the running build number is %j', buildNumber => {
         window._sepal_global_ = {buildNumber}
         mount()

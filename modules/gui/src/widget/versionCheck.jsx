@@ -1,5 +1,5 @@
 import {useEffect} from 'react'
-import {catchError, EMPTY, exhaustMap, filter, first, interval} from 'rxjs'
+import {catchError, EMPTY, exhaustMap, filter, first, interval, map} from 'rxjs'
 
 import {get$} from '~/http-client'
 import {useSubscriptions} from '~/subscription'
@@ -18,9 +18,10 @@ export const VersionCheck = () => {
             addSubscriptions(
                 interval(POLL_INTERVAL_MS).pipe(
                     exhaustMap(() => get$('/version.json').pipe(
+                        map(response => response?.buildNumber),
                         catchError(() => EMPTY)
                     )),
-                    filter(({buildNumber} = {}) => isBuildNumber(buildNumber) && String(buildNumber) !== String(runningBuildNumber)),
+                    filter(buildNumber => isBuildNumber(buildNumber) && String(buildNumber) !== String(runningBuildNumber)),
                     first()
                 ).subscribe(
                     () => notify()
