@@ -32,8 +32,10 @@ containers or task state from outside it.
 
 ## Deployment
 
-- `deploy.yml` pre-pulls `openforis/task:<release>` (task-manager never pulls; `bin/deploy` verifies the image
-  is listed) and, after the modules run, removes task images of earlier releases that no container uses.
+- task-manager runs the task image given as `TASK_IMAGE`, pinned by digest in `/etc/sepal/env.d/env-images`
+  by the deploy, so a task-image change recreates task-manager. `deploy.yml` pre-pulls the images (task-manager
+  never pulls; `bin/deploy` verifies the task image is listed) after removing unused images of other releases,
+  before any module runs.
 - The `sepal-task` network and the host firewall unit `sepal-task-firewall` isolate task containers: they
   reach the gateway only.
 - Task containers log to syslog tagged `task/<username>/<taskId>`; the logger writes the lines, prefixed by the
