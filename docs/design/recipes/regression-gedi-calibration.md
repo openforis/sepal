@@ -54,15 +54,18 @@ A new module, `lib/js/ee/src/regression/gediCalibration.js`, builds the calibrat
    flag and `sensitivity >= minSensitivity`. L2B (`GEDI02_B_002_MONTHLY`) and L4A (`GEDI04_A_002_MONTHLY`) are
    joined per month on the same footprint pixels where a predictor needs them, and L4A's quality flag excludes
    leaf-off shots where `leafOnOnly` holds. Each monthly image is sampled at its footprint pixels with geometries,
-   the predictors, the shot's elevation and date as properties.
+   the predictors, the shot's elevation and date as properties. Where several months hold a shot at one pixel, the
+   most sensitive is taken. Tiles are in their own UTM zone, so shots are sampled on the grid of the tile covering the
+   sampled area's centre; one spanning zones has its other shots reprojected to it.
 2. **Pairs.** Each plot with a value is joined to the nearest shot meeting every matching rule (`ee.Join.saveBest`
    over `ee.Filter.withinDistance`): within `maxDistance`; ground elevation within `maxElevationDifference` of the
    plot's, both read from one DEM; no Hansen Global Forest Change loss at the plot between the plot's year (where
    `dateColumn` gives it) and the shot's; and, with a `forestMask`, both in forest. Plots without a match are omitted.
    Shots are sampled within `maxDistance` of the plots only, and every plot in the table calibrates, whatever the
    recipe's area.
-3. **Fit.** `reduceColumns(ee.Reducer.linearRegression({numX, numY: 1}))` over the pairs, a constant column first,
-   each predictor transformed as configured. With a `SQRT` response, predictions are clamped at zero, squared and
+3. **Fit.** Ordinary least squares over the pairs (`ee.Array.matrixSolve`), a constant column first, each predictor
+   transformed as configured. Relative heights are offset by 100 m whatever their transform, as Bullock offsets them,
+   so published coefficients apply as they stand. With a `SQRT` response, predictions are clamped at zero, squared and
    multiplied by the ratio correction factor `Σ value / Σ prediction²` over the pairs (Snowdon 1991), as Bullock and
    GEDI L4A back-transform.
 4. **Footprints.** At most `footprintCount` shots within the recipe's geometry (that of its first input image),
@@ -106,9 +109,10 @@ recomputed when the editor opens, and the exported image carries those execution
 
 - Shared: `GEDI_CALIBRATED` counts as training data with a plot table, value column and predictor, and not without;
   the plot table and forest mask are required sources; a Regression reusing one is judged for missing features.
-- EE: the matching rules, transforms and back-transform over fakes where expressions allow, and a live script
-  (`modules/gee/verify/regressionGediCalibration.mjs`) fitting a known table against GEDI and comparing coefficients,
-  standard errors and the correction factor with an OLS fit of the same pairs outside Earth Engine.
+- EE: a Regression trains on the footprints of each calibration beside its stored points, and one reusing it samples
+  them, over fakes (`modules/gee/test/ee/regression/calibratedTrainingData.test.js`). Pairing, the fit and footprint
+  values are checked live (`modules/gee/verify/regressionGediCalibration.mjs`): synthetic plots at GEDI shots, valued by
+  Bullock's model, fitted against plain-JavaScript least squares of the same pairs.
 - GUI: Apply held until diagnostics for the current draft return; a draft changed while they load; Cancel.
 
 ## Open questions
