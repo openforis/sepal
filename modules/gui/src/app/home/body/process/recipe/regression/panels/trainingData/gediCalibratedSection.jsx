@@ -12,6 +12,7 @@ import {Combo} from '~/widget/combo'
 import {Form} from '~/widget/form'
 import {FormCombo} from '~/widget/form/combo'
 import {Layout} from '~/widget/layout'
+import {Message} from '~/widget/message'
 import {NumberButtons} from '~/widget/numberButtons'
 
 import styles from './gediCalibratedSection.module.css'
@@ -20,7 +21,7 @@ import {calibrated, gediCalibrationModel, isCurrent, isSufficient} from './gediC
 
 // The editor of a GEDI_CALIBRATED data set: the field plots it calibrates with, the model it fits, and in Advanced, which
 // shots it reads and how plots pair with them. Calibrating runs the draft in Earth Engine and shows what it found; a
-// calibration already configured runs once the editor opens.
+// draft calibrates by itself once it names a plot table, value column and predictor.
 export class GediCalibratedSection extends React.Component {
     calibrate$ = new Subject()
     state = {columns: [], advanced: false}
@@ -50,6 +51,7 @@ export class GediCalibratedSection extends React.Component {
                         disabled={!isCalibrationConfigured(gediCalibrationModel(this.values()))}
                         onClick={() => this.calibrate()}/>
                 </Layout>
+                {this.renderStatus()}
                 {this.renderDiagnostics()}
             </Layout>
         )
@@ -237,6 +239,20 @@ export class GediCalibratedSection extends React.Component {
         )
     }
 
+    renderStatus() {
+        const {stream, inputs: {calibration}} = this.props
+        const {failure} = this.state
+        if (stream('GEDI_CALIBRATION').active) {
+            return null
+        } else if (failure) {
+            return <Message type='error' text={failure}/>
+        } else if (!calibration.value) {
+            return <Message type='info' text={msg('process.regression.panel.trainingData.form.gediCalibration.calibration.required')}/>
+        } else {
+            return null
+        }
+    }
+
     renderDiagnostics() {
         const {inputs: {calibration}} = this.props
         const values = this.values()
@@ -256,9 +272,11 @@ export class GediCalibratedSection extends React.Component {
         if (plotsTable.value) {
             this.loadColumns(plotsTable.value)
         }
-        if (isCalibrationConfigured(gediCalibrationModel(this.values()))) {
-            this.calibrate()
-        }
+        this.calibrateOnceConfigured()
+    }
+
+    componentDidUpdate() {
+        this.calibrateOnceConfigured()
     }
 
     componentWillUnmount() {
@@ -288,16 +306,31 @@ export class GediCalibratedSection extends React.Component {
         )
     }
 
+    // Calibrates when the draft first holds everything a calibration needs; later edits wait for Calibrate, as each
+    // calibration takes Earth Engine some seconds to minutes.
+    calibrateOnceConfigured() {
+        const configured = isCalibrationConfigured(gediCalibrationModel(this.values()))
+        if (configured && !this.configured) {
+            this.calibrate()
+        }
+        this.configured = configured
+    }
+
     // The result is kept with the draft it ran for, so a draft edited meanwhile takes none of it.
     calibrate() {
         const {stream, inputs: {calibration}} = this.props
         const values = this.values()
         this.calibrate$.next()
+        this.setState({failure: null})
         calibration.setInvalid()
         stream('GEDI_CALIBRATION',
             api.gee.gediCalibration$(gediCalibrationModel(values)).pipe(takeUntil(this.calibrate$)),
             diagnostics => calibration.set(calibrated(values, diagnostics)),
-            error => calibration.setInvalid(errorMessage(error))
+            error => {
+                const failure = errorMessage(error)
+                this.setState({failure})
+                calibration.setInvalid(failure)
+            }
         )
     }
 

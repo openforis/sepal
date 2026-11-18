@@ -118,6 +118,17 @@ describe('a GEDI calibration opened in its editor', () => {
         expect(applyEnabled()).toBe(false)
     })
 
+    it('holds Apply when calibrating fails, saying why', async () => {
+        await open([calibration()])
+
+        await editDataSet(NAME)
+        await act(async () => fake.calibrations[0].result$.error({response: {messageKey: `${FORM}.failure`}}))
+        await settled()
+
+        expect(shown()).toContain(`${FORM}.failure`)
+        expect(applyEnabled()).toBe(false)
+    })
+
     it('holds Apply once its draft is edited, until the draft is calibrated, then applies the draft as edited', async () => {
         await open([calibration()])
         await editDataSet(NAME)
