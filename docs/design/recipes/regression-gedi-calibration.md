@@ -57,20 +57,21 @@ A new module, `lib/js/ee/src/regression/gediCalibration.js`, builds the calibrat
    the predictors, the shot's elevation and date as properties. Where several months hold a shot at one pixel, the
    most sensitive is taken. Tiles are in their own UTM zone, so shots are sampled on the grid of the tile covering the
    sampled area's centre; one spanning zones has its other shots reprojected to it.
-2. **Pairs.** Each plot with a value is joined to the nearest shot meeting every matching rule (`ee.Join.saveBest`
-   over `ee.Filter.withinDistance`): within `maxDistance`; ground elevation within `maxElevationDifference` of the
+2. **Pairs.** Each plot with a value samples the shots within its own reach and is paired with the nearest meeting
+   every matching rule: within `maxDistance`; ground elevation within `maxElevationDifference` of the
    plot's, both read from one DEM; no Hansen Global Forest Change loss at the plot between the plot's year (where
    `dateColumn` gives it) and the shot's; and, with a `forestMask`, both in forest. Plots without a match are omitted.
-   Shots are sampled within `maxDistance` of the plots only, and every plot in the table calibrates, whatever the
-   recipe's area.
-3. **Fit.** Ordinary least squares over the pairs (`ee.Array.matrixSolve`), a constant column first, each predictor
+   Every plot in the table calibrates, whatever the recipe's area. Sampling shots over the plots' whole extent instead
+   does not finish for a national inventory.
+3. **Fit.** Ordinary least squares over the pairs (`ee.Array.matrixSolve`), read once into one array that every
+   statistic, fold and correlation is computed of, a constant column first, each predictor
    transformed as configured. Relative heights are offset by 100 m whatever their transform, as Bullock offsets them,
    so published coefficients apply as they stand. With a `SQRT` response, predictions are clamped at zero, squared and
    multiplied by the ratio correction factor `Σ value / Σ prediction²` over the pairs (Snowdon 1991), as Bullock and
    GEDI L4A back-transform.
 4. **Footprints.** At most `footprintCount` shots within the recipe's geometry (that of its first input image),
-   filtered as in step 1, sampled across the months and limited by a seeded random column, each given the calibrated
-   prediction as `value`.
+   filtered as in step 1: a cluster sample, all shots within 2.5 km of randomly placed centres, drawn at random down
+   to the count, each given the calibrated prediction as `value`. Fewer where clusters hold fewer shots.
 
 `classify` in `regression.js` takes these as further reference points: `getTrainingData$` samples them over the
 recipe's own inputs like stored points, and `getSamples$` includes them, so a Regression reusing this one trains on
@@ -125,5 +126,8 @@ evaluated with the image, so they must be set on the export path only, not on ev
   product in Earth Engine, and required plot and shot in the same patch of the national forest mask. The proposal
   approximates them with Hansen loss and an optional mask both must fall in; same-patch matching is deferred.
 - Bullock added ten zero-biomass plots in disturbed forest to the calibration; such plots belong in the user's table.
-- Footprint sampling is uniform over the area; stratifying by a land cover map may suit sparse forest better, and
-  Pascual et al. restricted prediction to a forest extent.
+- Footprint sampling is a cluster sample over the area; stratifying by a land cover map may suit sparse forest better,
+  and Pascual et al. restricted prediction to a forest extent.
+- Footprints are predicted however far their metrics lie outside the plots': on synthetic Paraguay plots, a tall
+  canopy footprint was predicted at about 1000 Mg/ha. GEDI L4A flags such predictions (`predictor_limit_flag`); the
+  calibration could leave them out, or clamp them to the range the plots cover.

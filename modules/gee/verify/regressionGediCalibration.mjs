@@ -38,7 +38,7 @@ const OTHER_SHOTS = 0.02
 const BOUNDS = [-60.8, -22.4, -60.2, -21.8]
 const MONTH = {fromDate: '2020-11-01', toDate: '2020-12-01'}
 const PLOT_COUNT = 80
-const FOOTPRINT_COUNT = 50
+const FOOTPRINT_COUNT = 500
 const BULLOCK = {constant: -64.32, rh5: -0.82, rh45: 6.45, rh91: 8.40}
 const NOISE = 1
 
