@@ -1,6 +1,7 @@
 import PropTypes from 'prop-types'
 import React from 'react'
 
+import {GEDI_CALIBRATED} from '#sepal/recipe/regression/gediCalibration'
 import {msg} from '~/translate'
 import {Form} from '~/widget/form'
 
@@ -23,6 +24,11 @@ export class SectionSelection extends React.Component {
                 value: 'RECIPE',
                 label: msg('process.classification.panel.trainingData.type.RECIPE.label'),
                 tooltip: msg('process.classification.panel.trainingData.type.RECIPE.tooltip'),
+            },
+            {
+                value: GEDI_CALIBRATED,
+                label: msg('process.regression.panel.trainingData.type.GEDI_CALIBRATED.label'),
+                tooltip: msg('process.regression.panel.trainingData.type.GEDI_CALIBRATED.tooltip'),
             }
         ]
         return (

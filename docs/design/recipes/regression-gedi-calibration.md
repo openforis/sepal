@@ -77,9 +77,9 @@ recipe's own inputs like stored points, and `getSamples$` includes them, so a Re
 them too. Execution filters only data sets storing `referenceData` into the stored points.
 
 Diagnostics of the fit - pairs, coefficients with standard errors and t-values, correction factor, R², RMSE and
-10-fold cross-validated RMSE of the back-transformed predictions, and predictor pairs correlated above 0.9 - are set
-as properties of the exported image (`calibration_<dataSetId>_*`), so a retrieved map records the model behind it.
-Fewer pairs than `numX + 2` fails the image with an error naming the data set; nothing runs on an under-determined
+10-fold cross-validated RMSE of the back-transformed predictions, and the correlation of each pair of predictors - are
+to be set as properties of the exported image (`calibration_<dataSetId>_*`), so a retrieved map records the model
+behind it (see Editor). Fewer pairs than `numX + 2` fails the image with an error naming the data set; nothing runs on an under-determined
 fit.
 
 ## Readiness
@@ -99,11 +99,15 @@ execution fails as above.
 
 `SectionSelection` offers the type; `gediCalibratedSection.jsx` holds the plot table and value/date columns (loaded as
 `EETableSection` loads them), the GEDI date range and predictors with their transforms, and an Advanced section for
-shot filters and matching rules. A new gee endpoint runs steps 1-3 for the draft and returns the diagnostics, which
-the section shows next to the settings that produced them, flagging collinear predictors and coefficients not
-significant at 0.05 as Bullock screens them. Apply is held until a calibration with enough pairs has returned for the
-current draft; a draft changed while one runs takes none of its result. Diagnostics are not saved: they are
-recomputed when the editor opens, and the exported image carries those execution used.
+shot filters, matching rules and the footprint count. **Calibrate** runs steps 1-3 for the draft through
+`POST /api/gee/regression/gediCalibration` (`modules/gee/src/jobs/ee/regression/gediCalibration.js`), and the section
+shows the diagnostics, flagging collinear predictors and coefficients with |t| below 2 as Bullock screens them. A
+calibration already configured is calibrated once its editor opens. Apply is held until a calibration with enough
+pairs has returned for the current draft - the footprint count aside, which the fit does not depend on; a draft
+changed meanwhile shows the calibration as stale and takes none of it. Diagnostics are not saved.
+
+Not built yet: the exported image does not carry the calibration's diagnostics as properties. Image properties are
+evaluated with the image, so they must be set on the export path only, not on every map tile request.
 
 ## Verification
 

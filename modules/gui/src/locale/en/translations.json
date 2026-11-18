@@ -2953,10 +2953,105 @@
       },
       "create": "Regression",
       "description": "Create a regression from SEPAL or Google Earth Engine imagery.",
+      "gediCalibration": {
+        "invalid": "The calibration settings are incomplete or invalid.",
+        "tooFewPairs": "GEDI calibration ''{name}'' paired {pairs} plots with a shot, too few to fit its model. Add plots, widen the matching rules or reduce the predictors."
+      },
       "panel": {
         "trainingData": {
           "missing": "Add a training data set.",
+          "invalidCalibration": "Some calibration settings cannot be used. Open the data set to correct them.",
           "form": {
+            "gediCalibration": {
+              "calibrate": {
+                "label": "Calibrate",
+                "tooltip": "Pair the field plots with GEDI shots and fit the model in Earth Engine",
+                "failed": "Failed to calibrate"
+              },
+              "calibration": {
+                "required": "Calibrate the current settings, with enough plots paired, before applying"
+              },
+              "diagnostics": {
+                "coefficient": "Coefficient",
+                "collinear": "{first} and {second} are correlated ({correlation}). Consider dropping one of them.",
+                "constant": "Constant",
+                "insignificant": "Some coefficients are not significant (|t| < 2). Consider dropping those predictors.",
+                "pairs": "{pairs} plots paired with a GEDI shot",
+                "stale": "The settings have changed since this calibration. Calibrate again.",
+                "standardError": "Std. error",
+                "summary": "{pairs} pairs · R² {r2} · RMSE {rmse} · CV-RMSE {cvRmse} · correction factor {correctionFactor}",
+                "tooFewPairs": "Only {pairs} plots paired with a GEDI shot, too few to fit the model."
+              },
+              "footprintCount": {
+                "label": "Footprints",
+                "tooltip": "The maximum number of calibrated GEDI footprints the regression trains on"
+              },
+              "forestMask": {
+                "label": "Forest mask",
+                "placeholder": "Select an image...",
+                "tooltip": "Optional. Plots and shots must both be in forest, where the first band of this image is above zero"
+              },
+              "fromDate": {
+                "label": "GEDI from",
+                "tooltip": "The first date of GEDI shots to read"
+              },
+              "leafOnOnly": {
+                "label": "Leaf-on only",
+                "tooltip": "Read only shots acquired in leaf-on conditions"
+              },
+              "maxDistance": {
+                "label": "Max distance (m)",
+                "tooltip": "How far from a plot's centre its paired shot may be"
+              },
+              "maxElevationDifference": {
+                "label": "Max elevation difference (m)",
+                "tooltip": "How much the ground elevation at a plot and its paired shot may differ. Leave empty to ignore elevation"
+              },
+              "minSensitivity": {
+                "label": "Min sensitivity",
+                "tooltip": "The lowest beam sensitivity of a shot to read, between 0 and 1"
+              },
+              "plotsDateColumn": {
+                "label": "Date column",
+                "placeholder": "Optional...",
+                "tooltip": "Optional. The year or date each plot was measured, to exclude forest loss between the plot and its shot"
+              },
+              "plotsTable": {
+                "label": "Field plots",
+                "placeholder": "Select a table of field plots...",
+                "required": "Select a table of field plots",
+                "tooltip": "An Earth Engine table of field plots, such as a national forest inventory"
+              },
+              "plotsValueColumn": {
+                "label": "Value column",
+                "placeholder": "Select column...",
+                "required": "Select the column holding the plots' values",
+                "tooltip": "The column holding each plot's value, such as above-ground biomass density"
+              },
+              "predictors": {
+                "add": "Add predictor",
+                "label": "Predictors",
+                "remove": "Remove predictor",
+                "required": "Add at least one predictor"
+              },
+              "response": {
+                "label": "Plot value transform",
+                "tooltip": "How plot values are transformed before fitting. Predictions are transformed back and corrected for bias"
+              },
+              "toDate": {
+                "label": "GEDI to",
+                "tooltip": "The last date of GEDI shots to read. Leave empty to read all"
+              },
+              "transform": {
+                "LOG": "Log",
+                "NONE": "None",
+                "SQRT": "Sqrt"
+              },
+              "undisturbed": {
+                "label": "Exclude forest loss",
+                "tooltip": "Exclude a shot where Hansen Global Forest Change records loss at the plot or shot between the plot's year and the shot's"
+              }
+            },
             "eeTable": {
               "valueColumn": {
                 "label": "Value column",
@@ -2996,6 +3091,11 @@
               "label": "Saved SEPAL recipe",
               "tooltip": "Use training data from a saved SEPAL recipe",
               "title": "SEPAL Recipe"
+            },
+            "GEDI_CALIBRATED": {
+              "label": "GEDI calibrated with field plots",
+              "tooltip": "Train on GEDI footprints valued by a model fitted to field plots, such as a national forest inventory",
+              "title": "GEDI calibration"
             }
           }
         }

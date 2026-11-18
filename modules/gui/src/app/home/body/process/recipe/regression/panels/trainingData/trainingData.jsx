@@ -160,8 +160,7 @@ class _TrainingData extends React.Component {
         const csv = [
             ['XCoordinate,YCoordinate,value'],
             dataSets
-                .map(({referenceData}) => referenceData)
-                .flat()
+                .flatMap(({referenceData = []}) => referenceData)
                 .map(point => `${point.x},${point.y},${point.value}`)
         ].flat().join('\n')
         const filename = `${title}_reference_data.csv`

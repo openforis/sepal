@@ -1,5 +1,6 @@
 import _ from 'lodash'
 
+import {INVALID_GEDI_CALIBRATION} from '#sepal/recipe/regression/gediCalibration'
 import {AMBIGUOUS_TRAINING_FEATURES, INSUFFICIENT_TRAINING_SAMPLES, MISSING_TRAINING_FEATURES, NO_TRAINING_DATA} from '#sepal/recipe/trainingData'
 import {TRAINING_DATA_SOURCE} from '#sepal/recipe/type/classification'
 import {IMAGE_OUTPUT} from '~/app/home/body/process/recipe/outputs/recipeOutput'
@@ -87,7 +88,24 @@ export const classificationTrainingDataRequirements = [
     }
 ]
 
-export const regressionTrainingDataRequirements = trainingDataRequirements('process.regression.panel.trainingData.missing')
+// Regression's, whose GEDI calibrations can hold settings execution cannot use, said at the data set holding them.
+export const regressionTrainingDataRequirements = [
+    ...trainingDataRequirements('process.regression.panel.trainingData.missing'),
+    {
+        id: INVALID_GEDI_CALIBRATION,
+        section: TRAINING_DATA,
+        requirement: {
+            id: INVALID_GEDI_CALIBRATION,
+            describe: () => ({message: msg('process.regression.panel.trainingData.invalidCalibration'), details: []})
+        },
+        summary: () => msg('process.regression.panel.trainingData.invalidCalibration'),
+        outputDiagnostics: {
+            codes: [INVALID_GEDI_CALIBRATION],
+            itemOf: ({path}, recipe) => dataSetItem(recipe, path)
+        },
+        operations: [IMAGE_OUTPUT]
+    }
+]
 
 function trainingDataRequirements(missing) {
     return [{

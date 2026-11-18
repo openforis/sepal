@@ -1,5 +1,7 @@
+import _ from 'lodash'
 import React from 'react'
 
+import {GEDI_CALIBRATED} from '#sepal/recipe/regression/gediCalibration'
 import {RecipeFormPanel, recipeFormPanel} from '~/app/home/body/process/recipeFormPanel'
 import {compose} from '~/compose'
 import {selectFrom} from '~/stateUtils'
@@ -8,6 +10,8 @@ import {Form} from '~/widget/form'
 import {PanelSections} from '~/widget/panelSections'
 
 import {EETableSection} from './eeTableSection'
+import {GediCalibratedSection} from './gediCalibratedSection'
+import {gediCalibrationFields, gediCalibrationModel, gediCalibrationValues} from './gediCalibrationForm'
 import {RecipeSection} from './recipeSection'
 import {SampleImageSection} from './sampleImageSection'
 import {SectionSelection} from './sectionSelection'
@@ -46,13 +50,17 @@ const fields = {
         .notBlank('process.classification.panel.trainingData.form.sampleClassification.sampleScale.required'),
 
     valueColumn: new Form.Field()
-        .skip((value, {type}) => type === 'RECIPE')
+        .skip((value, {type}) => [RECIPE, GEDI_CALIBRATED].includes(type))
         .notBlank('process.classification.panel.trainingData.form.class.valueColumn.required'),
 
     referenceData: new Form.Field()
-        .skip((value, {type}) => type === 'RECIPE')
-        .notEmpty('process.classification.panel.trainingData.form.referenceData.required')
+        .skip((value, {type}) => [RECIPE, GEDI_CALIBRATED].includes(type))
+        .notEmpty('process.classification.panel.trainingData.form.referenceData.required'),
+
+    ...gediCalibrationFields
 }
+
+const RECIPE = 'RECIPE'
 
 const mapRecipeToProps = recipe => ({
     recipeId: recipe.id
@@ -103,6 +111,13 @@ class _TrainingDataSet extends React.Component {
                 tooltip: msg('process.classification.panel.trainingData.type.RECIPE.tooltip'),
                 title: msg('process.classification.panel.trainingData.type.RECIPE.title'),
                 component: <RecipeSection ${...this.props}/>
+            },
+            {
+                value: GEDI_CALIBRATED,
+                label: msg('process.regression.panel.trainingData.type.GEDI_CALIBRATED.label'),
+                tooltip: msg('process.regression.panel.trainingData.type.GEDI_CALIBRATED.tooltip'),
+                title: msg('process.regression.panel.trainingData.type.GEDI_CALIBRATED.title'),
+                component: <GediCalibratedSection ${...this.props}/>
             }
         ]
     }
@@ -166,13 +181,17 @@ const modelToValues = model => {
         valueMapping: model.valueMapping || {},
         columnMapping: model.columnMapping,
         customMapping: model.customMapping,
-        defaultValue: model.defaultValue
+        defaultValue: model.defaultValue,
+        ...gediCalibrationValues(model.type === GEDI_CALIBRATED ? model : {})
     }
 }
 
 const valuesToModel = values => {
+    if (values.type === GEDI_CALIBRATED) {
+        return gediCalibrationModel(values)
+    }
     return {
-        ...values,
+        ..._.omit(values, Object.keys(gediCalibrationFields)),
         referenceData: values.referenceData
     }
 }
