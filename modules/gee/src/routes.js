@@ -25,6 +25,7 @@ import sampleImage$ from '#gee/jobs/ee/image/sample'
 import sceneAreas$ from '#gee/jobs/ee/image/sceneAreas'
 import loadLandTrendrSegments$ from '#gee/jobs/ee/landTrendr/loadSegments'
 import projects$ from '#gee/jobs/ee/projects'
+import gediCalibration$ from '#gee/jobs/ee/regression/gediCalibration'
 import areaPerStratum$ from '#gee/jobs/ee/samplingDesign/areaPerStratum'
 import probabilityPerStratum$ from '#gee/jobs/ee/samplingDesign/probabilityPerStratum'
 import tableColumns$ from '#gee/jobs/ee/table/columns'
@@ -84,6 +85,7 @@ export default router =>
         .post('/landTrendr/loadSegments', stream(ctx => loadLandTrendrSegments$(ctx)))
         .post('/timeSeries/loadObservations', stream(ctx => loadTimeSeriesbservations$(ctx)))
         .post('/nextReferenceDataPoints', stream(ctx => nextReferenceDataPoints$(ctx)))
+        .post('/regression/gediCalibration', stream(ctx => gediCalibration$(ctx)))
         .get('/table/rows', stream(ctx => tableRows$(ctx)))
         .get('/table/columns', stream(ctx => tableColumns$(ctx)))
         .get('/table/columnValues', stream(ctx => tableColumnValues$(ctx)))
