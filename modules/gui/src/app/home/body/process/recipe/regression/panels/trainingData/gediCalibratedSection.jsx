@@ -1,3 +1,4 @@
+import _ from 'lodash'
 import moment from 'moment'
 import PropTypes from 'prop-types'
 import React from 'react'
@@ -17,7 +18,7 @@ import {NumberButtons} from '~/widget/numberButtons'
 
 import styles from './gediCalibratedSection.module.css'
 import {GediCalibrationDiagnostics} from './gediCalibrationDiagnostics'
-import {calibrated, gediCalibrationModel, isCurrent, isSufficient} from './gediCalibrationForm'
+import {calibrated, gediCalibrationModel, gediCalibrationValues, isCurrent, isSufficient} from './gediCalibrationForm'
 
 // The editor of a GEDI_CALIBRATED data set: the field plots it calibrates with, the model it fits, and in Advanced, which
 // shots it reads and how plots pair with them. Calibrating runs the draft in Earth Engine and shows what it found; a
@@ -269,6 +270,7 @@ export class GediCalibratedSection extends React.Component {
 
     componentDidMount() {
         const {inputs: {plotsTable}} = this.props
+        this.setDefaults()
         if (plotsTable.value) {
             this.loadColumns(plotsTable.value)
         }
@@ -304,6 +306,18 @@ export class GediCalibratedSection extends React.Component {
             columns => this.setState({columns}),
             error => plotsTable.setInvalid(errorMessage(error))
         )
+    }
+
+    // A new data set has no model to take values from, so it starts from Bullock's settings. A saved one always holds
+    // predictors.
+    setDefaults() {
+        const {inputs} = this.props
+        if (!_.isEmpty(inputs.predictors.value)) {
+            return
+        }
+        Object.entries(gediCalibrationValues({}))
+            .filter(([_name, value]) => value !== undefined && value !== null)
+            .forEach(([name, value]) => inputs[name].set(value))
     }
 
     // Calibrates when the draft first holds everything a calibration needs; later edits wait for Calibrate, as each

@@ -96,6 +96,17 @@ afterEach(async () => {
     container?.remove()
 })
 
+describe('a new GEDI calibration', () => {
+    it('starts from Bullock et al.\'s settings', async () => {
+        await open([])
+
+        await click(button('button.add'))
+        await click(button('process.regression.panel.trainingData.type.GEDI_CALIBRATED.label'))
+
+        expect(predictorBands()).toEqual(['rh5', 'rh45', 'rh91'])
+    })
+})
+
 describe('a GEDI calibration opened in its editor', () => {
     it('is calibrated as configured, and can be applied once enough plots pair', async () => {
         await open([calibration()])
@@ -314,6 +325,11 @@ const sectionProblems = () =>
     sourceProblemsOfState(store.getState(), REGRESSION, id => runtime.evidenceOwnerOf(id), Date.now(), key => runtime.heldFor(key))
 
 const shown = () => document.body.textContent
+
+// A combo shows its selected option as its placeholder.
+const predictorBands = () => [...document.querySelectorAll('input')]
+    .map(input => input.placeholder)
+    .filter(value => /^rh\d+$/.test(value))
 
 const applyEnabled = () => button('button.apply')?.disabled === false
 
