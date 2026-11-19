@@ -220,6 +220,14 @@ export default {
             }
         }),
 
+    gediFootprints$: (dataSet, image) =>
+        postJson$('/api/gee/regression/gediFootprints', {
+            body: {dataSet, image},
+            retry: {
+                maxRetries: 0
+            }
+        }),
+
     nextReferenceDataPoints$: recipe =>
         postJson$('/api/gee/nextReferenceDataPoints', {
             body: recipe,

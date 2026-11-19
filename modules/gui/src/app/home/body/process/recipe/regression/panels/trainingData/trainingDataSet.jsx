@@ -63,7 +63,8 @@ const fields = {
 const RECIPE = 'RECIPE'
 
 const mapRecipeToProps = recipe => ({
-    recipeId: recipe.id
+    recipeId: recipe.id,
+    inputImage: recipe.model.inputImagery?.images?.[0]
 })
 
 class _TrainingDataSet extends React.Component {

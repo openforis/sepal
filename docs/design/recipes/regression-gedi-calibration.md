@@ -4,8 +4,8 @@ Proposal. A Regression training data set whose points are GEDI footprints, value
 field plots, following Bullock et al. 2023 (Environ. Res. Lett. 18 085001,
 [doi:10.1088/1748-9326/acdf03](https://doi.org/10.1088/1748-9326/acdf03)): pair each plot with the nearest suitable
 GEDI shot, fit plot biomass to the shots' height metrics by ordinary least squares as the GEDI L4A models are fitted,
-and predict every footprint with that model. The Regression then trains its wall-to-wall model on the calibrated
-footprints like any other points. Pascual et al. 2025 (J. Environ. Manage. 375 124313) compare this nearest-shot
+and predict every footprint with that model. The editor stores the calibrated footprints as the data set's points, and
+the Regression trains its wall-to-wall model on them like any other points. Pascual et al. 2025 (J. Environ. Manage. 375 124313) compare this nearest-shot
 pairing with alternatives in Spain. Current Regression behavior is in
 [docs/recipes/regression.md](../../recipes/regression.md).
 
@@ -38,17 +38,20 @@ A data set of type `GEDI_CALIBRATED` in `trainingData.dataSets`:
             {band: 'rh91', transform: 'SQRT'}
         ]
     },
-    footprintCount: 5000                                // footprints the Regression trains on, at most
+    footprintCount: 5000,                               // footprints the Regression trains on, at most
+    referenceData: [{x, y, value}]                      // the footprints, valued when the data set was applied
 }
 ```
 
-The defaults are Bullock's pairing rules and selected model form. It stores no `referenceData`: like a `RECIPE` data
-set, its points are produced when the recipe runs. GEDI is a fixed public collection, so the only source it adds is the
-plot table, read at execution - unlike an `EE_TABLE` data set, whose rows are copied when it is applied.
+The defaults are Bullock's pairing rules and selected model form. Like an `EE_TABLE` data set, whose rows are copied
+when it is applied, its points are stored: execution reads neither GEDI nor the plot table, which it declares no
+source for. Training on footprints valued as the recipe runs does not work: Earth Engine trains a classifier as its map
+is created, and pairing, fitting and valuing national footprints within that request took longer than its 5-minute
+limit, while training on 5000 stored points created the map in under a minute.
 
-## Execution
+## Calibration
 
-A new module, `lib/js/ee/src/regression/gediCalibration.js`, builds the calibrated footprints for one data set:
+`lib/js/ee/src/regression/gediCalibration.js` calibrates one data set and values its footprints:
 
 1. **Shots.** `LARSE/GEDI/GEDI02_A_002_MONTHLY` within the date range, masked to the L2A quality flag, the degrade
    flag and `sensitivity >= minSensitivity`. L2B (`GEDI02_B_002_MONTHLY`) and L4A (`GEDI04_A_002_MONTHLY`) are
@@ -69,32 +72,20 @@ A new module, `lib/js/ee/src/regression/gediCalibration.js`, builds the calibrat
    so published coefficients apply as they stand. With a `SQRT` response, predictions are clamped at zero, squared and
    multiplied by the ratio correction factor `Σ value / Σ prediction²` over the pairs (Snowdon 1991), as Bullock and
    GEDI L4A back-transform.
-4. **Footprints.** At most `footprintCount` shots within the recipe's geometry (that of its first input image),
+4. **Footprints.** At most `footprintCount` shots within the Regression's first input image's geometry,
    filtered as in step 1: a cluster sample, all shots within 2.5 km of randomly placed centres, drawn at random down
    to the count, each given the calibrated prediction as `value`. Fewer where clusters hold fewer shots.
 
-`classify` in `regression.js` takes these as further reference points: `getTrainingData$` samples them over the
-recipe's own inputs like stored points, and `getSamples$` includes them, so a Regression reusing this one trains on
-them too. Execution filters only data sets storing `referenceData` into the stored points.
+Diagnostics of the fit are pairs, coefficients with standard errors and t-values, correction factor, R², RMSE and
+10-fold cross-validated RMSE of the back-transformed predictions, and the correlation of each pair of predictors.
+Valuing footprints with fewer pairs than `numX + 2` fails with an error naming the data set; nothing is valued with an
+under-determined fit.
 
-Diagnostics of the fit - pairs, coefficients with standard errors and t-values, correction factor, R², RMSE and
-10-fold cross-validated RMSE of the back-transformed predictions, and the correlation of each pair of predictors - are
-to be set as properties of the exported image (`calibration_<dataSetId>_*`), so a retrieved map records the model
-behind it (see Editor). Fewer pairs than `numX + 2` fails the image with an error naming the data set; nothing runs on an under-determined
-fit.
+## Execution and readiness
 
-## Readiness
-
-`trainingData.js` treats every non-`RECIPE` data set as stored points. A `GEDI_CALIBRATED` data set instead counts as
-training data when it names a plot table, a value column and at least one predictor: `noTrainingData` no longer holds
-for it, and `samplingRecords` counts its recipe as one sampling points, so `MISSING_TRAINING_FEATURES` judges a
-Regression reusing it. It holds no classes, so Classification's sample-count needs never see it; the type is offered
-only by Regression.
-
-`regression.js` (shared) declares its plot table, and its forest mask where one is given, as sources in the
-`TRAINING_DATA_SOURCE` role, read at execution like an asset: a missing or inaccessible one refuses the layer and
-Retrieve. Whether enough plots pair with shots is not known from the configuration; the editor shows it, and
-execution fails as above.
+Execution and readiness see stored points only: `regression.js` trains on the data set's `referenceData` as it does an
+`EE_TABLE`'s, and `trainingData.js` counts it as training data while it stores a point. The type is offered only by
+Regression.
 
 ## Editor
 
@@ -102,23 +93,28 @@ execution fails as above.
 `EETableSection` loads them), the GEDI date range and predictors with their transforms, and an Advanced section for
 shot filters, matching rules and the footprint count. **Calibrate** runs steps 1-3 for the draft through
 `POST /api/gee/regression/gediCalibration` (`modules/gee/src/jobs/ee/regression/gediCalibration.js`), and the section
-shows the diagnostics, flagging collinear predictors and coefficients with |t| below 2 as Bullock screens them. A
-calibration already configured is calibrated once its editor opens. Apply is held until a calibration with enough
-pairs has returned for the current draft - the footprint count aside, which the fit does not depend on; a draft
-changed meanwhile shows the calibration as stale and takes none of it. Diagnostics are not saved.
+shows the diagnostics, flagging collinear predictors and coefficients with |t| below 2 as Bullock screens them. A draft
+calibrates by itself once it names a plot table, value column and predictor, and on opening. Once a calibration of the
+draft pairs enough plots, the editor values its footprints within the Regression's first input image through
+`POST /api/gee/regression/gediFootprints` (`gediFootprints.js`), once for each draft, the footprint count included.
+Apply is held until footprints valued for the draft as edited have returned, and stores them; a saved data set opens
+with its own, so applying it unchanged values none again. A draft changed meanwhile takes none of either. Diagnostics
+are not saved.
 
-Not built yet: the exported image does not carry the calibration's diagnostics as properties. Image properties are
-evaluated with the image, so they must be set on the export path only, not on every map tile request.
+The footprints are taken within the input imagery as it was when the data set was applied: a Regression whose input
+area changes afterwards keeps training on them until the data set is applied again.
+
+Not built yet: the stored data set does not record the calibration's diagnostics, nor does an exported image carry
+them.
 
 ## Verification
 
-- Shared: `GEDI_CALIBRATED` counts as training data with a plot table, value column and predictor, and not without;
-  the plot table and forest mask are required sources; a Regression reusing one is judged for missing features.
-- EE: a Regression trains on the footprints of each calibration beside its stored points, and one reusing it samples
-  them, over fakes (`modules/gee/test/ee/regression/calibratedTrainingData.test.js`). Pairing, the fit and footprint
-  values are checked live (`modules/gee/verify/regressionGediCalibration.mjs`): synthetic plots at GEDI shots, valued by
-  Bullock's model, fitted against plain-JavaScript least squares of the same pairs.
-- GUI: Apply held until diagnostics for the current draft return; a draft changed while they load; Cancel.
+- EE: pairing, the fit and footprint values are checked live (`modules/gee/verify/regressionGediCalibration.mjs`):
+  synthetic plots at GEDI shots, valued by Bullock's model, fitted against plain-JavaScript least squares of the same
+  pairs.
+- GUI: footprints valued for a calibrated draft within the first input image and applied; Apply held on too few pairs,
+  failures and a draft changed while a calibration loads; a saved data set applied without valuing again; Cancel; a
+  Regression storing no footprints cannot run.
 
 ## Open questions
 

@@ -2960,7 +2960,6 @@
       "panel": {
         "trainingData": {
           "missing": "Add a training data set.",
-          "invalidCalibration": "Some calibration settings cannot be used. Open the data set to correct them.",
           "form": {
             "gediCalibration": {
               "calibrate": {
@@ -2985,6 +2984,14 @@
               "footprintCount": {
                 "label": "Footprints",
                 "tooltip": "The maximum number of calibrated GEDI footprints the regression trains on"
+              },
+              "footprints": {
+                "busy": "Valuing up to {count} GEDI footprints within the input imagery. This can take a few minutes.",
+                "count": "{count} GEDI footprints valued within the input imagery. Re-apply this data set after changing the input imagery's area.",
+                "failed": "Failed to value the GEDI footprints",
+                "noInputImage": "Add an input image first: footprints are taken within its area.",
+                "none": "No GEDI footprints found within the input imagery.",
+                "required": "Wait for the GEDI footprints to be valued before applying"
               },
               "forestMask": {
                 "label": "Forest mask",

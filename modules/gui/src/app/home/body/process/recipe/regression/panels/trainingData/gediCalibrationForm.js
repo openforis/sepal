@@ -1,10 +1,11 @@
 import {DEFAULT_GEDI_CALIBRATION, GEDI_CALIBRATED} from '#sepal/recipe/regression/gediCalibration'
 import {Form} from '~/widget/form'
 
-// The GEDI_CALIBRATED data set (#sepal/recipe/regression/gediCalibration) as its editor holds it: flat fields, and the
-// calibration last run for the draft (`calibration`, {draft, diagnostics}), which Apply waits for. A calibration is
-// current while the draft it ran for is the one edited: the footprint count is not part of it, as the fit does not
-// depend on it.
+// The GEDI_CALIBRATED data set (#sepal/recipe/regression/gediCalibration) as its editor holds it: flat fields, the
+// calibration last run for the draft (`calibration`, {draft, diagnostics}), and the footprints valued with it
+// (`footprints`, {draft, referenceData}), which Apply waits for and stores as the data set's points. A calibration is
+// current while the draft it ran for is the one edited, the footprint count aside, as the fit does not depend on it;
+// footprints are current while their draft, footprint count included, is.
 
 const isCalibration = (_value, {type}) => type !== GEDI_CALIBRATED
 
@@ -49,17 +50,18 @@ export const gediCalibrationFields = {
     footprintCount: number()
         .int()
         .min(1),
-    calibration: new Form.Field()
+    calibration: new Form.Field(),
+    footprints: new Form.Field()
         .skip(isCalibration)
         .predicate(
-            (calibration, values) => isCurrent(calibration, values) && isSufficient(calibration, values),
-            'process.regression.panel.trainingData.form.gediCalibration.calibration.required'
+            (footprints, values) => hasFootprints(footprints, values),
+            'process.regression.panel.trainingData.form.gediCalibration.footprints.required'
         )
 }
 
 export const gediCalibrationValues = model => {
-    const {plots = {}, gedi, matching, model: fit, footprintCount} = {...DEFAULT_GEDI_CALIBRATION, ...model}
-    return {
+    const {plots = {}, gedi, matching, model: fit, footprintCount, referenceData} = {...DEFAULT_GEDI_CALIBRATION, ...model}
+    const values = {
         plotsTable: plots.eeTable,
         plotsValueColumn: plots.valueColumn,
         plotsDateColumn: plots.dateColumn || null,
@@ -76,9 +78,19 @@ export const gediCalibrationValues = model => {
         footprintCount,
         calibration: null
     }
+    return {
+        ...values,
+        footprints: referenceData?.length ? valuedFootprints(values, referenceData) : null
+    }
 }
 
 export const gediCalibrationModel = values => ({
+    ...gediCalibrationDraft(values),
+    referenceData: hasFootprints(values.footprints, values) ? values.footprints.referenceData : []
+})
+
+// The data set as edited, without the footprints valued for it: what calibrating and valuing footprints take.
+export const gediCalibrationDraft = values => ({
     dataSetId: values.dataSetId,
     name: values.name,
     type: GEDI_CALIBRATED,
@@ -94,6 +106,17 @@ export const isSufficient = (calibration, values) =>
     calibration?.diagnostics?.pairs >= (values.predictors?.length || 0) + 3
 
 export const calibrated = (values, diagnostics) => ({draft: draftOf(values), diagnostics})
+
+export const isCurrentFootprints = (footprints, values) =>
+    Boolean(footprints) && footprints.draft === footprintsDraftOf(values)
+
+export const hasFootprints = (footprints, values) =>
+    isCurrentFootprints(footprints, values) && footprints.referenceData.length > 0
+
+export const valuedFootprints = (values, referenceData) => ({draft: footprintsDraftOf(values), referenceData})
+
+export const footprintsDraftOf = values =>
+    JSON.stringify({...calibrationSettings(values), footprintCount: Number.parseInt(values.footprintCount)})
 
 const draftOf = values => JSON.stringify(calibrationSettings(values))
 

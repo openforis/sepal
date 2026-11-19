@@ -8,12 +8,12 @@ import {initStore} from '~/store'
 
 // A Regression training on GEDI footprints calibrated with a forest inventory's biomass plots, through Regression's real
 // Training data list and data set editor, over the real store, source runtime and recipe types. The editor calibrates
-// the draft in Earth Engine - at once for a calibration already configured - and Apply waits for a calibration of the
-// draft as edited that paired enough plots: an edited draft must be calibrated again, and a calibration answered after
-// the draft changed is not the draft's. Settings execution cannot use hold the Regression from running, said in
-// Training data. Earth Engine is faked: a calibration answers when a test answers it.
+// the draft in Earth Engine - at once for a calibration already configured - and once enough plots pair, values the
+// footprints within the Regression's first input image. Apply waits for footprints valued for the draft as edited,
+// and stores them as the data set's points: an edited draft must be calibrated and valued again, and a calibration
+// answered after the draft changed is not the draft's. Earth Engine is faked: a request answers when a test answers it.
 
-const fake = vi.hoisted(() => ({calibrations: []}))
+const fake = vi.hoisted(() => ({calibrations: [], footprints: []}))
 vi.mock('~/apiRegistry', async () => {
     const {asapScheduler, NEVER, observeOn, of, Subject} = await import('rxjs')
     return {default: {
@@ -24,6 +24,12 @@ vi.mock('~/apiRegistry', async () => {
             gediCalibration$: dataSet => {
                 const result$ = new Subject()
                 fake.calibrations.push({dataSet, result$})
+                return result$
+            },
+            // A draft's footprints within an image, answered when a test answers them.
+            gediFootprints$: (dataSet, image) => {
+                const result$ = new Subject()
+                fake.footprints.push({dataSet, image, result$})
                 return result$
             },
             assetMetadata$: ({asset}) => of({type: 'Table', id: asset, properties: {}}),
@@ -88,6 +94,7 @@ let root, container, store, runtime
 
 beforeEach(() => {
     fake.calibrations = []
+    fake.footprints = []
 })
 
 afterEach(async () => {
@@ -108,52 +115,68 @@ describe('a new GEDI calibration', () => {
 })
 
 describe('a GEDI calibration opened in its editor', () => {
-    it('is calibrated as configured, and can be applied once enough plots pair', async () => {
+    it('is calibrated as configured, and with its footprints stored, can be applied without valuing them again', async () => {
         await open([calibration()])
 
         await editDataSet(NAME)
-        expect(fake.calibrations.map(({dataSet}) => dataSet)).toEqual([expect.objectContaining(withoutCount(calibration()))])
-        await answer(0, FIT)
+        expect(fake.calibrations.map(({dataSet}) => dataSet)).toEqual([expect.objectContaining(withoutCount(settings()))])
+        await answer(fake.calibrations, 0, FIT)
 
         expect(shown()).toContain(`${DIAGNOSTICS}.summary`)
+        expect(fake.footprints).toEqual([])
         expect(applyEnabled()).toBe(true)
     })
 
-    it('holds Apply on too few pairs, saying so', async () => {
-        await open([calibration()])
-
-        await editDataSet(NAME)
-        await answer(0, {pairs: 3})
-
-        expect(shown()).toContain(`${DIAGNOSTICS}.tooFewPairs {"pairs":3}`)
-        expect(applyEnabled()).toBe(false)
-    })
-
-    it('holds Apply when calibrating fails, saying why', async () => {
-        await open([calibration()])
-
-        await editDataSet(NAME)
-        await act(async () => fake.calibrations[0].result$.error({response: {messageKey: `${FORM}.failure`}}))
-        await settled()
-
-        expect(shown()).toContain(`${FORM}.failure`)
-        expect(applyEnabled()).toBe(false)
-    })
-
-    it('holds Apply once its draft is edited, until the draft is calibrated, then applies the draft as edited', async () => {
+    it('once edited, values the footprints of the calibrated draft within the first input image, then applies them', async () => {
         await open([calibration()])
         await editDataSet(NAME)
-        await answer(0, FIT)
+        await answer(fake.calibrations, 0, FIT)
 
         await clickIn(RESPONSE, `${FORM}.transform.LOG`)
         expect(shown()).toContain(`${DIAGNOSTICS}.stale`)
         expect(applyEnabled()).toBe(false)
         await click(button(CALIBRATE))
-        await answer(1, FIT)
+        await answer(fake.calibrations, 1, FIT)
+        expect(fake.footprints.map(({dataSet, image}) => [dataSet.model.response, image.id])).toEqual([['LOG', COMPOSITE]])
+        expect(applyEnabled()).toBe(false)
+        await answer(fake.footprints, 0, OTHER_FOOTPRINTS)
         await click(button('button.apply'))
 
-        expect(fake.calibrations[1].dataSet.model.response).toBe('LOG')
-        expect(savedDataSets()).toEqual([{...calibration(), model: {...calibration().model, response: 'LOG'}}])
+        expect(savedDataSets()).toEqual([
+            calibration({model: {...settings().model, response: 'LOG'}, referenceData: OTHER_FOOTPRINTS})
+        ])
+    })
+
+    it('values no footprints on too few pairs, holding Apply and saying so', async () => {
+        await open([calibration({referenceData: []})])
+
+        await editDataSet(NAME)
+        await answer(fake.calibrations, 0, {pairs: 3})
+
+        expect(shown()).toContain(`${DIAGNOSTICS}.tooFewPairs {"pairs":3}`)
+        expect(fake.footprints).toEqual([])
+        expect(applyEnabled()).toBe(false)
+    })
+
+    it('holds Apply when calibrating fails, saying why', async () => {
+        await open([calibration({referenceData: []})])
+
+        await editDataSet(NAME)
+        await fail(fake.calibrations, 0, `${FORM}.failure`)
+
+        expect(shown()).toContain(`${FORM}.failure`)
+        expect(applyEnabled()).toBe(false)
+    })
+
+    it('holds Apply when valuing footprints fails, saying why', async () => {
+        await open([calibration({referenceData: []})])
+
+        await editDataSet(NAME)
+        await answer(fake.calibrations, 0, FIT)
+        await fail(fake.footprints, 0, `${FORM}.footprintsFailure`)
+
+        expect(shown()).toContain(`${FORM}.footprintsFailure`)
+        expect(applyEnabled()).toBe(false)
     })
 
     it('takes none of a calibration answered after its draft changed', async () => {
@@ -161,16 +184,17 @@ describe('a GEDI calibration opened in its editor', () => {
         await editDataSet(NAME)
 
         await clickIn(RESPONSE, `${FORM}.transform.LOG`)
-        await answer(0, FIT)
+        await answer(fake.calibrations, 0, FIT)
 
         expect(shown()).toContain(`${DIAGNOSTICS}.stale`)
+        expect(fake.footprints).toEqual([])
         expect(applyEnabled()).toBe(false)
     })
 
     it('changes nothing once cancelled', async () => {
         await open([calibration()])
         await editDataSet(NAME)
-        await answer(0, FIT)
+        await answer(fake.calibrations, 0, FIT)
 
         await clickIn(RESPONSE, `${FORM}.transform.LOG`)
         await click(button('button.cancel'))
@@ -180,17 +204,17 @@ describe('a GEDI calibration opened in its editor', () => {
 })
 
 describe('a Regression with a GEDI calibration', () => {
-    it('configured, can run, without anything said in Training data', async () => {
+    it('storing its footprints, can run, without anything said in Training data', async () => {
         await open([calibration()])
 
         expect(sectionProblems()).toEqual({})
         expect(retrieveAvailable()).toBe(true)
     })
 
-    it('holding settings its calibration cannot use, cannot run, saying so in Training data', async () => {
-        await open([calibration({matching: {...calibration().matching, maxDistance: 0}})])
+    it('storing no footprints, cannot run, missing training data', async () => {
+        await open([calibration({referenceData: []})])
 
-        expect(sectionProblems()).toEqual({trainingData: 'process.regression.panel.trainingData.invalidCalibration'})
+        expect(sectionProblems()).toEqual({trainingData: 'process.regression.panel.trainingData.missing'})
         expect(retrieveAvailable()).toBe(false)
     })
 })
@@ -221,7 +245,17 @@ const FIT = {
     correlations: []
 }
 
+const FOOTPRINTS = [{x: -60.1, y: -22.3, value: 41.2}, {x: -60.2, y: -22.4, value: 87.5}]
+const OTHER_FOOTPRINTS = [{x: -58.7, y: -24.9, value: 12.3}]
+
+// A calibration as applied: its settings and the footprints valued with them.
 const calibration = (overrides = {}) => ({
+    ...settings(),
+    referenceData: FOOTPRINTS,
+    ...overrides
+})
+
+const settings = () => ({
     dataSetId: 'gedi',
     name: NAME,
     type: 'GEDI_CALIBRATED',
@@ -229,8 +263,7 @@ const calibration = (overrides = {}) => ({
     gedi: {fromDate: '2019-03-25', toDate: null, minSensitivity: 0.95, leafOnOnly: true},
     matching: {maxDistance: 200, maxElevationDifference: 2, undisturbed: true, forestMask: null},
     model: {response: 'SQRT', predictors: [{band: 'rh5', transform: 'NONE'}, {band: 'rh45', transform: 'SQRT'}, {band: 'rh91', transform: 'SQRT'}]},
-    footprintCount: 5000,
-    ...overrides
+    footprintCount: 5000
 })
 
 const withoutCount = ({footprintCount: _footprintCount, ...dataSet}) => dataSet
@@ -302,12 +335,18 @@ async function open(dataSets) {
 const editDataSet = name => click([...document.querySelectorAll('*')].reverse()
     .find(element => element.textContent === name))
 
-// The nth calibration requested answers with what calibrating found.
-const answer = async (index, diagnostics) => {
+// The nth of the requests made answers with what Earth Engine found.
+const answer = async (requests, index, result) => {
     await act(async () => {
-        fake.calibrations[index].result$.next(diagnostics)
-        fake.calibrations[index].result$.complete()
+        requests[index].result$.next(result)
+        requests[index].result$.complete()
     })
+    await settled()
+}
+
+// The nth of the requests made fails, saying why.
+const fail = async (requests, index, messageKey) => {
+    await act(async () => requests[index].result$.error({response: {messageKey}}))
     await settled()
 }
 

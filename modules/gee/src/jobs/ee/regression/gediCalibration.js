@@ -10,14 +10,19 @@ import {calibrationProblems, isCalibrationConfigured} from '#sepal/recipe/regres
 // What calibrating a draft GEDI_CALIBRATED data set finds, for its editor: the pairs, and where they suffice, the fit.
 const worker$ = ({
     requestArgs: {dataSet}
-}) => isCalibrationConfigured(dataSet) && !calibrationProblems(dataSet).length
-    ? ee.getInfo$(calibrationDiagnostics(dataSet), `calibrate GEDI with ${dataSet.plots.eeTable}`)
-    : throwError(() => new ClientException('Invalid GEDI calibration', {
-        userMessage: {
-            message: 'The calibration settings are incomplete or invalid',
-            key: 'process.regression.gediCalibration.invalid'
-        }
-    }))
+}) => ifCalibratable$(dataSet, () =>
+    ee.getInfo$(calibrationDiagnostics(dataSet), `calibrate GEDI with ${dataSet.plots.eeTable}`)
+)
+
+export const ifCalibratable$ = (dataSet, calibrate$) =>
+    isCalibrationConfigured(dataSet) && !calibrationProblems(dataSet).length
+        ? calibrate$()
+        : throwError(() => new ClientException('Invalid GEDI calibration', {
+            userMessage: {
+                message: 'The calibration settings are incomplete or invalid',
+                key: 'process.regression.gediCalibration.invalid'
+            }
+        }))
 
 export default job({
     jobName: 'GEDI calibration',

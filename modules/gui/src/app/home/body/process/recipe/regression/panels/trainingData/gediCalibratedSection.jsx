@@ -18,13 +18,25 @@ import {NumberButtons} from '~/widget/numberButtons'
 
 import styles from './gediCalibratedSection.module.css'
 import {GediCalibrationDiagnostics} from './gediCalibrationDiagnostics'
-import {calibrated, gediCalibrationModel, gediCalibrationValues, isCurrent, isSufficient} from './gediCalibrationForm'
+import {
+    calibrated,
+    footprintsDraftOf,
+    gediCalibrationDraft,
+    gediCalibrationValues,
+    isCurrent,
+    isCurrentFootprints,
+    isSufficient,
+    valuedFootprints
+} from './gediCalibrationForm'
 
 // The editor of a GEDI_CALIBRATED data set: the field plots it calibrates with, the model it fits, and in Advanced, which
 // shots it reads and how plots pair with them. Calibrating runs the draft in Earth Engine and shows what it found; a
-// draft calibrates by itself once it names a plot table, value column and predictor.
+// draft calibrates by itself once it names a plot table, value column and predictor. Once enough plots pair, the
+// footprints within the Regression's first input image are valued, to be stored as the data set's points: training
+// on them then reads neither GEDI nor the plots.
 export class GediCalibratedSection extends React.Component {
     calibrate$ = new Subject()
+    footprints$ = new Subject()
     state = {columns: [], advanced: false}
 
     render() {
@@ -49,11 +61,12 @@ export class GediCalibratedSection extends React.Component {
                         label={msg('process.regression.panel.trainingData.form.gediCalibration.calibrate.label')}
                         tooltip={msg('process.regression.panel.trainingData.form.gediCalibration.calibrate.tooltip')}
                         busy={this.props.stream('GEDI_CALIBRATION').active}
-                        disabled={!isCalibrationConfigured(gediCalibrationModel(this.values()))}
+                        disabled={!isCalibrationConfigured(gediCalibrationDraft(this.values()))}
                         onClick={() => this.calibrate()}/>
                 </Layout>
                 {this.renderStatus()}
                 {this.renderDiagnostics()}
+                {this.renderFootprints()}
             </Layout>
         )
     }
@@ -254,6 +267,30 @@ export class GediCalibratedSection extends React.Component {
         }
     }
 
+    renderFootprints() {
+        const {stream, inputImage, inputs: {calibration, footprints}} = this.props
+        const {footprintsFailure} = this.state
+        const values = this.values()
+        const message = key => msg(`process.regression.panel.trainingData.form.gediCalibration.footprints.${key}`, {
+            count: footprints.value?.referenceData?.length ?? values.footprintCount
+        })
+        if (!isCurrent(calibration.value, values) || !isSufficient(calibration.value, values)) {
+            return null
+        } else if (!inputImage) {
+            return <Message type='warning' text={message('noInputImage')}/>
+        } else if (stream('GEDI_FOOTPRINTS').active) {
+            return <Message type='info' text={message('busy')}/>
+        } else if (footprintsFailure) {
+            return <Message type='error' text={footprintsFailure}/>
+        } else if (!isCurrentFootprints(footprints.value, values)) {
+            return null
+        } else if (footprints.value.referenceData.length) {
+            return <Message type='normal' text={message('count')}/>
+        } else {
+            return <Message type='warning' text={message('none')}/>
+        }
+    }
+
     renderDiagnostics() {
         const {inputs: {calibration}} = this.props
         const values = this.values()
@@ -279,11 +316,14 @@ export class GediCalibratedSection extends React.Component {
 
     componentDidUpdate() {
         this.calibrateOnceConfigured()
+        this.valueFootprintsOnceCalibrated()
     }
 
     componentWillUnmount() {
         this.calibrate$.next()
         this.calibrate$.complete()
+        this.footprints$.next()
+        this.footprints$.complete()
     }
 
     selectTable(table) {
@@ -323,7 +363,7 @@ export class GediCalibratedSection extends React.Component {
     // Calibrates when the draft first holds everything a calibration needs; later edits wait for Calibrate, as each
     // calibration takes Earth Engine some seconds to minutes.
     calibrateOnceConfigured() {
-        const configured = isCalibrationConfigured(gediCalibrationModel(this.values()))
+        const configured = isCalibrationConfigured(gediCalibrationDraft(this.values()))
         if (configured && !this.configured) {
             this.calibrate()
         }
@@ -335,16 +375,45 @@ export class GediCalibratedSection extends React.Component {
         const {stream, inputs: {calibration}} = this.props
         const values = this.values()
         this.calibrate$.next()
-        this.setState({failure: null})
+        this.footprints$.next()
+        this.footprintsDraft = null
+        this.setState({failure: null, footprintsFailure: null})
         calibration.setInvalid()
         stream('GEDI_CALIBRATION',
-            api.gee.gediCalibration$(gediCalibrationModel(values)).pipe(takeUntil(this.calibrate$)),
+            api.gee.gediCalibration$(gediCalibrationDraft(values)).pipe(takeUntil(this.calibrate$)),
             diagnostics => calibration.set(calibrated(values, diagnostics)),
             error => {
                 const failure = errorMessage(error)
                 this.setState({failure})
                 calibration.setInvalid(failure)
             }
+        )
+    }
+
+    // Values the footprints of a draft calibrated with enough pairs, once for each draft: a failure is retried by
+    // calibrating again.
+    valueFootprintsOnceCalibrated() {
+        const {inputImage, inputs: {calibration, footprints}} = this.props
+        const values = this.values()
+        const draft = footprintsDraftOf(values)
+        if (inputImage
+            && isCurrent(calibration.value, values)
+            && isSufficient(calibration.value, values)
+            && !isCurrentFootprints(footprints.value, values)
+            && this.footprintsDraft !== draft) {
+            this.footprintsDraft = draft
+            this.valueFootprints(values)
+        }
+    }
+
+    valueFootprints(values) {
+        const {stream, inputImage, inputs: {footprints}} = this.props
+        this.footprints$.next()
+        this.setState({footprintsFailure: null})
+        stream('GEDI_FOOTPRINTS',
+            api.gee.gediFootprints$(gediCalibrationDraft(values), inputImage).pipe(takeUntil(this.footprints$)),
+            referenceData => footprints.set(valuedFootprints(values, referenceData)),
+            error => this.setState({footprintsFailure: errorMessage(error, 'footprints.failed')})
         )
     }
 
@@ -373,14 +442,15 @@ const unusedBand = rows =>
 const transformLabel = transform =>
     msg(`process.regression.panel.trainingData.form.gediCalibration.transform.${transform}`)
 
-const errorMessage = error => {
+const errorMessage = (error, failed = 'calibrate.failed') => {
     const {defaultMessage, messageKey, messageArgs} = error.response || {}
     return messageKey
         ? msg(messageKey, messageArgs, defaultMessage)
-        : msg('process.regression.panel.trainingData.form.gediCalibration.calibrate.failed')
+        : msg(`process.regression.panel.trainingData.form.gediCalibration.${failed}`)
 }
 
 GediCalibratedSection.propTypes = {
     inputs: PropTypes.object.isRequired,
+    inputImage: PropTypes.object,
     stream: PropTypes.func.isRequired
 }
