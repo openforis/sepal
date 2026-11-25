@@ -4,7 +4,8 @@ import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-import {initStore} from '~/store'
+import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 
 // A Regression training on GEDI footprints calibrated with a forest inventory's biomass plots, through Regression's real
 // Training data list and data set editor, over the real store, source runtime and recipe types. The editor calibrates
@@ -14,10 +15,11 @@ import {initStore} from '~/store'
 // answered after the draft changed is not the draft's. Earth Engine is faked: a request answers when a test answers it.
 
 const fake = vi.hoisted(() => ({calibrations: [], footprints: []}))
+const io = vi.hoisted(() => ({storage: null}))
 vi.mock('~/apiRegistry', async () => {
     const {asapScheduler, NEVER, observeOn, of, Subject} = await import('rxjs')
     return {default: {
-        recipe: {save$: () => NEVER, load$: () => NEVER, loadAll$: () => of(LISTING)},
+        recipe: {save$: request => io.storage.save$(request), load$: () => NEVER, loadAll$: () => of(LISTING)},
         gee: {
             loadEETableColumns$: () => of(['agbd', 'year', 'plot_id']).pipe(observeOn(asapScheduler)),
             // A draft's calibration, answered when a test answers it.
@@ -81,8 +83,8 @@ const {default: regression} = await import('./regression')
 const {Recipe} = await import('~/app/home/body/process/recipeContext')
 const {SourceRuntimeProvider, withSourceRuntime} = await import('~/app/home/body/process/sourceRuntime/sourceRuntimeContext')
 const {TrainingData} = await import('./panels/trainingData/trainingData')
-const {retrieveAvailability} = await import('../operationAvailability')
-const {sourceProblemsOfState} = await import('../selectedSourceStatus')
+const {retrieveAvailability} = await import('../requirements/operationAvailability')
+const {sourceProblemsOfState} = await import('../requirements/selectedSourceStatus')
 const {EventShield} = await import('~/widget/eventShield')
 const {PortalContainer, PortalContext} = await import('~/widget/portal')
 
@@ -96,6 +98,8 @@ beforeEach(() => {
     fake.calibrations = []
     fake.footprints = []
 })
+
+afterEach(disposeInstalledSessions)
 
 afterEach(async () => {
     await act(async () => root?.unmount())
@@ -307,8 +311,11 @@ async function open(dataSets) {
         assets: {user: [{id: 'users/x/nfi_plots', type: 'Table', updateTime: 'T1'}], other: []},
         dimensions: {width: 1024, height: 768}
     }
-    store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)
-    initStore(store)
+    io.storage = recipeStorage()
+    const opening = storedOpenRecipes(initialState, io.storage)
+    store = createStore((state = opening.state, action) => action.reduce ? action.reduce(state) : state)
+    installStore(store)
+    opening.openIn(store)
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
