@@ -1,4 +1,4 @@
-import {describe, expect, it, vi} from 'vitest'
+import {afterAll, describe, expect, it, vi} from 'vitest'
 
 // Which recipes the pickers offering recipes as images - input imagery, a map layer's source, an area of interest -
 // may offer, over the real registrations. Eligibility is stated per type, apart from what a type declares it outputs:
@@ -10,7 +10,7 @@ const {addRecipeType, getRecipeType, isImageSource, listRecipeTypes} = await imp
 const {registerRecipeTypes} = await import('./recipeTypes')
 const {maskableImage, maskImage} = await import('./recipe/masking/panels/inputImage/recipeSection')
 
-registerRecipeTypes()
+afterAll(registerRecipeTypes())
 
 describe('the recipe types offered as images', () => {
     it('are every registered type but CCDC, Time Series and Sampling Design', () => {

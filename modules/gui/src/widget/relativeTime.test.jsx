@@ -1,16 +1,11 @@
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
+import {legacy_createStore as createStore} from 'redux'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-// A passthrough that records its message; the real Tooltip reaches the store.
-const {tooltips} = vi.hoisted(() => ({tooltips: []}))
-vi.mock('~/widget/tooltip', () => ({
-    Tooltip: ({msg, children}) => {
-        tooltips.push(msg)
-        return children
-    }
-}))
+import {currentStore, initStore} from '~/store'
 
+import {DEFAULT_PORTAL_CONTAINER_ID} from './portal'
 import {RelativeTime} from './relativeTime'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -19,7 +14,7 @@ const CREATED = new Date('2026-08-17T07:17:29.000Z')
 const MINUTE = 60 * 1000
 
 describe('RelativeTime', () => {
-    let unmount
+    let unmount, portal, previousStore
 
     const render = timestamp => {
         const container = document.createElement('div')
@@ -36,7 +31,11 @@ describe('RelativeTime', () => {
     const advance = ms => act(() => vi.advanceTimersByTime(ms))
 
     beforeEach(() => {
-        tooltips.length = 0
+        previousStore = currentStore()
+        initStore(createStore(() => ({dimensions: {width: 1280, height: 800}})))
+        portal = document.createElement('div')
+        portal.id = DEFAULT_PORTAL_CONTAINER_ID
+        document.body.appendChild(portal)
         vi.useFakeTimers()
         vi.setSystemTime(CREATED.getTime() + 5 * MINUTE)
     })
@@ -44,6 +43,9 @@ describe('RelativeTime', () => {
     afterEach(() => {
         unmount?.()
         vi.useRealTimers()
+        vi.unstubAllEnvs()
+        portal.remove()
+        initStore(previousStore)
     })
 
     it('shows how long ago the timestamp was', () => {
@@ -58,8 +60,11 @@ describe('RelativeTime', () => {
         expect(container.textContent).toBe('2 hours ago')
     })
 
-    it('shows the full timestamp in a tooltip', () => {
-        render(CREATED.toISOString())
-        expect(tooltips.at(-1)).toMatch(/^2026-08-1[67] \d{2}:\d{2}:29$/)
+    it('shows the full timestamp in local time in a tooltip', () => {
+        vi.stubEnv('TZ', 'Asia/Kolkata') // UTC+05:30 all year
+        const container = render(CREATED.toISOString())
+        act(() => container.firstChild.dispatchEvent(new MouseEvent('mouseover', {bubbles: true})))
+        advance(1000)
+        expect(portal.textContent).toBe('2026-08-17 12:47:29')
     })
 })

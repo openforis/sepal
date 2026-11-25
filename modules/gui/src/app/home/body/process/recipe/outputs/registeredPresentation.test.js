@@ -1,4 +1,4 @@
-import {describe, expect, it, vi} from 'vitest'
+import {afterAll, describe, expect, it, vi} from 'vitest'
 
 import {buildRecipeDependencyGraph} from '#sepal/recipe/source/dependencyGraph'
 
@@ -15,8 +15,8 @@ const {displayTypes, readRecipeOutput} = await import('./recipeOutput')
 const {recipeVisualizations} = await import('./visualizations')
 const {getAllVisualizations: ccdcTemplates} = await import('../ccdc/ccdcRecipe')
 
-addRecipeType(opticalMosaic())
-addRecipeType(asset())
+afterAll(addRecipeType(opticalMosaic()))
+afterAll(addRecipeType(asset()))
 
 // Landsat and Sentinel-2 configured, Landsat scenes alone selected: only Landsat contributes, so the mosaic holds
 // the thermal band and the indexes built on it, which Sentinel-2 would not.
