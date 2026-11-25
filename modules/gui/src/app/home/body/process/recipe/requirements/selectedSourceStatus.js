@@ -159,8 +159,11 @@ export const sourceProblemsOfState = (state, recipeId, evidenceOwnerOf, now = Da
 // (`wizardStepProblems`): without what a declaration waits to say until the wizard has moved on from it
 // (`wizardStepMark: false`, sourceRequirements.js) - the same object where no declaration waits. `incompleteSections`
 // and `wizardStepIncompleteSections` name, {[sectionId]: true}, those of them held back only by work not done yet.
-export const sectionProblemsOfState = (state, recipeId, evidenceOwnerOf, now = Date.now(), heldFor) => {
-    const reads = readsOf(state, recipeId, evidenceOwnerOf, now, heldFor)
+export const sectionProblemsOfState = (state, recipeId, evidenceOwnerOf, now = Date.now(), heldFor) =>
+    sectionProblemsOf(state, readsOf(state, recipeId, evidenceOwnerOf, now, heldFor))
+
+// The same, over reads the caller made.
+export const sectionProblemsOf = (state, reads) => {
     const listing = selectFrom(state, 'process.recipes')
     const previous = SOURCE_PROBLEMS.get(reads)
     if (previous && previous.listing === listing) {

@@ -10,11 +10,14 @@ import {probabilitySourceQuestion, stratumProbabilitiesQuestion} from '#sepal/re
 // registry is substituted.
 
 vi.mock('~/translate', () => ({msg: (key, values) => values?.message || key}))
-vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({getRecipeType: () => ({sourceRequirements: requirements})}))
 
 const {samplingDesignRequirements: requirements, SAMPLES, samplesGate, samplesGateMessage, STRATUM_PROBABILITIES} = await import('./freshnessRequirements')
-const {requestGate} = await import('../requirements/sourceRequirements')
-const {sectionProblemsOfState} = await import('../requirements/selectedSourceStatus')
+const {readSourceRequirements, requestGate} = await import('../requirements/sourceRequirements')
+const {sectionProblemsOf} = await import('../requirements/selectedSourceStatus')
+
+// A Sampling Design read by its own requirements.
+const SAMPLING_DESIGN = {sourceRequirements: requirements}
+const recipeTypeOf = () => SAMPLING_DESIGN
 
 const FRAME = 'SAMPLING_STRATUM_FRAME'
 const PROBABILITY = 'SAMPLING_PROBABILITY_SOURCE'
@@ -89,8 +92,8 @@ describe('Retrieve of a design', () => {
     it('is out of date once the frame\'s evidence is older than its authority, whether or not it was read again', () => {
         const design = withCurrent(withAreas(stratified(), frame({digest: 'a'})), observed(frame({digest: 'a'})))
 
-        expect(requestGate({state: stateOf(design), recipe: design, operation: SAMPLES, now: AUTHORITY_MS - 1})).toBe(null)
-        expect(requestGate({state: stateOf(design), recipe: design, operation: SAMPLES, now: AUTHORITY_MS}))
+        expect(requestGate({state: stateOf(design), recipe: design, operation: SAMPLES, now: AUTHORITY_MS - 1, recipeTypeOf})).toBe(null)
+        expect(requestGate({state: stateOf(design), recipe: design, operation: SAMPLES, now: AUTHORITY_MS, recipeTypeOf}))
             .toMatchObject({wait: false, code: 'SOURCE_EXPIRED'})
         expect(samplesGate(design, AUTHORITY_MS)).toMatchObject({code: 'SOURCE_EXPIRED'})
     })
@@ -100,13 +103,13 @@ describe('the Proportions calculation', () => {
     it('is held while a stratified design\'s areas are not current', () => {
         const design = withCurrent(withAreas(stratified(), frame({digest: 'a'})), observed(frame({digest: 'b'})))
 
-        expect(requestGate({state: stateOf(design), recipe: design, operation: STRATUM_PROBABILITIES, now: 0})).not.toBe(null)
+        expect(requestGate({state: stateOf(design), recipe: design, operation: STRATUM_PROBABILITIES, now: 0, recipeTypeOf})).not.toBe(null)
     })
 
     it('of an unstratified design is never held by areas', () => {
         const design = withCurrent(unstratified(), observed(frame({digest: 'aoi', model: unstratified()})))
 
-        expect(requestGate({state: stateOf(design), recipe: design, operation: STRATUM_PROBABILITIES, now: 0})).toBe(null)
+        expect(requestGate({state: stateOf(design), recipe: design, operation: STRATUM_PROBABILITIES, now: 0, recipeTypeOf})).toBe(null)
     })
 })
 
@@ -355,7 +358,8 @@ const withStrategy = (design, allocationStrategy) => ({
 
 // Each section marked, as unfinished or wrong.
 const marks = design => {
-    const {sourceProblems, incompleteSections} = sectionProblemsOfState(stateOf(design), design.id, null, 0)
+    const state = stateOf(design)
+    const {sourceProblems, incompleteSections} = sectionProblemsOf(state, readSourceRequirements({state, recipe: design, now: 0, recipeTypeOf}))
     return Object.fromEntries(Object.keys(sourceProblems).map(section => [section, incompleteSections[section] ? 'incomplete' : 'error']))
 }
 
@@ -378,4 +382,4 @@ const withCurrent = (design, frameEntry, probabilityEntry = observed(source({des
 
 const stateOf = design => ({process: {loadedRecipes: {[design.id]: design}, recipes: [], tabs: []}})
 
-const gateOf = design => requestGate({state: stateOf(design), recipe: design, operation: SAMPLES, now: 0})
+const gateOf = design => requestGate({state: stateOf(design), recipe: design, operation: SAMPLES, now: 0, recipeTypeOf})

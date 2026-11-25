@@ -5,12 +5,14 @@ import {describe, expect, it, vi} from 'vitest'
 
 // Keep the diagnostic when it is wrapped with an item label, without depending on that label or translated wording.
 vi.mock('~/translate', () => ({msg: (key, values) => values?.message || key}))
-const registry = vi.hoisted(() => ({}))
-vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({getRecipeType: type => registry[type]}))
 
 const {readKey, readSourceRequirements, requestGate} = await import('./sourceRequirements')
 const {itemStatusesOf, sectionStatusOf, UNMET_CONFIGURATION} = await import('./selectedSourceStatus')
 const {describeFeedback, feedbackMessage, recipeReference} = await import('./feedbackMessage')
+
+// The types these recipes are read by, set by each case before it reads.
+const types = {}
+const recipeTypeOf = type => types[type]
 
 describe('a local requirement', () => {
     it('is checked from the recipe alone, selecting nothing', () => {
@@ -21,7 +23,7 @@ describe('a local requirement', () => {
     })
 
     it('without items is judged once, for its section', () => {
-        registry.SECTION = {sourceRequirements: [{
+        types.SECTION = {sourceRequirements: [{
             id: 'section', section: SECTION, requirement: REQUIREMENT, localFacts: ({model}) => ({ok: model.ok}), operations: ['OUTPUT']
         }]}
 
@@ -60,12 +62,12 @@ describe('an operation a local requirement holds', () => {
     it('is refused, withdrawing what is drawn, while an item is unmet, even one unmet only by what it depends on', () => {
         const model = recipe({items: [item('a', {ok: false}), item('b', {needs: ['a']})], operations: ['OUTPUT']})
 
-        expect(requestGate({state: {}, recipe: model, operation: 'OUTPUT'}))
+        expect(requestGate({state: {}, recipe: model, operation: 'OUTPUT', recipeTypeOf}))
             .toMatchObject({code: 'CONFIGURATION_UNMET', wait: false, withdraw: true, section: SECTION.label})
     })
 
     it('is not refused for another operation', () => {
-        expect(requestGate({state: {}, recipe: recipe({items: [item('a', {ok: false})]}), operation: 'OTHER'})).toBe(null)
+        expect(requestGate({state: {}, recipe: recipe({items: [item('a', {ok: false})]}), operation: 'OTHER', recipeTypeOf})).toBe(null)
     })
 })
 
@@ -79,7 +81,7 @@ describe('what a section says', () => {
 
     it('marks only the originating section, while a dependency in another section blocks execution until repaired', () => {
         const broken = item('a', {ok: false})
-        registry.OTHER = {sourceRequirements: [
+        types.OTHER = {sourceRequirements: [
             declaration({id: 'first', section: SECTION, items: [broken]}),
             declaration({id: 'second', section: OTHER_SECTION, items: [item('b', {needs: ['a'], from: 'first'})]})
         ]}
@@ -91,7 +93,7 @@ describe('what a section says', () => {
         expect(sectionStatusOf({}, reads, OTHER_SECTION.id)).toBeNull()
         expect(itemStatusesOf(reads, OTHER_SECTION.id)).toEqual({})
         expect(effective(reads, 'b')).toEqual({own: 'SUPPORTED', status: 'UNSUPPORTED', unmet: [['first|a', true]]})
-        expect(requestGate({state: {}, recipe: model, operation: 'OUTPUT'})).toMatchObject({
+        expect(requestGate({state: {}, recipe: model, operation: 'OUTPUT', recipeTypeOf})).toMatchObject({
             code: 'CONFIGURATION_UNMET', wait: false, withdraw: true,
             read: {declaration: {id: 'first'}, item: {id: 'a'}}
         })
@@ -105,12 +107,12 @@ describe('what a section says', () => {
             expect(itemStatusesOf(repairedReads, section.id)).toEqual({})
         }
         expect(effective(repairedReads, 'b')).toEqual({own: 'SUPPORTED', status: 'SUPPORTED', unmet: []})
-        expect(requestGate({state: {}, recipe: repaired, operation: 'OUTPUT'})).toBeNull()
+        expect(requestGate({state: {}, recipe: repaired, operation: 'OUTPUT', recipeTypeOf})).toBeNull()
     })
 
     it('says nothing of a read waiting on another section, not even what it finds itself, until that section is met', () => {
         const broken = item('a', {ok: false})
-        registry.OTHER = {sourceRequirements: [
+        types.OTHER = {sourceRequirements: [
             declaration({id: 'first', section: SECTION, items: [broken]}),
             declaration({id: 'second', section: OTHER_SECTION, items: [item('b', {ok: false, needs: ['a'], from: 'first'})]})
         ]}
@@ -134,7 +136,7 @@ describe('what a section says', () => {
     })
 
     it('says every finding on one item in turn - what is wrong first, each once - keeping the recipes they name', () => {
-        registry.OTHER = {sourceRequirements: [
+        types.OTHER = {sourceRequirements: [
             declaration({id: 'first', section: SECTION, items: [item('a', {ok: false, incomplete: true})]}),
             declaration({id: 'second', section: SECTION, items: [item('a', {ok: false})], requirement: NAMING}),
             declaration({id: 'third', section: SECTION, items: [item('a', {ok: false})], requirement: NAMING}),
@@ -150,7 +152,7 @@ describe('what a section says', () => {
     })
 
     it('says what an item finds itself before what another is held by', () => {
-        registry.OTHER = {sourceRequirements: [
+        types.OTHER = {sourceRequirements: [
             declaration({id: 'first', section: SECTION, items: [item('a', {ok: false}), item('b', {needs: ['a'], from: 'first'})]})
         ]}
         const reads = readsOf({id: 'r', type: 'OTHER', model: {}})
@@ -196,12 +198,12 @@ function declaration({id, section, items, operations = ['OUTPUT'], requirement =
 }
 
 function recipe({items, operations}) {
-    registry.ITEMS = {sourceRequirements: [declaration({id: 'items', section: SECTION, items, operations})]}
+    types.ITEMS = {sourceRequirements: [declaration({id: 'items', section: SECTION, items, operations})]}
     return {id: 'r', type: 'ITEMS', model: {}}
 }
 
 function readsOf(recipe) {
-    return readSourceRequirements({state: {}, recipe})
+    return readSourceRequirements({state: {}, recipe, recipeTypeOf})
 }
 
 function effective(reads, id) {
