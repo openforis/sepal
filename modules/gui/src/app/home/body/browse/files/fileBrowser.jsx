@@ -73,7 +73,7 @@ const getSorter = memoizeOne((splitDirs, sortingOrder, sortingDirection) => {
 
 class _FileBrowser extends React.Component {
 
-    monitor = new UserFilesMonitor()
+    monitor = new UserFilesMonitor(() => api.userFiles.ws())
 
     state = {
         tree: FileTree.create(),

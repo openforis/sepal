@@ -1,15 +1,17 @@
 import {firstValueFrom} from 'rxjs'
-import {describe, expect, it} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
 import {gzip$} from '~/gzip'
 
-import {recipeStorage} from './recipeStorage.test.fixtures'
+import {checkSaves, recipeStorage} from './recipeStorage.test.fixtures'
 
 // The storage fake answers saves and reads as the recipe module does (modules/recipe/src/routes.js,
 // recipeRepository.js), over content compressed as the GUI compresses it (~/gzip).
 
 const ID = 'recipe-1'
 const RECIPE = {id: ID, type: 'MOSAIC', title: 'Mosaic', model: {bands: ['red', 'nir']}}
+
+afterEach(checkSaves)
 
 describe('a save', () => {
     it('creates a recipe at revision 1, which a read answers with what was saved and where it was placed', async () => {
@@ -37,6 +39,7 @@ describe('a save', () => {
         const refusal = save(storage, {recipe: {...RECIPE, model: {bands: ['swir1']}}, expectedRevision: 1})
 
         await expect(refusal).rejects.toMatchObject({status: 412, response: {code: 'RECIPE_REVISION_CONFLICT', currentRevision: 2}})
+        expect(storage.takeFailures()).toHaveLength(1)
         expect(await read(storage, ID)).toEqual({...RECIPE, projectId: null, revision: 2})
     })
 
@@ -46,6 +49,7 @@ describe('a save', () => {
         const refusal = save(storage, {recipe: {...RECIPE, model: {bands: ['swir1']}}})
 
         await expect(refusal).rejects.toMatchObject({status: 412, response: {code: 'RECIPE_REVISION_CONFLICT', currentRevision: 1}})
+        expect(storage.takeFailures()).toHaveLength(1)
         expect(await read(storage, ID)).toEqual({...RECIPE, projectId: null, revision: 1})
     })
 
@@ -56,6 +60,7 @@ describe('a save', () => {
             .rejects.toMatchObject({status: 409, response: {code: 'RECIPE_TYPE_MISMATCH'}})
         await expect(save(storage, {recipe: {...RECIPE, id: 'recipe-2'}, expectedRevision: 1})).rejects.toMatchObject({status: 404})
         await expect(read(storage, 'recipe-2')).rejects.toMatchObject({status: 404})
+        expect(storage.takeFailures()).toHaveLength(2)
         expect(await read(storage, ID)).toEqual({...RECIPE, projectId: null, revision: 1})
     })
 })
