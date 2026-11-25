@@ -1,18 +1,18 @@
-import {describe, expect, it, vi} from 'vitest'
+import {afterAll, describe, expect, it, vi} from 'vitest'
 
 // The layout's image sources for the images a recipe reads, derived from its declared inputs, beside the sources saved
 // with its layout - shown here for Masking, whose saved recipe carried an entry for every image ever selected, and for
 // Sampling Design, whose proportions image is shown but never depended on.
 
-vi.mock('~/translate', () => ({msg: key => key}))
+vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
 
 const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: masking} = await import('../recipe/masking/masking')
 const {default: samplingDesign} = await import('../recipe/samplingDesign/samplingDesign')
 const {assembleImageLayerSources, layoutImageLayerSources} = await import('./dependencyLayerSources')
 
-addRecipeType(masking())
-addRecipeType(samplingDesign())
+afterAll(addRecipeType(masking()))
+afterAll(addRecipeType(samplingDesign()))
 
 const OPTICAL = 'dc63258d-cbcd-49d2-a0eb-1f07b4a4c645'
 const MASK = '6fb90cab-f491-492e-8829-39d775b5a0c2'

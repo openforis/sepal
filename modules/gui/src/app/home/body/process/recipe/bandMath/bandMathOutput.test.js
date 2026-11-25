@@ -1,25 +1,13 @@
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterAll, beforeEach, describe, expect, it, vi} from 'vitest'
 
 // Band Math and Masking over it through their real registrations, shared declarations, the common read and the generic
 // Retrieve submission. What an acquisition would retain is resolved by the shared resolver from an observation of Band
-// Math's running image; only the task API and notifications are replaced.
+// Math's running image; only the sending of the built task is replaced.
 
 vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/app/home/body/process/recipe/retrieve/recipeOutputPath', () => ({getTaskInfo: () => ({})}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
 
-const submitted = vi.hoisted(() => [])
-vi.mock('~/apiRegistry', () => ({
-    default: {
-        tasks: {
-            submit$: task => {
-                submitted.push(task)
-                return {subscribe: () => {}}
-            }
-        }
-    }
-}))
+const submitted = []
+const submitExport = task => submitted.push(task)
 
 const {readImageOutput} = await import('#sepal/recipe/output/readImageOutput')
 const {recipeType} = await import('#sepal/recipe/recipeTypeRegistry')
@@ -37,9 +25,9 @@ const {readRecipeOutput} = await import('../outputs/recipeOutput')
 const {physicalRequest, readRetrieveOutput, retrieveDecision, submitRetrieve} = await import('../retrieve/retrieveOutput')
 const {retrieveAvailability} = await import('../requirements/operationAvailability')
 
-addRecipeType(bandMath())
-addRecipeType(masking())
-addRecipeType(remapping())
+afterAll(addRecipeType(bandMath()))
+afterAll(addRecipeType(masking()))
+afterAll(addRecipeType(remapping()))
 
 beforeEach(() => {
     submitted.length = 0
@@ -86,7 +74,7 @@ describe('retrieving a Band Math recipe whose calculation reads a band its input
 
         expect(retrieveAvailability({state: stateOf(recipe), recipe, heldFor: heldFor(recipe, UNOBSERVABLE)}).available).toBe(false)
         expect(output.diagnostics).toEqual([{code: 'CONFIGURATION_UNMET', section: 'process.bandMath.panel.calculations.button'}])
-        expect(submitRetrieve({recipe, output, pending, request: request(output), task: bandMathTask})).toBe(false)
+        expect(submitRetrieve({recipe, output, pending, request: request(output), task: bandMathTask, submitExport})).toBe(false)
         expect(submitted).toEqual([])
     })
 
@@ -95,7 +83,7 @@ describe('retrieving a Band Math recipe whose calculation reads a band its input
         const {output, pending} = retrieveRead(recipe)
 
         expect(retrieveAvailability({state: stateOf(recipe), recipe, heldFor: heldFor(recipe)}).available).toBe(true)
-        expect(submitRetrieve({recipe, output, pending, request: request(output), task: bandMathTask})).toBe(true)
+        expect(submitRetrieve({recipe, output, pending, request: request(output), task: bandMathTask, submitExport})).toBe(true)
         expect(submitted).toHaveLength(1)
     })
 })
@@ -128,7 +116,7 @@ describe('a Remapping over Band Math with broken calculation references', () => 
         expect(requestGate({state, recipe: over, operation: 'IMAGE_OUTPUT', heldFor: held})).toMatchObject({withdraw: true})
         expect(retrieveAvailability({state, recipe: over, heldFor: held}).available).toBe(false)
         const {output, pending} = readRetrieveOutput({state, recipeId: over.id, heldFor: held})
-        expect(submitRetrieve({recipe: over, output, pending, request: request(output), task: remappingTask})).toBe(false)
+        expect(submitRetrieve({recipe: over, output, pending, request: request(output), task: remappingTask, submitExport})).toBe(false)
         expect(submitted).toEqual([])
 
         const repairedState = stateOf(over, BAND_MATH)
@@ -137,7 +125,7 @@ describe('a Remapping over Band Math with broken calculation references', () => 
         expect(requestGate({state: repairedState, recipe: over, operation: 'IMAGE_OUTPUT', heldFor: repairedHeld})).toBeNull()
         expect(retrieveAvailability({state: repairedState, recipe: over, heldFor: repairedHeld}).available).toBe(true)
         const repaired = readRetrieveOutput({state: repairedState, recipeId: over.id, heldFor: repairedHeld})
-        expect(submitRetrieve({recipe: over, ...repaired, request: request(repaired.output), task: remappingTask})).toBe(true)
+        expect(submitRetrieve({recipe: over, ...repaired, request: request(repaired.output), task: remappingTask, submitExport})).toBe(true)
     })
 })
 
@@ -220,7 +208,8 @@ const retrieve = (recipe, task, destination) => {
         output,
         pending: false,
         request: physicalRequest({output, retrieveOptions: {scale: 30, assetId: 'users/x/out', destination, useAllBands: true}}),
-        task
+        task,
+        submitExport
     })
 }
 

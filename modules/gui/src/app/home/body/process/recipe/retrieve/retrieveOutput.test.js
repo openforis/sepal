@@ -1,28 +1,20 @@
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterAll, beforeEach, describe, expect, it, vi} from 'vitest'
+
+import {published$} from '~/widget/notificationPublisher'
 
 // Retrieve over the real shared declarations: the session's records, the shared graph, the common read, the decision
 // and the generic submitter. What is exported is what the description says, with the policies it declares, and never
-// over dependencies not known to be sound. Only the task API and notifications are replaced; the terminal a Retrieve
-// panel's acquisition would retain is supplied where a scenario needs one.
+// over dependencies not known to be sound. Only the sending of the built task is replaced, and the notices published
+// are observed; the terminal a Retrieve panel's acquisition would retain is supplied where a scenario needs one.
 
 vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/app/home/body/process/recipe/retrieve/recipeOutputPath', () => ({getTaskInfo: () => ({})}))
 
-const notified = vi.hoisted(() => [])
-vi.mock('~/widget/notifications', () => ({Notifications: {error: notification => notified.push(notification)}}))
+const notified = []
+const notices = published$.subscribe(notification => notified.push(notification))
+afterAll(() => notices.unsubscribe())
 
-const submitted = vi.hoisted(() => [])
-vi.mock('~/apiRegistry', () => ({
-    default: {
-        tasks: {
-            submit$: task => {
-                submitted.push(task)
-                return {subscribe: () => {}}
-            }
-        }
-    }
-}))
+const submitted = []
+const submitExport = task => submitted.push(task)
 
 const {addRecipeType} = await import('../../recipeTypeRegistry')
 const {physicalRequest, readRetrieveOutput, retrieveDecision, submitRetrieve} = await import('./retrieveOutput')
@@ -32,7 +24,7 @@ const CURRENT_LISTING = {checkedAt: Date.now()}
 const {canPreview} = await import('../outputs/recipeOutput')
 
 // Registered in the GUI without a Retrieve panel of its own, so nothing here names a task.
-addRecipeType({id: 'RADAR_MOSAIC', imageSource: true, getPreSetVisualizations: () => []})
+afterAll(addRecipeType({id: 'RADAR_MOSAIC', imageSource: true, getPreSetVisualizations: () => []}))
 
 beforeEach(() => {
     submitted.length = 0
@@ -157,5 +149,6 @@ const retrieve = ({recipe, output, pending}, retrieveOptions, task) => submitRet
     output,
     pending,
     request: physicalRequest({output, retrieveOptions: {scale: 30, assetId: 'users/x/out', ...retrieveOptions}}),
-    task
+    task,
+    submitExport
 })

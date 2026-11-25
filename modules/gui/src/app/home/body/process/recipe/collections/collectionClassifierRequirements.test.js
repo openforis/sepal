@@ -1,13 +1,10 @@
-import {describe, expect, it, vi} from 'vitest'
+import {afterAll, describe, expect, it, vi} from 'vitest'
 
 // CCDC, Time Series and Phenology through their real registrations and the shared reads: a selected Classification whose
 // classifier the configured collection's images cannot feed marks SRC, naming the setting to change, and holds back
 // previews and Retrieve; selecting none, or one the images can feed, holds nothing.
 
 vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/apiRegistry', () => ({default: {}}))
 
 const {addRecipeType} = await import('../../recipeTypeRegistry')
 const {default: ccdc} = await import('../ccdc/ccdc')
@@ -17,9 +14,9 @@ const {requestGate} = await import('../requirements/sourceRequirements')
 const {sourceProblemsOfState} = await import('../requirements/selectedSourceStatus')
 const {retrieveAvailability} = await import('../requirements/operationAvailability')
 
-addRecipeType(ccdc())
-addRecipeType(timeSeries())
-addRecipeType(phenology())
+afterAll(addRecipeType(ccdc()))
+afterAll(addRecipeType(timeSeries()))
+afterAll(addRecipeType(phenology()))
 
 describe.each(['CCDC', 'TIME_SERIES', 'PHENOLOGY'])('a %s', type => {
     it.each([

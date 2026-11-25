@@ -1,25 +1,13 @@
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterAll, beforeEach, describe, expect, it, vi} from 'vitest'
 
 // Stack and Masking over it through their real registrations, shared declarations, the common read and the generic
 // Retrieve submission. What an acquisition would retain is resolved by the shared resolver from observations of the
-// assets stacked; only the task API and notifications are replaced.
+// assets stacked; only the sending of the built task is replaced.
 
 vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/app/home/body/process/recipe/retrieve/recipeOutputPath', () => ({getTaskInfo: () => ({})}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
 
-const submitted = vi.hoisted(() => [])
-vi.mock('~/apiRegistry', () => ({
-    default: {
-        tasks: {
-            submit$: task => {
-                submitted.push(task)
-                return {subscribe: () => {}}
-            }
-        }
-    }
-}))
+const submitted = []
+const submitExport = task => submitted.push(task)
 
 const {readImageOutput} = await import('#sepal/recipe/output/readImageOutput')
 const {recipeType} = await import('#sepal/recipe/recipeTypeRegistry')
@@ -32,8 +20,8 @@ const {buildMapDependencyGraph} = await import('../outputs/mapDependencyGraph')
 const {readRecipeOutput} = await import('../outputs/recipeOutput')
 const {physicalRequest, retrieveDecision, submitRetrieve} = await import('../retrieve/retrieveOutput')
 
-addRecipeType(stack())
-addRecipeType(masking())
+afterAll(addRecipeType(stack()))
+afterAll(addRecipeType(masking()))
 
 beforeEach(() => {
     submitted.length = 0
@@ -149,6 +137,7 @@ const retrieve = (recipe, task, destination) => {
         output,
         pending: false,
         request: physicalRequest({output, retrieveOptions: {scale: 30, assetId: 'users/x/out', destination, useAllBands: true}}),
-        task
+        task,
+        submitExport
     })
 }

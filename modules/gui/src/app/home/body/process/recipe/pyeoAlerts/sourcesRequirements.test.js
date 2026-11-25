@@ -1,12 +1,9 @@
-import {describe, expect, it, vi} from 'vitest'
+import {afterAll, describe, expect, it, vi} from 'vitest'
 
 // PyEO Alerts through its real registration and the shared reads: what its Sources lack marks SRC, naming the setting,
 // and holds back previews and Retrieve, here and in a Masking of it, until it is configured.
 
 vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/apiRegistry', () => ({default: {}}))
 
 const {addRecipeType} = await import('../../recipeTypeRegistry')
 const {default: pyeoAlerts} = await import('./pyeoAlerts')
@@ -15,8 +12,8 @@ const {requestGate} = await import('../requirements/sourceRequirements')
 const {sourceProblemsOfState} = await import('../requirements/selectedSourceStatus')
 const {retrieveAvailability} = await import('../requirements/operationAvailability')
 
-addRecipeType(pyeoAlerts())
-addRecipeType(masking())
+afterAll(addRecipeType(pyeoAlerts()))
+afterAll(addRecipeType(masking()))
 
 describe('a PyEO Alerts whose Sources lack what it detects change with', () => {
     it.each([

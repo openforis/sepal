@@ -181,6 +181,25 @@ describe('a layer showing another recipe', () => {
     })
 })
 
+// Two styles can describe the same bands, and a selection names one of them in particular.
+describe('two styles over the same bands', () => {
+    const RED = {id: 'v-red', bands: ['ndvi'], type: 'continuous', palette: ['#100', '#200']}
+    const ALSO_RED = {id: 'v-red-2', bands: ['ndvi'], type: 'continuous', palette: ['#300', '#400']}
+
+    it('keeps the selected one selected, rather than the first over those bands', () => {
+        const combo = new VisualizationSelector({
+            source: {id: 'this-recipe'},
+            recipe: {id: 'recipe-1'},
+            userDefinedVisualizations: [],
+            presetOptions: [{label: 'Presets', options: [RED, ALSO_RED].map(visParams => ({value: visParams.id, label: 'ndvi', visParams}))}],
+            availableBands: {ndvi: SCALAR},
+            selectedVisParams: ALSO_RED
+        }).render()
+
+        expect(combo.props.value).toBe(ALSO_RED.id)
+    })
+})
+
 // Nothing is copied here, so what the source says now is what is offered. The style is deleted upstream
 // after the layer has already been rendered with it.
 describe('a style deleted on the source after the layer was rendered', () => {

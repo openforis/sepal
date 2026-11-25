@@ -146,8 +146,8 @@ const earthEnginePolicies = (selected, fallbackPyramidingPolicy) => {
 
 // The Retrieve options are explicit: the ones validated are the ones submitted, whatever the recipe last stored.
 // `visualizationBands` is the caller's answer about the output, which the styles attached to the export are drawn
-// from; only those naming bands the export carries are attached.
-export const submitRetrieveRecipeTask = (recipe, {retrieveOptions, ...config}) => {
+// from; only those naming bands the export carries are attached. The built task is handed to `submitExport`.
+export const submitRetrieveRecipeTask = (recipe, {retrieveOptions, ...config}, submitExport = submitExportTask) => {
     const {
         dataSetType,
         imageOutputDescription,
@@ -240,8 +240,8 @@ export const submitRetrieveRecipeTask = (recipe, {retrieveOptions, ...config}) =
         destination,
         ...(dataSetType && {data_set_type: dataSetType})
     })
-    
-    return submitExportTask(task)
+
+    return submitExport(task)
 }
 
 // The Retrieve panel has closed by the time the task service answers, so a rejection is reported here or not at all.

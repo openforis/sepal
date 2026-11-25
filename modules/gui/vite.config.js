@@ -53,6 +53,7 @@ export default defineConfig({
     plugins: [resolveSharedDeps, react()],
     test: {
         globals: true,
-        environment: 'happy-dom'
+        environment: 'happy-dom',
+        setupFiles: ['./src/test.setup.js']
     },
 })

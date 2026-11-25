@@ -194,8 +194,8 @@ export const reconciledChoices = ({decision, saved, offered}) => {
 
 // Decides from the read it is handed, which is the caller's to take at the moment of submission, and submits exactly
 // what it decided on. Nothing is published before the decision: a refused retrieval leaves no trace but its notice.
-// `submitTask` is the recipe's own task, where it has one; otherwise the generic image export.
-export const submitRetrieve = ({recipe, output, pending, request, task = {}, submitTask}) => {
+// `submitTask` is the recipe's own task, where it has one; otherwise the generic image export, sent by `submitExport`.
+export const submitRetrieve = ({recipe, output, pending, request, task = {}, submitTask, submitExport}) => {
     const {names, unrecognized, retrieveOptions} = request
     const verdict = retrieveDecision({
         output, pending, names, unrecognized, destination: retrieveOptions.destination, task
@@ -213,7 +213,7 @@ export const submitRetrieve = ({recipe, output, pending, request, task = {}, sub
                 ...exportAuthority({output, task}),
                 retrieveOptions,
                 visualizationBands: output.availableBands
-            })
+            }, submitExport)
         return true
     } catch (error) {
         log.error(`Retrieve blocked for recipe ${recipe.id}:`, error)

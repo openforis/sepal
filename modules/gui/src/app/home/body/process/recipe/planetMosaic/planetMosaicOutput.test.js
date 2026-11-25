@@ -1,24 +1,12 @@
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterAll, beforeEach, describe, expect, it, vi} from 'vitest'
 
 // Masking and Stack over a Planet Mosaic through their real registrations, shared declarations, the common read and
-// the generic Retrieve submission. Only the task API and notifications are replaced.
+// the generic Retrieve submission. Only the sending of the built task is replaced.
 
 vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/app/home/body/process/recipe/retrieve/recipeOutputPath', () => ({getTaskInfo: () => ({})}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
 
-const submitted = vi.hoisted(() => [])
-vi.mock('~/apiRegistry', () => ({
-    default: {
-        tasks: {
-            submit$: task => {
-                submitted.push(task)
-                return {subscribe: () => {}}
-            }
-        }
-    }
-}))
+const submitted = []
+const submitExport = task => submitted.push(task)
 
 const {readImageOutput} = await import('#sepal/recipe/output/readImageOutput')
 const {recipeType} = await import('#sepal/recipe/recipeTypeRegistry')
@@ -32,9 +20,9 @@ const {buildMapDependencyGraph} = await import('../outputs/mapDependencyGraph')
 const {readRecipeOutput} = await import('../outputs/recipeOutput')
 const {physicalRequest, submitRetrieve} = await import('../retrieve/retrieveOutput')
 
-addRecipeType(planetMosaic())
-addRecipeType(masking())
-addRecipeType(stack())
+afterAll(addRecipeType(planetMosaic()))
+afterAll(addRecipeType(masking()))
+afterAll(addRecipeType(stack()))
 
 beforeEach(() => {
     submitted.length = 0
@@ -124,6 +112,7 @@ const retrieve = (recipe, task, selection) => {
         output,
         pending: false,
         request: physicalRequest({output, retrieveOptions: {scale: 30, assetId: 'users/x/out', destination: 'GEE', ...selection}}),
-        task
+        task,
+        submitExport
     })
 }

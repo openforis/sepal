@@ -8,6 +8,8 @@ import {addRecipeType} from '../../recipeTypeRegistry'
 import {pixelChartAvailability, pixelOperationsAvailability, retrieveAvailability, watchOperations} from './operationAvailability'
 import {PIXEL_SEGMENTS} from './sourceRequirements'
 
+vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
+
 afterAll(addRecipeType({id: 'UNDECLARED', imageSource: true}))
 // A type whose segment chart requires something of the source selected for one role.
 afterAll(addRecipeType({

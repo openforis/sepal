@@ -1,26 +1,14 @@
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterAll, beforeEach, describe, expect, it, vi} from 'vitest'
 
 // Regression, Unsupervised Classification, Index Change, Class Change, Classification, Remapping, Phenology, PyEO
 // Alerts, LandTrendr, BAYTS Historical, BAYTS Alerts and its radar observation, Change Alerts, Radar Mosaic, Planet
 // Mosaic and Time Series through their real registrations, shared declarations, the common read and the generic
-// Retrieve submission. Only the task API and notifications are replaced.
+// Retrieve submission. Only the sending of the built task is replaced.
 
 vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/app/home/body/process/recipe/retrieve/recipeOutputPath', () => ({getTaskInfo: () => ({})}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
 
-const submitted = vi.hoisted(() => [])
-vi.mock('~/apiRegistry', () => ({
-    default: {
-        tasks: {
-            submit$: task => {
-                submitted.push(task)
-                return {subscribe: () => {}}
-            }
-        }
-    }
-}))
+const submitted = []
+const submitExport = task => submitted.push(task)
 
 const {addRecipeType} = await import('../../recipeTypeRegistry')
 const {default: regression} = await import('../regression/regression')
@@ -70,21 +58,21 @@ const {declaredSelections, sourceKeyOf} = await import('../sources/sourceEvidenc
 const {historicalStatsOf} = await import('../baytsAlerts/historicalStatistics')
 const {assetProcessing} = await import('#sepal/recipe/bayts/processing')
 
-addRecipeType(regression())
-addRecipeType(unsupervisedClassification())
-addRecipeType(indexChange())
-addRecipeType(classChange())
-addRecipeType(classification())
-addRecipeType(remapping())
-addRecipeType(phenology())
-addRecipeType(pyeoAlerts())
-addRecipeType(landTrendr())
-addRecipeType(baytsHistorical())
-addRecipeType(baytsAlerts())
-addRecipeType(changeAlerts())
-addRecipeType(radarMosaic())
-addRecipeType(planetMosaic())
-addRecipeType(timeSeries())
+afterAll(addRecipeType(regression()))
+afterAll(addRecipeType(unsupervisedClassification()))
+afterAll(addRecipeType(indexChange()))
+afterAll(addRecipeType(classChange()))
+afterAll(addRecipeType(classification()))
+afterAll(addRecipeType(remapping()))
+afterAll(addRecipeType(phenology()))
+afterAll(addRecipeType(pyeoAlerts()))
+afterAll(addRecipeType(landTrendr()))
+afterAll(addRecipeType(baytsHistorical()))
+afterAll(addRecipeType(baytsAlerts()))
+afterAll(addRecipeType(changeAlerts()))
+afterAll(addRecipeType(radarMosaic()))
+afterAll(addRecipeType(planetMosaic()))
+afterAll(addRecipeType(timeSeries()))
 
 beforeEach(() => {
     submitted.length = 0
@@ -1548,5 +1536,6 @@ const retrieve = ({recipe, output, pending}, destination, task, selection = {use
     output,
     pending,
     request: physicalRequest({output, retrieveOptions: {scale: 30, assetId: 'users/x/out', destination, ...selection}}),
-    task
+    task,
+    submitExport
 })
