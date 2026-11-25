@@ -1,6 +1,6 @@
 import {join} from 'node:path'
 
-import {createDb, createPool, initDb} from '#sepal/db/mysql'
+import {createDb, createPool, initDb} from '#sepal/db/postgres'
 import {dirName} from '#sepal/path'
 
 const DATABASE_NAME = 'message'

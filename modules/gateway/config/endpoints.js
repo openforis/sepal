@@ -92,11 +92,6 @@ const endpoints = [
         authenticate: true
     },
     {
-        path: '/api/scene-metadata',
-        target: `http://${modules.sceneMetadata}`,
-        authenticate: true
-    },
-    {
         path: '/api/scene',
         target: `http://${modules.scene}`,
         authenticate: true
