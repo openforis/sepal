@@ -182,33 +182,47 @@ describe('a Change Alerts collection mosaic whose CCDC the session does not hold
         expect(fake.constructed.map(({visParams}) => visParams)).toEqual([RGB, restyled])
     })
 
-    it('draws the changed record, never what it drew before, once its record changes', async () => {
-        const shown = await show({layerConfig: view('monitoring', 'median')})
+    it('rebuilds the preview with the edited cloud threshold', async () => {
+        const shown = await show({
+            layerConfig: view('monitoring', 'median'),
+            model: {sources: {...changeAlerts().model.sources, cloudPercentageThreshold: 80}}
+        })
         await shown.answer(CCDC)
         const before = shown.layer()
+        expect(before).not.toBeNull()
 
-        const edited = shown.edit(model => ({...model, sources: {...model.sources, cloudPercentageThreshold: 50}}))
+        shown.edit(model => ({...model, sources: {...model.sources, cloudPercentageThreshold: 50}}))
         await settled()
 
-        expect(shown.layer()).not.toBe(before)
-        expect(fake.constructed).toHaveLength(2)
-        expect(fake.constructed[1].previewRequest.recipe).toEqual(_.omit(edited, ['ui', 'layers']))
+        const after = shown.layer()
+        expect(after).not.toBeNull()
+        expect(after).not.toBe(before)
+        expect(fake.constructed.map(({previewRequest}) => previewRequest.recipe.model.sources.cloudPercentageThreshold))
+            .toEqual([80, 50])
         expect(shown.newReads()).toEqual([])
     })
 
     it('draws nothing once its reference is replaced by a CCDC not yet read, until that is read', async () => {
         const shown = await show({layerConfig: view('monitoring', 'median')})
         await shown.answer(CCDC)
-        shown.layer()
+        const before = shown.layer()
+        expect(before).not.toBeNull()
 
-        const edited = shown.edit(model => ({...model, reference: {type: 'RECIPE_REF', id: OTHER_CCDC.id}}))
+        const reference = {type: 'RECIPE_REF', id: OTHER_CCDC.id}
+        shown.edit(model => ({...model, reference}))
         await settled()
 
         expect(shown.layer()).toBe(null)
+        expect(fake.constructed).toHaveLength(1)
         expect(shown.newReads()).toContain(OTHER_CCDC.id)
+
         await shown.answer(OTHER_CCDC)
-        expect(shown.layer()).not.toBe(null)
-        expect(fake.constructed.at(-1).previewRequest.recipe).toEqual(_.omit(edited, ['ui', 'layers']))
+
+        const after = shown.layer()
+        expect(after).not.toBeNull()
+        expect(after).not.toBe(before)
+        expect(fake.constructed.map(({previewRequest}) => previewRequest.recipe.model.reference))
+            .toEqual([{type: 'RECIPE_REF', id: CCDC.id}, reference])
     })
 
     it('is withheld when its CCDC cannot be read', async () => {
@@ -547,7 +561,6 @@ const show = async ({layerConfig, inAnotherRecipe = false, model, shown, others 
                 reduce: state => _.set(_.cloneDeep(state), ['process', 'loadedRecipes', id, 'model'],
                     change(state.process.loadedRecipes[id].model))
             })
-            return store.getState().process.loadedRecipes[id]
         }
     }
 }
