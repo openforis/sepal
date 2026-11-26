@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import datetime, timezone
 from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'script'))
@@ -201,17 +202,21 @@ class RegistryIntegration(unittest.TestCase):
                 process.kill()
                 process.communicate()
 
-    def test_07_an_old_deployment_marker_skips_cleanup_without_stopping_pulls(self):
+    def test_07_an_expired_deployment_marker_is_removed_only_on_apply(self):
         marker = 'deploying/test/20200101T000000Z/2'
         self.tags.create(marker, self.sha)
         started = self.cmd('docker', 'inspect', '--format', '{{.State.StartedAt}}', 'docker-registry')
         try:
-            result = self.operation('cleanup')
+            result = self.operation('cleanup', '--dry-run')
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn('possibly abandoned', result.stdout)
+            self.assertIn('Would remove ' + marker, result.stdout)
             self.assertIn(marker, self.tags.read())
             self.assertNotIn(MAINTENANCE, self.tags.read())
             self.assertEqual(self.cmd('docker', 'inspect', '--format', '{{.State.StartedAt}}', 'docker-registry'), started)
+            result = self.operation('cleanup')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertNotIn(marker, self.tags.read())
+            self.assertIsNotNone(self.registry.manifest('openforis/fixture', '2'))
         finally:
             self.tags.remove(marker)
 
@@ -237,7 +242,7 @@ class RegistryIntegration(unittest.TestCase):
             f'sys.path.insert(0, {str(self.source / "modules/ops/script")!r})\n'
             'import registry_maintenance as maintenance\n'
             'with patch.object(maintenance, "datetime") as clock:\n'
-            '    clock.now.return_value = datetime(2026, 11, 23, tzinfo=timezone.utc)\n'
+            f'    clock.now.return_value = datetime.fromtimestamp({datetime.now(timezone.utc).timestamp()}, timezone.utc)\n'
             '    status = maintenance.protect_run(maintenance.GitTags(sys.argv[1]), "test", "0", False, sys.argv[2:])\n'
             'sys.exit(status)\n')
         notice = self.root / 'consumer-started'

@@ -7,12 +7,12 @@ import shutil
 import select
 import signal
 import unittest
-from datetime import datetime, timezone
-from unittest.mock import patch
+from datetime import datetime, timedelta, timezone
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'script'))
-from registry_cleanup import CleanupError
-from registry_maintenance import GitTags, MAINTENANCE, protect_run, recover
+from registry_cleanup import CleanupError, CleanupPlan
+from registry_maintenance import GitTags, MAINTENANCE, cleanup, marker_age, protect_run, recover
 
 
 class CoordinationTest(unittest.TestCase):
@@ -80,6 +80,17 @@ class CoordinationTest(unittest.TestCase):
         self.assertEqual(protect_run(self.tags, 'prod', '2', True, ['sh', '-c', 'exit 7']), 7)
         self.assertTrue(any(t.startswith('deploying/') for t in self.tags.read()))
 
+    def test_legacy_timeout_stops_a_waiting_launcher_and_keeps_protection(self):
+        start = datetime.now(timezone.utc)
+        almost_due = start + timedelta(days=1, seconds=-1)
+        with patch('registry_maintenance.datetime') as clock:
+            clock.now.side_effect = [start, almost_due]
+            status = protect_run(self.tags, 'prod', '2', True, ['sh', '-c', 'sleep 10; touch "$1"', 'sh',
+                str(self.ran)], legacy=True)
+        self.assertEqual(status, 124)
+        self.assertFalse(self.ran.exists())
+        self.assertTrue(any(t.startswith('deploying/') for t in self.tags.read()))
+
     def test_even_an_old_cleanup_marker_blocks_and_no_pull_starts(self):
         self.tags.create(MAINTENANCE, self.sha)
         with self.assertRaises(CleanupError):
@@ -87,19 +98,35 @@ class CoordinationTest(unittest.TestCase):
         self.assertFalse(self.ran.exists())
         self.assertEqual(self.tags.read(), {'build-2': self.sha, MAINTENANCE: self.sha})
 
-    def test_an_ambiguous_recording_failure_keeps_protection(self):
-        # A real tag write whose response is then lost, through the adapter's public seam.
-        original = self.tags.create
+    def test_lost_reply_to_atomic_completion_checks_both_exact_refs(self):
+        original = self.tags.git
 
-        def create(name, commit):
-            original(name, commit)
-            if name.startswith('deployed/'):
+        def git(*args):
+            result = original(*args)
+            if '--atomic' in args:
                 raise CleanupError('lost push response')
+            return result
 
-        self.tags.create = create
-        with self.assertRaises(CleanupError):
-            protect_run(self.tags, 'prod', '2', True, self.command)
-        self.assertTrue(any(t.startswith('deploying/') for t in self.tags.read()))
+        self.tags.git = git
+        self.assertEqual(protect_run(self.tags, 'prod', '2', True, self.command), 0)
+        refs = self.tags.read()
+        self.assertEqual(len([name for name in refs if name.startswith('deployed/prod/')]), 1)
+        self.assertFalse(any(name.startswith('deploying/') for name in refs))
+
+    def test_existing_record_with_marker_still_present_does_not_confirm_failed_push(self):
+        marker = 'deploying/prod/20261125T000000Z/2/abc'
+        name = 'deployed/prod/20261125T000100Z/2'
+        self.tags.create(marker, self.sha)
+        self.tags.create(name, self.sha)
+        original = self.tags.git
+        def reject_push(*args):
+            if '--atomic' in args:
+                raise CleanupError('atomic push rejected')
+            return original(*args)
+        with patch.object(self.tags, 'git', side_effect=reject_push):
+            with self.assertRaisesRegex(CleanupError, 'rejected'):
+                self.tags.record_deployment(name, marker, self.sha)
+        self.assertIn(marker, self.tags.read())
 
     def test_missing_remote_stops_before_the_child(self):
         self.git_command('remote', 'set-url', 'origin', str(self.root / 'missing'))
@@ -169,6 +196,182 @@ class CoordinationTest(unittest.TestCase):
         self.git_command('push', '--quiet', 'origin', 'refs/tags/build-10')
         self.assertEqual(self.tags.read()['build-10'], self.sha)
 
+    def test_fourteen_day_boundary_accepts_both_timestamp_formats(self):
+        now = datetime(2026, 11, 15, tzinfo=timezone.utc)
+        self.assertEqual(marker_age('deploying/test/20261101T000000Z/2', now), timedelta(days=14))
+        self.assertLess(marker_age('deploying/test/20261101T000000.000001Z/2/id', now), timedelta(days=14))
+        self.assertIsNone(marker_age('deploying/test/unknown/2', now))
+        self.assertIsNone(marker_age('deploying/test/2026111T000000Z/2', now))
+
+    def test_expiry_requires_an_eligible_apply(self):
+        marker = 'deploying/prod/20000101T000000Z/2'
+        self.tags.create(marker, self.sha)
+        host, registry = Mock(), Mock()
+        host.gc_exists.return_value = False
+        plan = CleanupPlan({'2'}, (), (), [])
+        with patch('registry_maintenance.plan_cleanup', return_value=plan) as planner:
+            for stamp in ('bad', datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')):
+                blocker = f'deploying/test/{stamp}/2'
+                self.tags.create(blocker, self.sha)
+                cleanup(self.tags, registry, host, False)
+                self.assertIn(marker, self.tags.read())
+                self.tags.remove(blocker)
+            planner.assert_not_called()
+            cleanup(self.tags, registry, host, True)
+            self.assertIn(marker, self.tags.read())
+            plan.reasons.append('incomplete images')
+            cleanup(self.tags, registry, host, False)
+            self.assertIn(marker, self.tags.read())
+            plan.reasons.clear()
+            host.check_version.side_effect = CleanupError('unsupported registry')
+            with self.assertRaisesRegex(CleanupError, 'unsupported'):
+                cleanup(self.tags, registry, host, False)
+            self.assertIn(marker, self.tags.read())
+            host.collect.assert_not_called()
+            host.check_version.side_effect = None
+            cleanup(self.tags, registry, host, False)
+            self.assertNotIn(marker, self.tags.read())
+            host.collect.assert_called_once()
+
+    def test_expiry_cannot_adopt_a_replacement_tag_object(self):
+        marker = 'deploying/prod/20000101T000000Z/2'
+        other = 'deploying/prod/20000101T000001Z/2/other'
+        self.tags.create(marker, self.sha)
+        self.tags.create(other, self.sha)
+        expired = {marker: self.sha, other: self.sha}
+        self.git_command('tag', '-a', '-m', 'replacement', marker, self.sha)
+        self.git_command('push', '-f', 'origin', 'refs/tags/' + marker)
+        with self.assertRaises(CleanupError):
+            self.tags.expire(expired)
+        refs = self.tags.read()
+        self.assertEqual(refs[marker], self.git_command('rev-parse', 'refs/tags/' + marker).strip())
+        self.assertEqual(refs[other], self.sha)
+
+    def install_launcher(self):
+        source = Path(__file__).resolve().parents[3]
+        launcher = self.repo / 'bin/deploy'
+        launcher.parent.mkdir()
+        shutil.copy2(source / 'bin/deploy', launcher)
+        for name in ('registry_cleanup.py', 'registry_maintenance.py'):
+            shutil.copyfile(source / 'modules/ops/script' / name, self.repo / 'modules/ops/script' / name)
+        return launcher
+
+    def test_sigterm_to_launcher_pid_stops_before_worker_ami_dispatch(self):
+        launcher = self.install_launcher()
+        scripts = self.repo / 'hosting-services/aws/sepal'
+        scripts.mkdir(parents=True)
+        (scripts / 'build-worker-ami.sh').touch()
+        self.git_command('add', '.')
+        self.git_command('commit', '--quiet', '-m', 'current AMI launcher')
+        self.git_command('push', '--force', 'origin', 'HEAD:refs/tags/build-2')
+        config = self.root / 'config'
+        config.mkdir()
+        (config / 'env').write_text('DEPLOY_ENVIRONMENT=UAT\n')
+        docker = self.root / 'docker'
+        docker.write_text('#!/bin/sh\nset -eu\ncase "$1" in\n'
+            'build) echo build-paused >&2; read -r release ;;\n'
+            'run) touch "$DISPATCHED" ;;\nesac\n')
+        docker.chmod(0o755)
+        env = dict(os.environ, PATH=str(self.root) + ':' + os.environ['PATH'],
+            TMPDIR=str(self.root), DISPATCHED=str(self.ran))
+        env.pop('GIT_COMMIT', None)
+        with subprocess.Popen([str(launcher), '-b', '2', '-c', str(config), '-o', 'build-worker-ami'],
+                cwd=self.repo, env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE, start_new_session=True) as process:
+            try:
+                self.assertTrue(select.select([process.stderr], [], [], 10)[0], 'Docker build did not start')
+                self.assertEqual(process.stderr.readline(), b'build-paused\n')
+                refs = self.tags.read()
+                self.assertEqual(len([name for name in refs if name.startswith('deploying/test/')]), 1)
+                process.terminate()  # Only the original bin/deploy PID receives SIGTERM.
+                process.wait(timeout=10)
+            finally:
+                process.communicate(b'resume\n', timeout=10)
+        self.assertFalse(self.ran.exists(), 'cancelled launcher dispatched the worker AMI')
+        self.assertEqual(self.tags.read(), refs)
+        self.assertEqual(process.returncode, 128 + signal.SIGTERM)
+
+    def test_pinned_deploy_waits_before_guard_and_records_before_failed_publish(self):
+        launcher = self.install_launcher()
+        scripts = self.repo / 'hosting-services/aws/sepal'
+        scripts.mkdir(parents=True)
+        (scripts / 'deploy.sh').touch()
+        (scripts / 'deploy.yml').write_text('- {image: fixture}\n')
+        config = self.root / 'prod'
+        config.mkdir()
+        (config / 'env').write_text('DEPLOY_ENVIRONMENT=PROD\nDOCKER_REGISTRY_HOST=fixture\n')
+        (self.root / 'aws-common').mkdir()
+        (self.root / 'aws-common/env').touch()
+        stubs = self.root / 'stubs'
+        stubs.mkdir()
+        def script(path, code):
+            path.write_text('#!/bin/bash\nset -eu\n' + code)
+            path.chmod(0o755)
+
+        marker = "git -C \"$REPO\" ls-remote --refs origin 'refs/tags/deploying/*'"
+        script(self.repo / 'bin/publish', f'''if [[ "$1" == --check ]]; then
+    [[ -z "$({marker})" ]] && echo confirm >> "$TRACE"
+    exit 1
+fi
+[[ -z "$({marker})" ]]
+[[ "$#" == 4 && "$1" == --key && "$2" == "$TMPDIR/aws-common/sepal-publish" && "$3" == --yes && "$4" == 2 ]]
+git -C "$REPO" ls-remote --exit-code origin 'refs/tags/deployed/prod/*/2' >/dev/null
+echo publish >> "$TRACE"
+exit "${{PUBLISH_STATUS:-1}}"
+''')
+        script(stubs / 'curl', f'''if [[ -n "$({marker})" ]]; then
+    echo guarded >> "$TRACE"
+    echo "${{GUARDED_HTTP:-200}}"
+elif [[ -f "$READY" ]]; then
+    echo ready >> "$TRACE"
+    echo 200
+else
+    echo missing >> "$TRACE"
+    echo 404
+fi
+''')
+        script(stubs / 'sleep', f'[[ -z "$({marker})" ]] && touch "$READY"\n')
+        script(stubs / 'docker', f'[[ -n "$({marker})" ]]\necho "$1" >> "$TRACE"\n')
+        script(stubs / 'date', 'if [[ "$1" == +%s && -n "${LATE:-}" ]]; then echo 9999999999; else exec /bin/date "$@"; fi\n')
+        self.git_command('add', '.')
+        self.git_command('commit', '--quiet', '-m', 'current launcher')
+        self.git_command('push', '--force', 'origin', 'HEAD:refs/tags/build-2')
+        trace = self.root / 'trace'
+        env = dict(os.environ, PATH=str(stubs) + ':' + os.environ['PATH'], TRACE=str(trace),
+            REPO=str(self.repo), READY=str(self.root / 'ready'), TMPDIR=str(self.root))
+        env.pop('GIT_COMMIT', None)
+        def deploy(answer, *options, **extra_env):
+            trace.write_text('')
+            return subprocess.run([str(launcher), '-b', '2', '-c', str(config), '-o', 'deploy', *options],
+                cwd=self.repo, env=dict(env, **extra_env), input=answer + '\n',
+                text=True, capture_output=True, timeout=10)
+
+        self.assertNotEqual(deploy('n').returncode, 0)
+        self.assertEqual(trace.read_text().splitlines(), ['confirm'])
+        self.assertFalse(any(t.startswith('deploying/') for t in self.tags.read()))
+        result = deploy('y', '--wait')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('bin/publish --key', result.stdout, result.stderr)
+        self.assertNotIn('Protection retained', result.stderr)
+        self.assertEqual(trace.read_text().splitlines(), ['confirm', 'missing', 'ready', 'guarded', 'build', 'run', 'publish'])
+        result = deploy('y', PUBLISH_STATUS='0')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(trace.read_text().splitlines(), ['confirm', 'guarded', 'build', 'run', 'publish'])
+        result = deploy('y', LATE='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('too old to start', result.stderr)
+        self.assertEqual(trace.read_text().splitlines(), ['confirm', 'guarded', 'build'])
+        for name in self.tags.read():
+            if name.startswith('deploying/'):
+                self.tags.remove(name)
+        result = deploy('y', '--wait', GUARDED_HTTP='404')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(trace.read_text().splitlines(), ['confirm', 'ready', 'guarded'])
+        # An old outer guard invokes the new pinned script with only SEPAL_REGISTRY_GUARDED.
+        result = deploy('y', SEPAL_REGISTRY_GUARDED='1')
+        self.assertIn('bin/publish --key', result.stdout)
+        self.assertEqual(trace.read_text().splitlines(), ['guarded', 'build', 'run'])
+
     def test_the_actual_deploy_launcher_guards_an_older_pinned_script(self):
         source = Path(__file__).resolve().parents[3]
         old = self.repo / 'bin/deploy'
@@ -199,12 +402,7 @@ class CoordinationTest(unittest.TestCase):
         self.assertTrue(any(t.startswith('deployed/test/') for t in refs))
 
     def test_actual_deploy_waits_without_protection_for_an_unpublished_build(self):
-        source = Path(__file__).resolve().parents[3]
-        launcher = self.repo / 'bin/deploy'
-        launcher.parent.mkdir()
-        shutil.copy2(source / 'bin/deploy', launcher)
-        for name in ('registry_cleanup.py', 'registry_maintenance.py'):
-            shutil.copyfile(source / 'modules/ops/script' / name, self.repo / 'modules/ops/script' / name)
+        launcher = self.install_launcher()
         config = self.root / 'config'
         config.mkdir()
         (config / 'env').write_text('DEPLOY_ENVIRONMENT=UAT\n')
@@ -213,9 +411,12 @@ class CoordinationTest(unittest.TestCase):
             '-s', 'aws/sepal/deploy.sh'], env=env, cwd=self.repo, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, start_new_session=True)
         try:
-            self.assertTrue(select.select([process.stdout], [], [], 5)[0], 'no wait message')
-            output = os.read(process.stdout.fileno(), 4096)
-            self.assertIn(b'Waiting for build 999', output)
+            output = b''
+            while b'Waiting for build 999' not in output:
+                self.assertTrue(select.select([process.stdout], [], [], 5)[0], 'no wait message')
+                chunk = os.read(process.stdout.fileno(), 4096)
+                self.assertTrue(chunk, output)
+                output += chunk
             self.assertIsNone(process.poll())
             self.assertFalse(any(t.startswith('deploying/') for t in self.tags.read()))
         finally:
