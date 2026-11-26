@@ -99,7 +99,7 @@ export const readRetrieveOutput = ({state, recipeId, heldFor, evidenceOwnerOf, n
     const recordOf = id => held?.basis?.find(entry => entry.id === id)?.content || null
     // A configuration that does not meet its own requirements is refused for that, whatever its output reads as: the
     // image it would build is not one it can. One its output read refuses is refused for that, naming its section.
-    const unmet = configurationGate({recipe, operation: IMAGE_OUTPUT, recipeTypeOf})
+    const unmet = configurationGate({recipe, operation: IMAGE_OUTPUT, now, recipeTypeOf})
         || outputRequirementGate({recipe, output, operation: IMAGE_OUTPUT, recipeTypeOf})
     if (unmet) {
         return {recipe, graph, output: withheld(output, unmet), pending: false, recordOf}

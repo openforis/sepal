@@ -396,8 +396,8 @@ export const requestGateOf = (reads, operation) => {
 
 // Why the recipe's own configuration refuses an operation, if it does: {wait, withdraw, code, section, read}, decided
 // from the recipe alone, whatever its sources or its output read as.
-export const configurationGate = ({recipe, operation, recipeTypeOf}) => {
-    const read = readLocalRequirements(recipe, undefined, recipeTypeOf).find(read => reasonFor(read, operation))
+export const configurationGate = ({recipe, operation, now, recipeTypeOf}) => {
+    const read = readLocalRequirements(recipe, now, recipeTypeOf).find(read => reasonFor(read, operation))
     return read
         ? {...reasonOf(read), section: read.declaration.section.label, withdraw: true}
         : null

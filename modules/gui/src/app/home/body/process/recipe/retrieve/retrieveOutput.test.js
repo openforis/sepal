@@ -18,10 +18,12 @@ const submitExport = task => submitted.push(task)
 
 const {readImageOutput} = await import('#sepal/recipe/output/readImageOutput')
 const {recipeType} = await import('#sepal/recipe/recipeTypeRegistry')
+const {SUPPORTED, unsupported} = await import('#sepal/recipe/requirement/verdict')
 const {buildMapDependencyGraph} = await import('../outputs/mapDependencyGraph')
 const {remappingInputRequirements, remappingRequirements} = await import('../remapping/remappingRequirements')
 const {retrieveTask: remappingTask} = await import('../remapping/remappingRecipe')
 const {addRecipeType} = await import('../../recipeTypeRegistry')
+const {DEFAULT_DEPENDENCY_EVIDENCE_POLICY, OBSERVED} = await import('../../sourceRuntime/calculationEvidence')
 const {physicalRequest, readRetrieveOutput, retrieveDecision, submitRetrieve} = await import('./retrieveOutput')
 
 // Storage listed just now: a Retrieve is authorized by it (recipeListing.js).
@@ -58,6 +60,36 @@ describe('a described recipe', () => {
 
         expect(submitted[0].params.image.bands.selection).toEqual(['VV', 'VH', 'ratio_VV_VH', 'orbit', 'dayOfYear', 'daysFromTarget'])
     })
+})
+
+it('withholds a previously retrievable output when dependency evidence expires at the submission read', () => {
+    const observedAt = 0
+    const expiresAt = observedAt + DEFAULT_DEPENDENCY_EVIDENCE_POLICY.maxAgeMs
+    const recipe = {...RADAR, ui: {dependencyEvidence: {frame: {status: OBSERVED, observedAt, evidence: {digest: 'frame'}}}}}
+    const section = {id: 'frame', label: 'Published frame evidence'}
+    const definition = {sourceRequirements: [{
+        id: 'observedFrame', section, operations: ['IMAGE_OUTPUT'],
+        localFacts: (_recipe, dependencyEvidence) => dependencyEvidence('frame'),
+        requirement: {evaluate: ({evidence}) => evidence ? {status: SUPPORTED} : unsupported({code: 'FRAME_UNCONFIRMED'})}
+    }]}
+    const options = {
+        state: {process: {loadedRecipes: {[recipe.id]: recipe}, recipeListing: {checkedAt: expiresAt - 1}}},
+        recipeId: recipe.id,
+        heldFor: () => null,
+        recipeTypeOf: () => definition
+    }
+    const destination = 'GEE'
+    const bands = ['VV']
+
+    const fresh = readRetrieveOutput({...options, now: expiresAt - 1})
+    expect(retrieveDecision({...fresh, destination, names: bands}).status).toBe('RETRIEVABLE')
+
+    const expired = readRetrieveOutput({...options, now: expiresAt})
+    expect(expired.output).toMatchObject({
+        status: 'UNAVAILABLE', diagnostics: [{code: 'CONFIGURATION_UNMET', section: section.label}]
+    })
+    expect(retrieve(expired, {destination, bands})).toBe(false)
+    expect(submitted).toEqual([])
 })
 
 // The session has not loaded the recipe the area of interest is taken from, so whether its dependencies are sound is
