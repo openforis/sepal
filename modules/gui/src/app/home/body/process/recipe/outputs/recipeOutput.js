@@ -78,23 +78,32 @@ export const UNKNOWN_PRODUCT = 'UNKNOWN_PRODUCT'
 export const ASSET_UNAVAILABLE = 'ASSET_UNAVAILABLE'
 
 export const readRecipeOutput = ({recipe, product, graph, heldFor = () => null, currency = null, assetEvidence = {}, explain = false, recipeTypeOf = getRecipeType}) => {
-    const refresh = currency && refreshing({graph, currency, heldFor})
+    const {refresh, acquisition, sessionRead} = outputPlanOf({recipe, product, graph, currency, heldFor, explain, recipeTypeOf})
     if (refresh) {
         return {...refresh, assets: graphAssets(graph)}
     }
-    const type = recipeTypeOf(recipe.type)
-    const reused = sessionReadOf({recipe, product, graph, type})
-    const {explainable, ...session} = reused.answer
-    const kind = explain && explainable ? EXPLAIN : session.acquisition || null
-    const acquisition = kind ? {kind, key: reused.keyOf(kind)} : null
+    const {answer: session, type} = sessionRead
     const held = acquisition && heldFor(acquisition.key)
-    const assets = held?.assets?.length ? _.uniq([...reused.assets, ...held.assets]).sort() : reused.assets
-    const read = held ? heldAnswer({recipe, product, session, kind, terminal: held, type}) : session
+    const assets = held?.assets?.length ? _.uniq([...sessionRead.assets, ...held.assets]).sort() : sessionRead.assets
+    const read = held ? heldAnswer({session, kind: acquisition.kind, terminal: held}) : session
     const missing = assets.filter(id => isDefinitiveFailure(assetEvidence[id]))
     if (missing.length) {
         return {...withMissingAsset(read, missing), acquisition, assets}
     }
-    return {...read, acquisition, assets}
+    const display = read.status === READY && (held && acquisition.kind === DESCRIBE
+        ? bandDisplay({recipe, product, bands: read.bands, type})
+        : sessionRead.display())
+    return {...read, ...display, acquisition, assets}
+}
+
+const outputPlanOf = ({recipe, product, graph, currency, heldFor, explain, recipeTypeOf}) => {
+    const refresh = currency && refreshing({graph, currency, heldFor})
+    if (refresh) {
+        return {refresh, acquisition: refresh.acquisition}
+    }
+    const sessionRead = sessionReadOf({recipe, product, graph, type: recipeTypeOf(recipe.type)})
+    const kind = explain && sessionRead.explainable ? EXPLAIN : sessionRead.acquisition
+    return {sessionRead, acquisition: kind ? {kind, key: sessionRead.keyOf(kind)} : null}
 }
 
 // An asset found missing or inaccessible leaves the answer unavailable - unless what was read beside it establishes
@@ -115,7 +124,7 @@ const withMissingAsset = (read, assetIds) => {
 // What the session answers for a recipe depends on the records its graph holds and its type's metadata, so it is
 // reused for as long as they are the very same records and metadata - whatever else the store, or
 // another recipe, changed - with the keys and assets derived from them: by every consumer, the runtime's acquisition
-// included. Records are immutable: an edit is another.
+// included. Display fields are cached only once a display read asks for them. Records are immutable: an edit is another.
 const SESSION_READS = new WeakMap()
 
 const sessionReadOf = ({recipe, product, graph, type}) => {
@@ -132,13 +141,18 @@ const sessionReadOf = ({recipe, product, graph, type}) => {
 }
 
 const sessionReadFor = ({recipe, product, graph, type}) => {
+    const {acquisition, explainable, ...answer} = sessionAnswer({recipe, product, graph, type})
     const keys = {}
+    let display
     return {
         records: graph.recipes,
         type,
-        answer: sessionAnswer({recipe, product, graph, type}),
+        answer,
+        acquisition,
+        explainable,
         assets: graphAssets(graph),
-        keyOf: kind => keys[kind] || (keys[kind] = acquisitionKey(kind, graph))
+        keyOf: kind => keys[kind] || (keys[kind] = acquisitionKey(kind, graph)),
+        display: () => display ??= bandDisplay({recipe, product, bands: answer.bands, type})
     }
 }
 
@@ -158,7 +172,7 @@ export const outputLoading = ({recipeId, product, explain, candidate, catalogue,
         return null
     }
     const graph = buildMapDependencyGraph({recipe, loadedRecipes: catalogue})
-    const {acquisition} = readRecipeOutput({recipe, product, graph, currency: session && recordCurrency(session), explain, recipeTypeOf})
+    const {acquisition} = outputPlanOf({recipe, product, graph, currency: session && recordCurrency(session), explain, recipeTypeOf})
     // Refreshing reads storage, not the session's records, which are what it replaces.
     return acquisition && {acquisition, recipe, graph, records: acquisition.kind === REFRESH ? [] : graph.recipes}
 }
@@ -188,7 +202,7 @@ export const compatibleBasis = (basis = [], graph) => {
 // Records to read again before anything is answered: until they are, the answer needs them; if reading them failed,
 // it is that failure; once they are read, a recipe that stopped being listed is known to be there still, while one
 // storage still holds only an older revision of is no answer at all.
-const refreshing = ({graph, currency, heldFor}) => {
+const refreshing = ({graph, currency, heldFor = () => null}) => {
     const records = graph.recipes.map(record => currency.staleness(record)).filter(Boolean)
     if (!records.length) {
         return null
@@ -228,7 +242,7 @@ const sessionAnswer = ({recipe, product, graph, type}) => {
     }
     const {status, description, diagnostics, readiness} = read
     if (status === READY) {
-        const result = described({recipe, product, description, validity, readiness, type})
+        const result = described({description, validity, readiness})
         return {
             ...result,
             acquisition: readiness.status === NEEDS_EVIDENCE ? DESCRIBE : pending(DESCRIBE, result),
@@ -268,11 +282,11 @@ const mapProduct = ({recipe, product, graph, validity, pending, type}) => {
     if (read.status !== READY) {
         return answer({status: INVALID, diagnostics: read.diagnostics, validity})
     }
-    const result = described({recipe, product, description: read.description, validity, type})
+    const result = described({description: read.description, validity})
     return {...result, acquisition: pending(DEPENDENCIES, result)}
 }
 
-const heldAnswer = ({recipe, product, session, kind, terminal, type}) => {
+const heldAnswer = ({session, kind, terminal}) => {
     const validity = terminal.dependencyValidity || null
     if (kind === EXPLAIN) {
         return terminal.status === 'COMPLETE' ? explained(session, terminal) : session
@@ -283,7 +297,7 @@ const heldAnswer = ({recipe, product, session, kind, terminal, type}) => {
     const {status, description, diagnostics = [], error = null} = terminal
     const readiness = terminal.readiness || unsettled(session.readiness)
     if (status === READY) {
-        return described({recipe, product, description, validity, readiness, type})
+        return described({description, validity, readiness})
     }
     return answer({status: status === INVALID ? INVALID : UNAVAILABLE, diagnostics, error, validity, readiness})
 }
@@ -308,25 +322,27 @@ const unsettled = readiness => readiness?.status === NEEDS_EVIDENCE
     ? {...readiness, status: UNAVAILABLE}
     : readiness
 
-const described = ({recipe, product, description, validity, readiness = null, type}) => {
+const described = ({description, validity, readiness}) => answer({
+    status: READY,
+    authority: DESCRIBED,
+    description,
+    bands: description.output.bands,
+    validity,
+    readiness
+})
+
+const bandDisplay = ({recipe, product, bands, type}) => {
     const {bandPresentation} = type || {}
     const table = bandPresentation?.(recipe, product) || {}
-    const bands = description.output.bands
     const presentation = Object.fromEntries(bands.map(({name}) => [name, displayed(table[name])]))
-    return answer({
-        status: READY,
-        authority: DESCRIBED,
-        description,
-        bands,
+    return {
         presentation,
         availableBands: Object.fromEntries(bands.map(({name, dataType, encoding}) => [name, {
             ...presentation[name],
             ...(dataType && {dataType}),
             ...(encoding && {encoding})
-        }])),
-        validity,
-        readiness
-    })
+        }]))
+    }
 }
 
 const displayed = entry => {
@@ -336,10 +352,10 @@ const displayed = entry => {
 }
 
 const answer = ({
-    status, authority = null, description = null, bands = [], presentation = {}, availableBands = {}, validity = null,
+    status, authority = null, description = null, bands = [], validity = null,
     diagnostics = [], error = null, readiness = null
 }) => ({
-    status, authority, description, bands, presentation, availableBands, dependencyValidity: validity, diagnostics, error,
+    status, authority, description, bands, presentation: {}, availableBands: {}, dependencyValidity: validity, diagnostics, error,
     readiness
 })
 
