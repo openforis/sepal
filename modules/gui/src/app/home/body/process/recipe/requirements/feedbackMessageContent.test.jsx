@@ -239,6 +239,23 @@ describe('recipe links in shared validation presentation', () => {
         expect(links().map(button => button.textContent)).toEqual(['Provider', 'Other'])
     })
 
+    it('explains a restricted upstream use with its input count and links to both recipes', async () => {
+        const consumer = {id: 'c', name: 'Consumer'}
+        const provider = {id: 'b', name: 'Provider'}
+        const status = statusFor({reference: consumer, origins: [], causes: [], unsuitable: [{
+            finding: {code: 'MULTIPLE_CLASSIFIER_INPUTS', operation: 'CLASSIFIER', count: 2, recipePath: ['a', consumer.id, provider.id]},
+            consumer, recipe: provider
+        }]})
+
+        await mount(status)
+        await openFeedback()
+
+        expect(tooltip().textContent).toBe('Consumer cannot run because Provider has 2 input images, while Consumer requires a Classification with one input image. Select a single-input Classification in Consumer.')
+        expect(links().map(button => button.textContent)).toEqual(['Consumer', 'Provider', 'Consumer', 'Consumer'])
+        await clickLink(1)
+        expect(select('process.selectedTabId')).toBe(provider.id)
+    })
+
     it('does not turn recipe-looking plain text or an unknown identity into a link', async () => {
         const messageContent = feedbackMessage('process.source.status.recipeNeedsAttention', {recipe: recipeReference(null, 'Provider')})
         await mount({...describeFeedback(messageContent), details: [], advisories: [], state: 'UNMET_CONFIGURATION'})

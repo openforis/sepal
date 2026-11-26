@@ -30,7 +30,7 @@ import {
     UNAVAILABLE as OUTPUT_UNAVAILABLE
 } from '../outputs/recipeOutput'
 import {OBSERVED, sourceEdgeOf, sourceKeyOf} from '../sources/sourceEvidence'
-import {establishesOwnDefect} from './referenceFeedback'
+import {establishesOwnDefect} from './referenceFindings'
 
 // Whether the sources a recipe selects meet what its type declares it needs of them, as the session stands: pure and
 // synchronous, starting nothing. A recipe type declares `sourceRequirements`:

@@ -46,6 +46,7 @@ const REUSED = [
     'src/app/home/body/process/recipe/planetMosaic/planetMosaicOutput.test.js',
     'src/app/home/body/process/recipe/pyeoAlerts/sourcesRequirements.test.js',
     'src/app/home/body/process/recipe/pyeoAlerts/toDateString.test.js',
+    'src/app/home/body/process/recipe/requirements/localRequirements.test.js',
     'src/app/home/body/process/recipe/requirements/operationAvailability.test.js',
     'src/app/home/body/process/recipe/requirements/selectedSourceStatus.test.js',
     'src/app/home/body/process/recipe/requirements/sourceRequirements.test.js',
