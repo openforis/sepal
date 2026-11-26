@@ -1,6 +1,7 @@
 import {msg} from '~/translate'
 
 import {IMAGE_OUTPUT} from '../outputs/recipeOutput'
+import {feedbackMessage} from './feedbackMessage'
 
 // A requirement over a recipe's configuration that its output read judges (sourceRequirements.js), said at one field of
 // its model: the read's findings of `code` - or of any of `codes` - located at `path` are that field's, held against the
@@ -22,7 +23,7 @@ export const fieldRequirement = ({id, section, code, codes = [code], path, messa
     outputDiagnostics: {
         codes,
         itemOf: (diagnostic, recipe) => samePath(diagnostic.path, path)
-            ? {id, path, label: msg(section.label), ...presentation && {presented: presentation(diagnostic, recipe)}}
+            ? {id, path, label: feedbackMessage(section.label), ...presentation && {presented: presentation(diagnostic, recipe)}}
             : null
     },
     ...editor && {

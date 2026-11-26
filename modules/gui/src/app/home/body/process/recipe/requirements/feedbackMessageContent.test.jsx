@@ -25,13 +25,14 @@ import {selectTab} from '~/widget/tabs/tabActions'
 import {Tabs} from '~/widget/tabs/tabs'
 
 import {classificationTrainingDataRequirements} from '../classification/trainingDataRequirements'
+import {remappingRequirements} from '../remapping/remappingRequirements'
 import {describeFeedback, feedbackMessage, feedbackText, joinFeedback, recipeReference} from './feedbackMessage'
 import {feedbackContent, joinFeedbackContent} from './feedbackMessageContent'
 import {referenceFeedback} from './referenceFeedback'
 import {withItemProblems, withSourceProblems} from './selectedSource'
 import {itemStatusesOf, sectionStatusOf} from './selectedSourceStatus'
 import {sourceInputFeedback} from './sourceInputFeedback'
-import {UNSUPPORTED} from './sourceRequirements'
+import {readSourceRequirements, UNSUPPORTED} from './sourceRequirements'
 
 const fake = vi.hoisted(() => ({load: vi.fn(), error: vi.fn(), applied: vi.fn(), cancelled: vi.fn()}))
 vi.mock('~/apiRegistry', () => ({default: {recipe: {load$: (...args) => fake.load(...args), save$: () => NEVER}}}))
@@ -246,6 +247,150 @@ describe('recipe links in shared validation presentation', () => {
         expect(links()).toHaveLength(0)
     })
 })
+
+describe('structured requirement labels at presentation', () => {
+    it('translates prerequisite tokens while preserving literal user labels that look like keys', async () => {
+        const reads = readSourceRequirements(labelOptions())
+        const status = itemStatusesOf(reads, SECTION.id).waiting
+
+        await mount(status)
+        await openFeedback()
+
+        expect(tooltip().textContent).toBe('Depends on IMG, process.panels.inputImagery.button, which need attention.')
+    })
+
+    it.each(['plain', 'rich'])('renders a translated item label with a %s diagnosis', async mode => {
+        const reads = readSourceRequirements(labelOptions(mode))
+        const status = sectionStatusOf({}, reads, SECTION.id)
+
+        await mount(status)
+        await openFeedback()
+
+        expect(tooltip().textContent).toMatch(/^IMG: /)
+        expect(tooltip().textContent).not.toContain('[object Object]')
+        if (mode === 'rich') {
+            expect(links().map(button => button.textContent)).toEqual(['Provider'])
+        } else {
+            expect(tooltip().textContent).toBe('IMG: Choose imagery')
+        }
+    })
+
+    it('presents constraint problems once in constraint order, regardless of diagnostic collection order', async () => {
+        const declaration = remappingRequirements[0]
+        const diagnostics = [
+            {code: 'MISSING_CONSTRAINT_INPUT', path: ['model', 'legend', 'entries', 0, 'constraints', 1]},
+            {code: 'MISSING_CONSTRAINT_INPUT', path: ['model', 'legend', 'entries', 0, 'constraints', 2]},
+            {code: 'CONSTRAINT_BAND_NOT_INCLUDED', path: ['model', 'legend', 'entries', 0, 'constraints', 0]}
+        ]
+        const item = {constraints: [{band: 'ndvi'}, {band: 'class'}, {band: 'other'}]}
+        const status = {state: 'UNMET_CONFIGURATION', advisories: [], ...declaration.requirement.describe({diagnostics, item})}
+
+        expect(status.message).toBe('A constraint reads band "ndvi", which its input does not include.')
+        expect(status.details).toEqual(['A constraint reads an input that has been removed.'])
+
+        await mount(status)
+        await openFeedback()
+
+        expect(tooltip().textContent).toBe(status.message)
+    })
+})
+
+describe('local requirement presentation', () => {
+    it('keeps a dependent section quiet until its prerequisite in another section is repaired', () => {
+        const source = {id: 'source', label: 'Source', facts: {ok: false}}
+        const dependent = {id: 'dependent', label: 'Dependent', facts: {ok: false}, prerequisites: [{declaration: 'first', item: source.id}]}
+        const options = configurationOptions([
+            {id: 'first', section: {id: 'first'}, items: [source]},
+            {id: 'second', section: {id: 'second'}, items: [dependent]}
+        ])
+
+        const reads = readSourceRequirements(options)
+
+        expect(sectionStatusOf({}, reads, 'first').message).toBe('Source: Choose imagery')
+        expect(sectionStatusOf({}, reads, 'second')).toBeNull()
+        expect(itemStatusesOf(reads, 'second')).toEqual({})
+
+        source.facts.ok = true
+        const repaired = readSourceRequirements({...options, recipe: {...options.recipe}})
+
+        expect(sectionStatusOf({}, repaired, 'first')).toBeNull()
+        expect(sectionStatusOf({}, repaired, 'second').message).toBe('Dependent: Choose imagery')
+        expect(itemStatusesOf(repaired, 'second').dependent.message).toBe('Choose imagery')
+    })
+
+    it('says a wrong value before unfinished setup and a dependent prerequisite', () => {
+        const options = configurationOptions([{id: 'items', section: SECTION, items: [
+            {id: 'unfinished', label: 'Setup', facts: {ok: false, incomplete: true}},
+            {id: 'wrong', label: 'Source', facts: {ok: false}},
+            {id: 'waiting', label: 'Dependent', facts: {ok: true}, prerequisites: [{declaration: 'items', item: 'wrong'}]}
+        ]}])
+
+        const status = sectionStatusOf({}, readSourceRequirements(options), SECTION.id)
+
+        expect(status.message).toBe('Source: Choose imagery')
+        expect(status.incomplete).toBe(false)
+        expect(status.details).toEqual(['Dependent: Depends on Source, which need attention.', 'Setup: Choose imagery'])
+    })
+
+    it('deduplicates an item’s findings, keeps wrong values first and retains recipe links', async () => {
+        const options = configurationOptions([
+            {id: 'unfinished', section: SECTION, items: [{id: 'same', facts: {ok: false, incomplete: true}}]},
+            ...['first', 'duplicate'].map(id => ({id, section: SECTION, items: [{id: 'same', facts: {ok: false}}]}))
+        ])
+        const declarations = options.recipeTypeOf().sourceRequirements
+        declarations[0].requirement = {...declarations[0].requirement, describe: () => ({message: 'Choose imagery', details: []})}
+        for (const declaration of declarations.slice(1)) {
+            declaration.requirement = {...declaration.requirement, describe: () => ({
+                ...describeFeedback(feedbackMessage('process.source.status.recipeNeedsAttention', {recipe: recipeReference('b', 'Provider')})), details: []
+            })}
+        }
+
+        const status = itemStatusesOf(readSourceRequirements(options), SECTION.id).same
+
+        expect(status.message).toBe('Provider needs attention. Choose imagery')
+        expect(status.incomplete).toBe(false)
+        expect(feedbackText(status.messageContent)).toBe(status.message)
+
+        await mount(status)
+        await openFeedback()
+
+        expect(tooltip().textContent).toBe(status.message)
+        expect(links().map(button => button.textContent)).toEqual(['Provider'])
+    })
+})
+
+const configurationOptions = declarations => {
+    const definition = {sourceRequirements: declarations.map(({items, ...declaration}) => ({
+        ...declaration,
+        localFacts: () => ({}), items: () => items,
+        requirement: {
+            evaluate: ({ok, incomplete = false}) => ({status: ok ? 'SUPPORTED' : 'UNSUPPORTED', diagnostic: {incomplete}}),
+            describe: () => ({message: 'Choose imagery', details: []})
+        }, operations: []
+    }))}
+    return {state: {}, recipe: {id: 'configuration', type: 'TEST', model: {}}, recipeTypeOf: () => definition}
+}
+
+const labelOptions = (mode = 'plain') => {
+    const declaration = {
+        id: 'labels', section: SECTION, localFacts: () => ({}),
+        items: () => [
+            {id: 'translated', label: feedbackMessage('process.panels.inputImagery.button'), facts: {ok: false}},
+            {id: 'literal', label: 'process.panels.inputImagery.button', facts: {ok: false}},
+            {id: 'waiting', label: 'Waiting', facts: {ok: true}, prerequisites: [
+                {declaration: 'labels', item: 'translated'}, {declaration: 'labels', item: 'literal'}
+            ]}
+        ],
+        requirement: {
+            evaluate: ({ok}) => ({status: ok ? 'SUPPORTED' : 'UNSUPPORTED', diagnostic: {}}),
+            describe: () => mode === 'rich'
+                ? {...describeFeedback(feedbackMessage('process.source.status.recipeNeedsAttention', {recipe: recipeReference('b', 'Provider')})), details: []}
+                : {message: 'Choose imagery', details: []}
+        }, operations: []
+    }
+    const definition = {sourceRequirements: [declaration]}
+    return {state: {}, recipe: {id: 'labels', type: 'LABELS', model: {}}, recipeTypeOf: () => definition}
+}
 
 const readFor = referenceFeedbackValue => {
     const declaration = referenceFeedback({section: SECTION, roles: [], itemOf: () => null})

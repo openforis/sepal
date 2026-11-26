@@ -4,7 +4,7 @@ import {getRecipeType} from '~/app/home/body/process/recipeTypeRegistry'
 import {selectFrom} from '~/stateUtils'
 import {msg} from '~/translate'
 
-import {describeFeedback, feedbackMessage, joinFeedback, recipeReference} from './feedbackMessage'
+import {describeFeedback, feedbackMessage, feedbackText, joinFeedback, recipeReference} from './feedbackMessage'
 import {
     CHECKED,
     CHECKING,
@@ -259,7 +259,7 @@ const configurationStatusOf = (reads, sectionId) => {
             .map(({read, message, messageContent, details, incomplete}) => read.item
                 ? {...(messageContent
                     ? describeFeedback(feedbackMessage('process.requirement.itemProblem', {item: read.item.label, message: messageContent}))
-                    : {message: msg('process.requirement.itemProblem', {item: read.item.label, message})}), details, incomplete}
+                    : {message: msg('process.requirement.itemProblem', {item: feedbackText(read.item.label), message})}), details, incomplete}
                 : {message, messageContent, details, incomplete})
     ], ({incomplete}) => incomplete ? 1 : 0)
     return problems.length
@@ -318,7 +318,7 @@ const itemStatusOf = statuses => {
 const saying = ({message, messageContent}) => messageContent || message
 
 const prerequisitesMessage = prerequisites =>
-    msg('process.requirement.prerequisiteUnmet', {items: prerequisites.map(({label, item}) => label || item).join(', ')})
+    msg('process.requirement.prerequisiteUnmet', {items: prerequisites.map(({label, item}) => feedbackText(label || item)).join(', ')})
 
 // The unmet prerequisites of a read not known to lie in another section.
 const localPrerequisites = ({declaration, unmetPrerequisites}) =>

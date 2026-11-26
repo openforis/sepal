@@ -1,24 +1,14 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
 
-// Whether a Time Series' or a CCDC's pixel chart may read observations, through their real registrations and the
-// shared readiness of PIXEL_OBSERVATIONS: the Classification their Sources select must be one the collection's images
-// can feed, and trainable, whatever band is charted (type/timeSeries.js, ccdc.js), judged at whatever pixel is chosen,
-// so the AOI is no concern of it. Either problem withdraws the observations, naming Sources, where it is said. What the session does not hold is
-// waited for, under a key naming the operation, and an answer the runtime holds for another question never stands in.
+import {classificationReferenceFeedback, collectionClassifierRequirements} from '../collections/collectionClassifierRequirements'
+import {pixelOperationsAvailability} from '../requirements/operationAvailability'
+import {readOperationReadiness} from '../requirements/operationReadiness'
 
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/apiRegistry', () => ({default: {}}))
-
-const {addRecipeType, getRecipeType} = await import('../../recipeTypeRegistry')
-const {default: ccdc} = await import('../ccdc/ccdc')
-const {default: timeSeries} = await import('../timeSeries/timeSeries')
-const {pixelOperationsAvailability} = await import('../requirements/operationAvailability')
-const {readOperationReadiness} = await import('../requirements/operationReadiness')
-
-addRecipeType(ccdc())
-addRecipeType(timeSeries())
+const types = Object.fromEntries(['CCDC', 'TIME_SERIES'].map(type => {
+    const section = {id: 'sources', label: `process.${type === 'CCDC' ? 'ccdc' : 'timeSeries'}.panel.sources.button`}
+    return [type, {sourceRequirements: [...collectionClassifierRequirements(section), classificationReferenceFeedback(section)]}]
+}))
+const recipeTypeOf = type => types[type]
 
 describe.each(['CCDC', 'TIME_SERIES'])('a %s\'s pixel observations', type => {
     it('are not available where its classification\'s classifier the images cannot feed, said in Sources', () => {
@@ -167,7 +157,7 @@ const loadedRecipesOf = (recipe, classification) =>
     Object.fromEntries([recipe, classification, classification && MOSAIC].filter(Boolean).map(record => [record.id, record]))
 
 const assess = (recipe, classification, heldFor = () => null) =>
-    pixelOperationsAvailability({state: {process: {loadedRecipes: loadedRecipesOf(recipe, classification)}}, recipe, heldFor, operations: ['PIXEL_OBSERVATIONS']})
+    pixelOperationsAvailability({recipeTypeOf, state: {process: {loadedRecipes: loadedRecipesOf(recipe, classification)}}, recipe, heldFor, operations: ['PIXEL_OBSERVATIONS']})
 
 const readHeld = (recipe, heldFor) =>
     readOperationReadiness({recipe, operation: 'PIXEL_OBSERVATIONS', loadedRecipes: loadedRecipesOf(recipe), heldFor})
@@ -176,5 +166,5 @@ const read = (recipe, classification) =>
     readOperationReadiness({recipe, operation: 'PIXEL_OBSERVATIONS', loadedRecipes: loadedRecipesOf(recipe, classification)})
 
 // Where the type says what its classifier inputs need, as its Sources toolbar button does.
-const sourcesSectionOf = type => getRecipeType(type).sourceRequirements
+const sourcesSectionOf = type => recipeTypeOf(type).sourceRequirements
     .find(({id}) => id === 'sources.classification.classifierInputs').section.label

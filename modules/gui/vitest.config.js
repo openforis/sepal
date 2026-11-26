@@ -40,6 +40,7 @@ const REUSED = [
     'src/app/home/body/process/recipe/opticalMosaic/daysBetween.test.js',
     'src/app/home/body/process/recipe/outputs/mapDependencyGraph.test.js',
     'src/app/home/body/process/recipe/outputs/modelDerivedOutput.test.js',
+    'src/app/home/body/process/recipe/outputs/recipeOutput.test.js',
     'src/app/home/body/process/recipe/outputs/registeredPresentation.test.js',
     'src/app/home/body/process/recipe/outputs/visualizationMatching.test.js',
     'src/app/home/body/process/recipe/planetMosaic/planetMosaicOutput.test.js',

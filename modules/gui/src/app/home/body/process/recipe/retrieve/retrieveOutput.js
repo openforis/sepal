@@ -82,7 +82,7 @@ export const ASSETS_UNAVAILABLE = 'ASSETS_UNAVAILABLE'
 // `pending` is an answer the runtime does not yet hold for the current key - loading, or about to be. `recordOf(id)` is
 // a record of the output's closure as the answer the runtime holds read it, or null: what a request offers of a record
 // the session does not hold (selectedClassification.js).
-export const readRetrieveOutput = ({state, recipeId, heldFor, evidenceOwnerOf, now = Date.now()}) => {
+export const readRetrieveOutput = ({state, recipeId, heldFor, evidenceOwnerOf, now = Date.now(), recipeTypeOf}) => {
     const loadedRecipes = selectFrom(state, 'process.loadedRecipes') || {}
     const recipe = loadedRecipes[recipeId]
     if (!recipe) {
@@ -91,22 +91,23 @@ export const readRetrieveOutput = ({state, recipeId, heldFor, evidenceOwnerOf, n
     const graph = buildMapDependencyGraph({recipe, loadedRecipes})
     const output = readRecipeOutput({
         recipe, product: {name: IMAGE_OUTPUT}, graph, heldFor, currency: recordStalenessOfState(state),
-        assetEvidence: assetEvidenceOfState(state)
+        assetEvidence: assetEvidenceOfState(state),
+        recipeTypeOf
     })
     const held = output.acquisition && heldFor(output.acquisition.key)
     const pending = Boolean(output.acquisition) && !held
     const recordOf = id => held?.basis?.find(entry => entry.id === id)?.content || null
     // A configuration that does not meet its own requirements is refused for that, whatever its output reads as: the
     // image it would build is not one it can. One its output read refuses is refused for that, naming its section.
-    const unmet = configurationGate({recipe, operation: IMAGE_OUTPUT})
-        || outputRequirementGate({recipe, output, operation: IMAGE_OUTPUT})
+    const unmet = configurationGate({recipe, operation: IMAGE_OUTPUT, recipeTypeOf})
+        || outputRequirementGate({recipe, output, operation: IMAGE_OUTPUT, recipeTypeOf})
     if (unmet) {
         return {recipe, graph, output: withheld(output, unmet), pending: false, recordOf}
     }
     const gate = output.status === READY
         && authorityGate({
             state, recipe, graph, basis: held?.basis || [], assets: held?.assets || [], observedAt: held?.observedAt ?? null,
-            dependencyValidity: output.dependencyValidity, evidenceOwnerOf, heldFor, now
+            dependencyValidity: output.dependencyValidity, evidenceOwnerOf, heldFor, now, recipeTypeOf
         })
     return gate
         ? {recipe, graph, output: withheld(output, gate), pending: gate.wait, recordOf}
@@ -224,7 +225,7 @@ export const submitRetrieve = ({recipe, output, pending, request, task = {}, sub
 
 // Why the description may not authorize an export now, if it may not: {wait, code, recipeId}. A wait comes after
 // every block, so nothing that blocks is reported as pending.
-const authorityGate = ({state, recipe, graph, basis, assets, observedAt, dependencyValidity, evidenceOwnerOf, heldFor, now}) => {
+const authorityGate = ({state, recipe, graph, basis, assets, observedAt, dependencyValidity, evidenceOwnerOf, heldFor, now, recipeTypeOf}) => {
     const listing = listingAuthority({listingState: selectFrom(state, 'process.recipeListing'), now})
     if (listing !== CURRENT) {
         return listing === WAITING
@@ -250,7 +251,7 @@ const authorityGate = ({state, recipe, graph, basis, assets, observedAt, depende
     // Dependencies known to be unsound already refuse it, with what it describes (unresolvedOutput).
     const requirement = dependencyValidity && dependencyValidity.status !== VALID
         ? null
-        : retrieveAvailability({state, recipe, evidenceOwnerOf, heldFor, now}).gate
+        : retrieveAvailability({state, recipe, evidenceOwnerOf, heldFor, now, recipeTypeOf}).gate
     const reasons = [...drafts, ...unauthorized, ...(requirement ? [requirement] : [])]
     return reasons.find(({wait}) => !wait) || reasons[0] || null
 }

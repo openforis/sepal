@@ -16,6 +16,11 @@ afterAll(() => notices.unsubscribe())
 const submitted = []
 const submitExport = task => submitted.push(task)
 
+const {readImageOutput} = await import('#sepal/recipe/output/readImageOutput')
+const {recipeType} = await import('#sepal/recipe/recipeTypeRegistry')
+const {buildMapDependencyGraph} = await import('../outputs/mapDependencyGraph')
+const {remappingInputRequirements, remappingRequirements} = await import('../remapping/remappingRequirements')
+const {retrieveTask: remappingTask} = await import('../remapping/remappingRecipe')
 const {addRecipeType} = await import('../../recipeTypeRegistry')
 const {physicalRequest, readRetrieveOutput, retrieveDecision, submitRetrieve} = await import('./retrieveOutput')
 
@@ -135,6 +140,55 @@ const RADAR = {
 const OVER_UNLOADED_AOI = {
     ...RADAR,
     model: {...RADAR.model, aoi: {type: 'RECIPE', id: 'aoi-recipe-1'}}
+}
+
+describe('submitting a Remapping with confirmed constraint evidence', () => {
+    it.each([
+        ['a missing selected band', 'ndvi', false],
+        ['a repaired constraint', 'class', true]
+    ])('exports only after the requirement is met: %s', (_case, band, allowed) => {
+        const options = remappingOptions(band)
+
+        const {recipe, output, pending} = readRetrieveOutput(options)
+        const accepted = submitRetrieve({
+            recipe, output, pending, task: remappingTask,
+            request: physicalRequest({output, retrieveOptions: {destination: 'GEE', assetId: 'users/x/remapped', scale: 30, useAllBands: true}}),
+            submitExport
+        })
+
+        expect(accepted).toBe(allowed)
+        if (allowed) {
+            expect(submitted.map(({params: {image}}) => [image.recipe.id, image.bands.selection, image.pyramidingPolicy]))
+                .toEqual([[recipe.id, ['class'], {class: 'mode'}]])
+            expect(notified).toEqual([])
+        } else {
+            expect(submitted).toEqual([])
+            expect(notified).toHaveLength(1)
+            expect(output.diagnostics).toEqual([{code: 'CONFIGURATION_UNMET', section: 'process.remapping.panel.mapping.button.label'}])
+        }
+    })
+})
+
+const remappingOptions = band => {
+    const assetId = 'users/x/classified'
+    const recipe = {id: 'remapped', type: 'REMAPPING', title: 'Remapped', model: {
+        inputImagery: {images: [{imageId: 'input', type: 'ASSET', id: assetId, includedBands: [{id: 'selected', band: 'class'}]}]},
+        legend: {entries: [{id: 'forest', value: 1, label: 'Forest', constraints: [{image: 'input', band, operator: '>', value: 0}]}]}
+    }}
+    const loadedRecipes = {[recipe.id]: recipe}
+    const graph = buildMapDependencyGraph({recipe, loadedRecipes})
+    const {description, diagnostics, readiness} = readImageOutput({
+        graph,
+        declarationFor: ({type}) => recipeType(type)?.imageOutput,
+        readinessFor: ({type}) => recipeType(type),
+        observationFor: () => ({bands: [{name: 'class', dataType: {arrayDimensions: 0}}], evidence: []})
+    })
+    const terminal = {status: 'READY', description, diagnostics, readiness, dependencyValidity: {status: 'VALID', diagnostics: []}}
+    const definition = {sourceRequirements: [...remappingInputRequirements, ...remappingRequirements]}
+    return {
+        state: {process: {loadedRecipes, recipeListing: {checkedAt: Date.now()}}},
+        recipeId: recipe.id, heldFor: () => terminal, recipeTypeOf: () => definition
+    }
 }
 
 // The read a panel would make of the first recipe, with the others loaded beside it, retaining `held` if given.

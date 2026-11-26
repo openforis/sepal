@@ -32,11 +32,11 @@ import {
 // chart's observations show - those the type's `observedBands(recipe)` names, where it names any. Established, but with
 // no band to plot (`noChartableBand`), it is not available either; while what can be plotted is not established, that
 // is not known.
-export const pixelChartAvailability = ({state, recipe, evidenceOwnerOf, heldFor, now}) => {
-    const reads = readSourceRequirements({state, recipe, evidenceOwnerOf, heldFor, now})
+export const pixelChartAvailability = ({state, recipe, evidenceOwnerOf, heldFor, now, recipeTypeOf = getRecipeType}) => {
+    const reads = readSourceRequirements({state, recipe, evidenceOwnerOf, heldFor, now, recipeTypeOf})
     const gate = requestGateOf(reads, PIXEL_SEGMENTS)
     const chartable = establishedIn(reads.filter(({declaration}) => declaration.requirement?.id === CHARTABLE_SEGMENTS.id), PIXEL_SEGMENTS)
-    const bands = chartable ? chartBands(recipe, chartable.measures) : []
+    const bands = chartable ? chartBands(recipe, chartable.measures, recipeTypeOf) : []
     const noChartableBand = Boolean(chartable) && !bands.length
     return {available: !gate && !noChartableBand, gate, chartable, bands, noChartableBand}
 }
@@ -53,11 +53,11 @@ export const pixelChartAvailability = ({state, recipe, evidenceOwnerOf, heldFor,
 // and a chart charted from another is charted again. What the session does not hold is read by the runtime for as long
 // as the operations are watched (watchOperations). `recordOf(id)` is a record of their closure as these reads resolved
 // it (operationReadiness.js).
-export const pixelOperationsAvailability = ({state, recipe, heldFor, operations}) => {
+export const pixelOperationsAvailability = ({state, recipe, heldFor, operations, recipeTypeOf = getRecipeType}) => {
     const loadedRecipes = state.process?.loadedRecipes || {}
     const reads = operations.map(operation => readOperationReadiness({recipe, operation, loadedRecipes, heldFor}))
     const [{computation}] = reads
-    const gates = reads.map(({readiness, dependencyValidity}) => operationGate(recipe, readiness, dependencyValidity)).filter(Boolean)
+    const gates = reads.map(({readiness, dependencyValidity}) => operationGate(recipe, readiness, dependencyValidity, recipeTypeOf)).filter(Boolean)
     const gate = combineOperationGates(...gates) || draftGate(state, recipe, computation)
     const recordOf = id => reads.map(read => read.recordOf(id)).find(Boolean) || null
     return {available: !gate, gate, computation, recordOf}
@@ -73,7 +73,7 @@ export const combineOperationGates = (...gates) => gates.find(gate => gate?.with
 // found (SRC for a selected Classification); what is still to be read, or could not be, draws nothing new. A product of
 // a type declaring nothing of it is drawn from its description alone (judgesMapProduct). The layer watches the operation
 // while it shows it (watchOperations).
-export const mapProductGate = ({state, recipe, product, heldFor}) => {
+export const mapProductGate = ({state, recipe, product, heldFor, recipeTypeOf = getRecipeType}) => {
     const operation = mapProductOperation(recipe, product)
     if (!operation) {
         return null
@@ -81,7 +81,7 @@ export const mapProductGate = ({state, recipe, product, heldFor}) => {
     const {readiness, dependencyValidity} = readOperationReadiness({
         recipe, operation, loadedRecipes: state.process?.loadedRecipes || {}, heldFor
     })
-    return operationGate(recipe, readiness, dependencyValidity)
+    return operationGate(recipe, readiness, dependencyValidity, recipeTypeOf)
 }
 
 // The operation a named map product's readiness is read as, where its type declares anything of it; null for the image
@@ -103,9 +103,9 @@ const draftGate = (state, recipe, computation) => {
     return draft ? {wait: draft.wait, withdraw: false, code: draft.code, section: null} : null
 }
 
-const operationGate = (recipe, readiness, validity) => {
+const operationGate = (recipe, readiness, validity, recipeTypeOf) => {
     if (readiness.status === NOT_READY) {
-        return {wait: false, withdraw: true, code: CONFIGURATION_UNMET, section: sectionOfFindings(recipe, readiness.findings)}
+        return {wait: false, withdraw: true, code: CONFIGURATION_UNMET, section: sectionOfFindings(recipe, readiness.findings, recipeTypeOf)}
     }
     if (validity?.status === INVALID) {
         return {wait: false, withdraw: true, code: CONFIGURATION_UNMET, section: null}
@@ -123,13 +123,13 @@ const operationGate = (recipe, readiness, validity) => {
 // does, and the section named explains it; one still checking, or unable to check, only holds the submission.
 // Retrieve exports a recipe's image, unless its type names another operation Retrieve carries out
 // (`retrieveOperation`) - Sampling Design's samples, say.
-export const retrieveAvailability = ({state, recipe, evidenceOwnerOf, heldFor, now}) => {
-    const operation = getRecipeType(recipe.type)?.retrieveOperation || IMAGE_OUTPUT
-    const gate = requestGate({state, recipe, operation, evidenceOwnerOf, heldFor, now})
+export const retrieveAvailability = ({state, recipe, evidenceOwnerOf, heldFor, now, recipeTypeOf = getRecipeType}) => {
+    const operation = recipeTypeOf(recipe.type)?.retrieveOperation || IMAGE_OUTPUT
+    const gate = requestGate({state, recipe, operation, evidenceOwnerOf, heldFor, now, recipeTypeOf})
     return {available: !gate, gate}
 }
 
-const chartBands = (recipe, measures) => {
-    const observedBands = getRecipeType(recipe.type)?.observedBands
+const chartBands = (recipe, measures, recipeTypeOf) => {
+    const observedBands = recipeTypeOf(recipe.type)?.observedBands
     return observedBands ? _.intersection(measures, observedBands(recipe)) : measures
 }

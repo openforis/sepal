@@ -2,6 +2,7 @@ import {MISSING_INPUT_BAND} from '#sepal/recipe/output/diagnostic'
 import {SUPPORTED, unsupported} from '#sepal/recipe/requirement/verdict'
 import {INPUT_IMAGE, INPUT_IMAGERY_PATH, inputImageryRequirement} from '#sepal/recipe/source/inputImagery'
 import {IMAGE_OUTPUT} from '~/app/home/body/process/recipe/outputs/recipeOutput'
+import {feedbackMessage} from '~/app/home/body/process/recipe/requirements/feedbackMessage'
 import {referenceFeedback} from '~/app/home/body/process/recipe/requirements/referenceFeedback'
 import {msg} from '~/translate'
 
@@ -32,7 +33,7 @@ export const missingInputImageryRequirement = section => ({
     id: MISSING_INPUT_IMAGERY,
     section,
     localFacts: recipe => ({missing: lacksInputImagery(recipe.model)}),
-    items: facts => [{id: INPUT_IMAGES_ITEM, path: INPUT_IMAGERY_PATH, label: msg(section.label), facts}],
+    items: facts => [{id: INPUT_IMAGES_ITEM, path: INPUT_IMAGERY_PATH, label: feedbackMessage(section.label), facts}],
     requirement: {
         id: MISSING_INPUT_IMAGERY,
         evaluate: ({missing}) => missing
