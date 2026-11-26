@@ -89,9 +89,12 @@ vi.mock('~/app/home/body/process/recipeTypeRegistry', async () => {
 
 const {RecipeImageLayer} = await import('./recipeImageLayer')
 const {recipeContent} = await import('../outputs/recipeContent')
-const {compatibleBasis, outputLoading, productArgs} = await import('../outputs/recipeOutput')
+const {compatibleBasis, createRecipeOutput, productArgs} = await import('../outputs/recipeOutput')
 const {OutputRegistry} = await import('../../sourceRuntime/outputRegistry')
 const {visualizations: radarPresets} = await import('../radarMosaic/visualizations')
+
+const recipeOutput = createRecipeOutput()
+const mapProps = props => ({...props, recipeOutput, layerOutput: recipeOutput.layer(props.recipe, props.layerConfig)})
 
 beforeEach(() => {
     state.constructed = []
@@ -112,7 +115,7 @@ const build = ({recipe, visParams, previousLayer, mode = {}}) => {
     const updates = []
     let current = recipe
     const runtime = runtimeOf(() => ({[current.id]: current}))
-    const instance = new RecipeImageLayer({
+    const instance = new RecipeImageLayer(mapProps({
         currentRecipe: recipe,
         recipe,
         sourceId: 'this-recipe',
@@ -126,7 +129,7 @@ const build = ({recipe, visParams, previousLayer, mode = {}}) => {
         boundsChanged$: null,
         dragging$: null,
         cursor$: null
-    })
+    }))
     instance.layer = previousLayer
     // React hands componentDidUpdate the previous props; the reconciler reads the current ones. Passing the same
     // props back is the realistic case - available bands changed while the layer config did not.
@@ -136,14 +139,14 @@ const build = ({recipe, visParams, previousLayer, mode = {}}) => {
     const setRecipe = recipe => {
         current = recipe
         runtime.sessionChanged()
-        instance.props = {
+        instance.props = mapProps({
             ...instance.props,
             recipe,
             currentRecipe: recipe,
             dependencyGraph: {recipes: [recipe], edges: [], diagnostics: []}
-        }
+        })
     }
-    const setLayerConfig = layerConfig => instance.props = {...instance.props, layerConfig}
+    const setLayerConfig = layerConfig => instance.props = mapProps({...instance.props, layerConfig})
     // What the declaration describes changed, the recipe read again unchanged.
     const describedAs = bands => {
         synthetic.bands = bands
@@ -1135,7 +1138,7 @@ const runtimeOf = catalogue => {
     const registry = new OutputRegistry({
         session: () => ({catalogue: catalogue(), credentials, closed: false}),
         sessionChanges$: changes,
-        acquisitionOf: outputLoading,
+        acquisitionOf: recipeOutput.plan,
         operationOf: ({kind}) => new Observable(subscriber => {
             const operation = {kind, subscriber, torndown: false}
             operations.push(operation)
@@ -1171,10 +1174,10 @@ const shown = ({recipe, records = [], visParams, layerConfig = {visParams}}) => 
     const rerender = () => instance.componentDidUpdate(instance.props)
     const updateLayerConfig = layerConfig => {
         updates.push(layerConfig)
-        instance.props = {...instance.props, layerConfig: {...instance.props.layerConfig, ...layerConfig}}
+        instance.props = mapProps({...instance.props, layerConfig: {...instance.props.layerConfig, ...layerConfig}})
         rerender()
     }
-    const instance = new RecipeImageLayer({
+    const instance = new RecipeImageLayer(mapProps({
         currentRecipe: recipe,
         recipe,
         sourceId: 'this-recipe',
@@ -1188,7 +1191,7 @@ const shown = ({recipe, records = [], visParams, layerConfig = {visParams}}) => 
         boundsChanged$: null,
         dragging$: null,
         cursor$: null
-    })
+    }))
     instance.forceUpdate = () => {}
     instance.componentDidMount()
     const settle = ({subscriber}, terminal) => {
@@ -1196,14 +1199,14 @@ const shown = ({recipe, records = [], visParams, layerConfig = {visParams}}) => 
         subscriber.complete()
     }
     const setLayerConfig = next => {
-        instance.props = {...instance.props, layerConfig: next}
+        instance.props = mapProps({...instance.props, layerConfig: next})
         rerender()
     }
     // The store changes first and the runtime hears it inside the dispatch, before React re-renders the layer.
     const setRecipe = next => {
         catalogue = {...catalogue, [next.id]: next}
         runtime.sessionChanged()
-        instance.props = {...instance.props, recipe: next, currentRecipe: next, dependencyGraph: graphOf(next)}
+        instance.props = mapProps({...instance.props, recipe: next, currentRecipe: next, dependencyGraph: graphOf(next)})
         rerender()
     }
     return {instance, runtime, updates, settle, setLayerConfig, setRecipe, rerender}

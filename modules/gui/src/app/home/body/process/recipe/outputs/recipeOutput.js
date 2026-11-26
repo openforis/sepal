@@ -12,7 +12,7 @@ import {getRecipeType} from '../../recipeTypeRegistry'
 import {isDefinitiveFailure} from '../../sourceRuntime/assetEvidence'
 import {recordCurrency} from '../../sourceRuntime/recordCurrency'
 import {SOURCE_REVISION_BEHIND} from '../../sourceRuntime/sourceRuntimeError'
-import {IMAGE_OUTPUT} from './layerProduct'
+import {IMAGE_OUTPUT, mapLayerOutput} from './layerProduct'
 import {buildMapDependencyGraph} from './mapDependencyGraph'
 import {recipeContent} from './recipeContent'
 
@@ -77,12 +77,22 @@ export const REFRESH = 'REFRESH'
 export const UNKNOWN_PRODUCT = 'UNKNOWN_PRODUCT'
 export const ASSET_UNAVAILABLE = 'ASSET_UNAVAILABLE'
 
-export const readRecipeOutput = ({recipe, product, graph, heldFor = () => null, currency = null, assetEvidence = {}, explain = false, recipeTypeOf = getRecipeType}) => {
-    const {refresh, acquisition, sessionRead} = outputPlanOf({recipe, product, graph, currency, heldFor, explain, recipeTypeOf})
+export const createRecipeOutput = (recipeTypeOf = getRecipeType) => ({
+    read: question => readOutput(question, recipeTypeOf(question.recipe.type)),
+    plan: question => planOutput(question, recipeTypeOf),
+    layer: (recipe, layerConfig) => mapLayerOutput(recipeTypeOf(recipe.type)?.mapProducts, layerConfig),
+    presets: recipe => recipeTypeOf(recipe.type)?.getPreSetVisualizations?.(recipe) || []
+})
+
+export const readRecipeOutput = ({recipeTypeOf = getRecipeType, ...question}) =>
+    readOutput(question, recipeTypeOf(question.recipe.type))
+
+const readOutput = ({recipe, product, graph, heldFor = () => null, currency = null, assetEvidence = {}, explain = false}, type) => {
+    const {refresh, acquisition, sessionRead} = outputPlanOf({recipe, product, graph, currency, heldFor, explain, type})
     if (refresh) {
         return {...refresh, assets: graphAssets(graph)}
     }
-    const {answer: session, type} = sessionRead
+    const {answer: session} = sessionRead
     const held = acquisition && heldFor(acquisition.key)
     const assets = held?.assets?.length ? _.uniq([...sessionRead.assets, ...held.assets]).sort() : sessionRead.assets
     const read = held ? heldAnswer({session, kind: acquisition.kind, terminal: held}) : session
@@ -96,12 +106,12 @@ export const readRecipeOutput = ({recipe, product, graph, heldFor = () => null, 
     return {...read, ...display, acquisition, assets}
 }
 
-const outputPlanOf = ({recipe, product, graph, currency, heldFor, explain, recipeTypeOf}) => {
+const outputPlanOf = ({recipe, product, graph, currency, heldFor, explain, type}) => {
     const refresh = currency && refreshing({graph, currency, heldFor})
     if (refresh) {
         return {refresh, acquisition: refresh.acquisition}
     }
-    const sessionRead = sessionReadOf({recipe, product, graph, type: recipeTypeOf(recipe.type)})
+    const sessionRead = sessionReadOf({recipe, product, graph, type})
     const kind = explain && sessionRead.explainable ? EXPLAIN : sessionRead.acquisition
     return {sessionRead, acquisition: kind ? {kind, key: sessionRead.keyOf(kind)} : null}
 }
@@ -166,13 +176,16 @@ export const graphAssets = graph =>
 // What a watched question needs loaded, from the same graph and read its consumers render from: the acquisition with
 // the recipe, graph and session records it names, or null when the session answers on its own or holds no such
 // recipe. A question about a candidate reads the recipe it carries, over the session's records.
-export const outputLoading = ({recipeId, product, explain, candidate, catalogue, session, recipeTypeOf = getRecipeType}) => {
+export const outputLoading = ({recipeTypeOf = getRecipeType, ...question}) => planOutput(question, recipeTypeOf)
+
+const planOutput = ({recipeId, product, explain, candidate, catalogue, session}, recipeTypeOf) => {
     const recipe = candidate || catalogue[recipeId]
     if (!recipe) {
         return null
     }
     const graph = buildMapDependencyGraph({recipe, loadedRecipes: catalogue})
-    const {acquisition} = outputPlanOf({recipe, product, graph, currency: session && recordCurrency(session), explain, recipeTypeOf})
+    const type = recipeTypeOf(recipe.type)
+    const {acquisition} = outputPlanOf({recipe, product, graph, currency: session && recordCurrency(session), explain, type})
     // Refreshing reads storage, not the session's records, which are what it replaces.
     return acquisition && {acquisition, recipe, graph, records: acquisition.kind === REFRESH ? [] : graph.recipes}
 }

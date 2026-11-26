@@ -116,6 +116,7 @@ export const createSourceRuntime = ({
     environment$,
     session = () => NO_SESSION,
     sessionChanges$ = NEVER,
+    planOutput = outputLoading,
     createObserver = createRecipeImageOutputObserver,
     observeBands$ = observeImageBands$,
     observationRetention = DEFAULT_OBSERVATION_RETENTION,
@@ -462,7 +463,7 @@ export const createSourceRuntime = ({
     const outputs = new OutputRegistry({
         session,
         sessionChanges$,
-        acquisitionOf: question => question.operation ? operationLoading(question) : outputLoading(question),
+        acquisitionOf: question => question.operation ? operationLoading(question) : planOutput(question),
         operationOf: ({kind, recipe, key, reads}) => ({
             [DESCRIBE]: () => resolveImageOutput$({recipe, reads}).pipe(
                 tap(terminal => reportAssetFailure(_.uniq(failuresOf(terminal).flatMap(error => assetsFailedBy(error, terminal.assets)))))

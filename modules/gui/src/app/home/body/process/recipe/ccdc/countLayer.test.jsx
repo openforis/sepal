@@ -6,6 +6,8 @@ import {Subject} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
+import {recipeContent} from '~/app/home/body/process/recipe/outputs/recipeContent'
+import {createRecipeOutput} from '~/app/home/body/process/recipe/outputs/recipeOutput'
 import {Recipe, withRecipe} from '~/app/home/body/process/recipeContext'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
@@ -38,7 +40,7 @@ const {notifyError} = vi.hoisted(() => ({notifyError: vi.fn()}))
 vi.mock('~/widget/notifications', () => ({Notifications: {error: notifyError}}))
 vi.mock('~/widget/tooltip', () => ({Tooltip: ({children}) => children}))
 // Constructing a preview layer is what requests a preview: the map mounts it and Earth Engine is asked for its tiles.
-const previews = vi.hoisted(() => ({constructed: [], shown: undefined}))
+const previews = vi.hoisted(() => ({constructed: [], shown: undefined, output: undefined}))
 vi.mock('~/app/home/map/layer/earthEngineImageLayer', () => ({
     EarthEngineImageLayer: class {
         constructor({previewRequest, watchedProps}) {
@@ -50,7 +52,7 @@ vi.mock('~/app/home/map/layer/earthEngineImageLayer', () => ({
     }
 }))
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
+const {addRecipeType, getRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: ccdc} = await import('./ccdc')
 const {default: classification} = await import('../classification/classification')
 const {default: opticalMosaic} = await import('../opticalMosaic/opticalMosaic')
@@ -62,12 +64,14 @@ const {mapProductGate} = await import('../requirements/operationAvailability')
 const {withSourceRuntime} = await import('../../sourceRuntime/sourceRuntimeContext')
 const {TabContext} = await import('~/widget/tabs/tabContext')
 
+const recipeOutput = createRecipeOutput(getRecipeType)
 addRecipeType(ccdc())
 addRecipeType(classification())
 addRecipeType(opticalMosaic())
 // The CCDC's own layer form is replaced by one that reports the layer it is given to draw.
-addRecipeImageLayer('CCDC', ({layer}) => {
+addRecipeImageLayer('CCDC', ({layer, imageOutput}) => {
     previews.shown = layer
+    previews.output = imageOutput
     return null
 })
 
@@ -78,6 +82,7 @@ let root, container, store, runtime
 beforeEach(() => {
     previews.constructed = []
     previews.shown = undefined
+    previews.output = undefined
     fake.observations = []
     fake.loads = {}
     notifyError.mockReset()
@@ -147,6 +152,7 @@ describe('the count a CCDC shows over a Classification whose imagery is not yet 
 
         expect(previews.constructed).toEqual([])
         expect(gate()).toMatchObject({wait: true, withdraw: false})
+        expect(runtime.heldFor(countDependenciesKey())).toBeNull()
         expect(observationsOf(ASSET_INPUT.id)).toHaveLength(1)
 
         await answerAsset(ASSET_INPUT.id, ['red', 'nir'])
@@ -179,7 +185,30 @@ describe('the count a CCDC shows over a Classification the session does not yet 
             loaded.complete()
         })
         await settled()
+        expect(runtime.heldFor(countDependenciesKey())).toMatchObject({status: 'COMPLETE', dependencyValidity: {status: 'VALID'}})
         expect(previews.constructed).toHaveLength(1)
+        expect(previews.shown.previewRequest.visualizationType).toBe('COUNT')
+    })
+
+    it('neither completes dependencies for the count output nor describes it while the configured projection is unresolved', async () => {
+        const loaded = new Subject()
+        fake.loads[CLASSIFICATION] = loaded
+        const type = getRecipeType('CCDC')
+        const waiting = {...type, mapProducts: {...type.mapProducts, project: () => null}}
+        const output = createRecipeOutput(id => id === 'CCDC' ? waiting : getRecipeType(id))
+        await open({breakpointBands: ['ndvi'], classificationHeld: false, marks: false, output})
+
+        await act(async () => {
+            loaded.next(classificationRecipe({input: MOSAIC_INPUT, trainingData: [COLLECTED]}))
+            loaded.complete()
+        })
+        await settled()
+
+        // The separate readiness watch finished. The output must still wait for its projected model.
+        expect(gate()).toBeNull()
+        expect(runtime.heldFor(countDependenciesKey())).toBeNull()
+        expect(previews.output.status).toBe('NEEDS_EVIDENCE')
+        expect(previews.constructed).toEqual([])
     })
 
     it('is not drawn once that record is loaded storing no points, finding it', async () => {
@@ -201,6 +230,7 @@ describe('the count a CCDC shows over a Classification the session does not yet 
 const CCDC = 'ccdc-1'
 const CLASSIFICATION = 'classification-1'
 const MOSAIC = 'mosaic-1'
+const countDependenciesKey = () => ({kind: 'DEPENDENCIES', content: [recipeContent(store.getState().process.loadedRecipes[CCDC])]})
 const DECISION_TREE = {type: 'DECISION_TREE', decisionTree: '1) root 9 0 0 (0 1) *'}
 const COLLECTED = {dataSetId: 'collected', type: 'COLLECTED', name: 'Collected', referenceData: [{x: 1, y: 1, class: 1}, {x: 2, y: 2, class: 2}]}
 const MOSAIC_INPUT = {imageId: 'i-1', type: 'RECIPE_REF', id: MOSAIC, bandSetSpecs: [{id: 'b', type: 'IMAGE_BANDS', class: 'IMAGE_BANDS', included: ['red', 'nir']}]}
@@ -324,7 +354,7 @@ async function settled() {
 // The CCDC's map, showing its count in the style its type offers, beside its toolbar's marks unless `marks` is false.
 // `classificationHeld: false`: the session does not hold the Classification's record, which storage answers when a test
 // says so.
-async function open({breakpointBands, classification, input = MOSAIC_INPUT, trainingData = [COLLECTED], classifier, classificationHeld = true, marks = true}) {
+async function open({breakpointBands, classification, input = MOSAIC_INPUT, trainingData = [COLLECTED], classifier, classificationHeld = true, marks = true, output = recipeOutput}) {
     const records = [
         ccdcRecipe({breakpointBands, classification}),
         ...(classificationHeld ? [classificationRecipe({input, trainingData, classifier})] : []),
@@ -350,7 +380,7 @@ async function open({breakpointBands, classification, input = MOSAIC_INPUT, trai
     root = createRoot(container)
     await act(async () => root.render(
         <Provider store={store}>
-            <SourceRuntimeProvider>
+            <SourceRuntimeProvider recipeOutput={output}>
                 <Runtime/>
                 <Recipe id={CCDC}>
                     <TabContext id={CCDC} busyIn$={new Subject()}>

@@ -3,6 +3,7 @@ import {useStore} from 'react-redux'
 
 import {withContext} from '~/context'
 
+import {createRecipeOutput} from '../recipe/outputs/recipeOutput'
 import {createReduxSourceEnvironment} from './reduxSourceEnvironment'
 import {createSourceRuntime} from './sourceRuntime'
 
@@ -17,11 +18,13 @@ import {createSourceRuntime} from './sourceRuntime'
 
 const Context = React.createContext()
 
-export const SourceRuntimeProvider = ({children}) => {
+export const SourceRuntimeProvider = ({children, recipeOutput}) => {
     const store = useStore()
     const [runtime] = React.useState(() => {
         const environment = createReduxSourceEnvironment({store})
+        const output = recipeOutput ?? createRecipeOutput()
         const sourceRuntime = createSourceRuntime({
+            planOutput: output.plan,
             environment$: environment.environment$,
             session: environment.session,
             sessionChanges$: environment.sessionChanges$,
@@ -35,7 +38,7 @@ export const SourceRuntimeProvider = ({children}) => {
             writeRecipe: environment.writeRecipe
         })
         return {
-            sourceRuntime,
+            context: {sourceRuntime, recipeOutput: output},
             close: () => {
                 sourceRuntime.close()
                 environment.close()
@@ -48,14 +51,22 @@ export const SourceRuntimeProvider = ({children}) => {
     React.useEffect(() => () => runtime.close(), [runtime])
 
     return (
-        <Context.Provider value={runtime.sourceRuntime}>
+        <Context.Provider value={runtime.context}>
             {children}
         </Context.Provider>
     )
 }
 
-export const useSourceRuntime = () => React.useContext(Context)
+export const useSourceRuntime = () => React.useContext(Context)?.sourceRuntime
 
-// Recipe code is overwhelmingly class components composed with compose(), so the runtime has to be reachable
-// that way too - otherwise the first consumer writes its own wrapper.
-export const withSourceRuntime = withContext(Context, 'sourceRuntime')
+// Recipe form panels use this as their outer wrapper, which asFunctionalComponent requires to be a class.
+export const withSourceRuntime = () => Component => class WithSourceRuntime extends React.Component {
+    static contextType = Context
+
+    render() {
+        return <Component {...this.props} sourceRuntime={this.context?.sourceRuntime}/>
+    }
+}
+
+// Map output uses both the configured reader and the runtime that holds the evidence it reads.
+export const withRecipeOutput = withContext(Context)

@@ -14,6 +14,7 @@ import {CloseRecipe} from './closeRecipe'
 import {registerImageLayerSources} from './imageLayerSources'
 import {ProcessMenu} from './processMenu'
 import {hasUnsavedWork, loadProjects$, loadRecipes$, recipePath, saveRecipe} from './recipe'
+import {createRecipeOutput} from './recipe/outputs/recipeOutput'
 import {RecipeHome} from './recipeHome'
 import {registerRecipeImageLayers} from './recipeImageLayers'
 import {getRecipeType} from './recipeTypeRegistry'
@@ -130,11 +131,14 @@ const ProcessContent = compose(
     withLeaveAlert(hasUnsavedWork)
 )
 
+// Keep the lookup live: _Process registers the types after the provider is constructed.
+const recipeOutput = createRecipeOutput(getRecipeType)
+
 // Process owns the source runtime. Wrapping here rather than in Body keeps source resolution out of what Body
 // knows about, and gives the runtime exactly the lifetime its operations need: it mounts when Process is first
 // activated, survives route navigation because Section retains Process, and closes when Process does.
 export const Process = props => (
-    <SourceRuntimeProvider>
+    <SourceRuntimeProvider recipeOutput={recipeOutput}>
         <ProcessContent {...props}/>
     </SourceRuntimeProvider>
 )

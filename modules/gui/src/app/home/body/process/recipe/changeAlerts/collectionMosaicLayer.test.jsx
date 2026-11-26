@@ -73,6 +73,7 @@ vi.mock('~/apiRegistry', async () => {
 // The layer's selector is the last connected while its module loads: a module's body runs after its imports'.
 const {RecipeImageLayer} = await import('../map/recipeImageLayer')
 const layerSelector = fake.selectors.at(-1)
+const {createRecipeOutput} = await import('../outputs/recipeOutput')
 const {addRecipeType} = await import('../../recipeTypeRegistry')
 const {default: changeAlertsType} = await import('./changeAlerts')
 const {default: ccdcType} = await import('../ccdc/ccdc')
@@ -82,6 +83,7 @@ const {disposeInstalledSessions, installStore, openStoredRecipe} = await import(
 const {recipeSessionOf} = await import('../../recipeSession/recipeSession')
 const {recipeStorage} = await import('../../recipeSession/recipeStorage.test.fixtures')
 
+const recipeOutput = createRecipeOutput()
 addRecipeType(changeAlertsType())
 addRecipeType(ccdcType())
 addRecipeType(maskingType())
@@ -490,7 +492,7 @@ const show = async ({layerConfig, inAnotherRecipe = false, model, shown, others 
     root = createRoot(document.createElement('div'))
     await act(async () => root.render(
         <Provider store={store}>
-            <SourceRuntimeProvider>
+            <SourceRuntimeProvider recipeOutput={recipeOutput}>
                 <RuntimeProbe onRuntime={runtime => sourceRuntime = runtime}/>
             </SourceRuntimeProvider>
         </Provider>
@@ -502,6 +504,7 @@ const show = async ({layerConfig, inAnotherRecipe = false, model, shown, others 
         source,
         layerConfig: config,
         sourceRuntime,
+        recipeOutput,
         currentRecipe: inAnotherRecipe ? {id: 'host-1', type: 'MOSAIC', model: {}, ui: {initialized: true}} : recipe,
         map: {},
         mapArea: {updateLayerConfig: () => {}},
