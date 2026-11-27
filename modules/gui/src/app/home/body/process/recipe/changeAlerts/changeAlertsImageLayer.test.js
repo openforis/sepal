@@ -12,15 +12,13 @@ vi.mock('~/compose', () => ({
 
 vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
 
-vi.mock('~/app/home/body/process/recipeTypeRegistry', async () => {
-    const {bandPresentation, mapProducts} = await import('./bands')
-    return {getRecipeType: () => ({bandPresentation, mapProducts})}
-})
-
 const {ChangeAlertsImageLayer} = await import('./changeAlertsImageLayer')
 const {buildMapDependencyGraph} = await import('../outputs/mapDependencyGraph')
-const {canPreview, layerProduct, readRecipeOutput} = await import('../outputs/recipeOutput')
+const {canPreview, createRecipeOutput} = await import('../outputs/recipeOutput')
+const {bandPresentation, mapProducts} = await import('./bands')
 const {describedByRuntime, observedSegmentsAsset, segmentsAssetMetadata} = await import('./observedReference.test.fixtures')
+
+const output = createRecipeOutput(() => ({bandPresentation, mapProducts}))
 
 describe.each([
     ['dates that name no day', {date: {monitoringEnd: '2024-02-30'}}],
@@ -127,9 +125,9 @@ const layerForm = ({recipe, layerConfig}) => {
         recipe,
         source: {id: 'this-recipe'},
         layerConfig,
-        imageOutput: readRecipeOutput({
+        imageOutput: output.read({
             recipe,
-            product: layerProduct(recipe, layerConfig),
+            product: output.layer(recipe, layerConfig).product,
             graph: buildMapDependencyGraph({recipe, loadedRecipes: {[recipe.id]: recipe}}),
             heldFor: key => key.kind === 'DESCRIBE' ? describedByRuntime([recipe]) : null
         }),

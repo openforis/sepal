@@ -4,7 +4,7 @@ import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-import {initStore} from '~/store'
+import {currentStore, initStore} from '~/store'
 import lookStyles from '~/style/look.module.css'
 
 // Which option a Combo's list highlights for the keyboard, through the real list, keybindings and options: after a
@@ -19,9 +19,10 @@ const {PortalContainer} = await import('./portal')
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-let root, container, store, chosen
+let root, container, store, chosen, previousStore
 
 beforeEach(() => {
+    previousStore = currentStore()
     store = createStore((state = {dimensions: {width: 1024, height: 768}}, action) => action.reduce ? action.reduce(state) : state)
     initStore(store)
     chosen = []
@@ -33,6 +34,7 @@ beforeEach(() => {
 afterEach(async () => {
     await act(async () => root.unmount())
     container.remove()
+    initStore(previousStore)
 })
 
 describe('a picker that stays open, removing what is chosen', () => {

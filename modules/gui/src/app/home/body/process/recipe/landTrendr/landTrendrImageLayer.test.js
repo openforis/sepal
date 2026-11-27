@@ -11,15 +11,13 @@ vi.mock('~/compose', () => ({
 
 vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
 
-vi.mock('~/app/home/body/process/recipeTypeRegistry', async () => {
-    const {bandPresentation, mapProducts} = await import('./bands')
-    return {getRecipeType: () => ({bandPresentation, mapProducts})}
-})
-
 const {Combo} = await import('~/widget/combo')
 const {LandTrendrImageLayer} = await import('./landTrendrImageLayer')
 const {buildMapDependencyGraph} = await import('../outputs/mapDependencyGraph')
-const {canPreview, layerProduct, productArgs, readRecipeOutput} = await import('../outputs/recipeOutput')
+const {canPreview, createRecipeOutput} = await import('../outputs/recipeOutput')
+const {bandPresentation, mapProducts} = await import('./bands')
+
+const output = createRecipeOutput(() => ({bandPresentation, mapProducts}))
 
 describe('the year an annual mosaic layer selects', () => {
     it('follows the end year down past it, in the picker and the preview', () => {
@@ -152,9 +150,9 @@ const landTrendr = ({startYear = 2014, endYear = 2021} = {}) => ({
 const requestedYears = layers =>
     _.uniq(layers.filter(Boolean).map(({previewRequest}) => previewRequest.year))
 
-const readOf = (recipe, layerConfig) => readRecipeOutput({
+const readOf = (recipe, layerConfig) => output.read({
     recipe,
-    product: layerProduct(recipe, layerConfig),
+    product: output.layer(recipe, layerConfig).product,
     graph: buildMapDependencyGraph({recipe, loadedRecipes: {[recipe.id]: recipe}}),
     heldFor: () => null
 })
@@ -167,7 +165,7 @@ const area = (layerConfig, recipe = landTrendr()) => {
         initialized: true,
         map: {},
         // What the surrounding layer builds for this config: a preview of the product it names.
-        layer: {previewRequest: productArgs(recipe, layerConfig)},
+        layer: {previewRequest: output.layer(recipe, layerConfig).previewArgs},
         recipe,
         source: {id: 'this-recipe'},
         dates: recipe.model.dates,
@@ -205,7 +203,7 @@ const area = (layerConfig, recipe = landTrendr()) => {
         handed,
         layerConfig: () => instance.props.layerConfig,
         read: () => instance.props.imageOutput,
-        previewArgs: () => productArgs(instance.props.recipe, instance.props.layerConfig),
+        previewArgs: () => output.layer(instance.props.recipe, instance.props.layerConfig).previewArgs,
         yearControl,
         presets: () => instance.renderVisualizationSelector().props.presetOptions,
         showRecipe: recipe => {
