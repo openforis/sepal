@@ -848,10 +848,17 @@ describe('retrieving from Masking over a recipe described by observation', () =>
         expect(submitted[0].params.image.pyramidingPolicy).toEqual({class: 'mean'})
     })
 
-    it('exports an array band to Earth Engine alone, sampled', async () => {
-        observed.answer = () => OBSERVED
+    it('exports an array band to Earth Engine alone and keeps only the selected scalar style', async () => {
+        observed.answer = () => [...OBSERVED, {name: 'spare', arrayDimensions: 0}]
+        const selected = {id: 'scalar-style', type: 'continuous', bands: ['class'], min: [1], max: [2]}
+        const array = {...selected, id: 'array-style', bands: ['probability']}
+        const unselected = {...selected, id: 'unselected-style', bands: ['spare']}
+        const recipe = {...MASKED_ASSET, layers: {
+            userDefinedVisualizations: {'this-recipe': {selected, array, unselected}}
+        }}
 
-        await open({recipes: [MASKED_ASSET, ASSET_RECIPE], id: MASKED_ASSET.id})
+        await open({recipes: [recipe, ASSET_RECIPE], id: recipe.id})
+        await click('class')
         await click('probability')
 
         expect(buttons().find(button => button.textContent === 'process.retrieve.form.destination.DRIVE').disabled).toBe(true)
@@ -860,7 +867,11 @@ describe('retrieving from Masking over a recipe described by observation', () =>
         await click('process.retrieve.apply')
 
         expect(submitted).toHaveLength(1)
-        expect(submitted[0].params.image.pyramidingPolicy).toEqual({probability: 'sample'})
+        expect(submitted[0].params.image).toMatchObject({
+            bands: {selection: ['class', 'probability']},
+            pyramidingPolicy: {class: 'mean', probability: 'sample'}
+        })
+        expect(submitted[0].params.image.visualizations).toEqual([selected])
     })
 
     it('offers nothing until its source has been described', async () => {

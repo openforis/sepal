@@ -55,7 +55,9 @@ export const submitRetrieve = ({
             pyramidingPolicy,
             title,
             includeTimeRange: task.includeTimeRange,
-            visualizationBands: output.availableBands
+            visualizationBands: Object.fromEntries(output.bands
+                .filter(({name}) => selectedBandNames.includes(name))
+                .map(({name, dataType}) => [name, {dataType}]))
         }))
     } catch (error) {
         log.error(`Retrieve blocked for recipe ${recipe?.id}:`, error)
@@ -94,7 +96,6 @@ const buildImageExportTask = (recipe, {retrieveOptions, pyramidingPolicy, title,
     const {destination, bands} = retrieveOptions
 
     const visualizations = recipeVisualizations(recipe, visualizationBands)
-        .filter(({bands: visBands}) => visBands.every(band => bands.includes(band)))
     
     // Build recipe properties
     const recipeProperties = {

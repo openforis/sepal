@@ -87,10 +87,18 @@ export const createRecipeOutput = (recipeTypeOf = getRecipeType) => ({
 export const readRecipeOutput = ({recipeTypeOf = getRecipeType, ...question}) =>
     readRecipeOutputOf(question, recipeTypeOf(question.recipe.type))
 
-export const readRecipeOutputOf = ({recipe, product, graph, heldFor = () => null, currency = null, assetEvidence = {}, explain = false}, type) => {
+export const readRecipeOutputOf = (question, type) => {
+    const {output, display} = resolveRecipeOutput(question, type)
+    return {...output, ...(display ? display() : {presentation: {}, availableBands: {}})}
+}
+
+// Band and readiness decisions can be made before a translation provider is available.
+export const readPhysicalOutputOf = (question, type) => resolveRecipeOutput(question, type).output
+
+const resolveRecipeOutput = ({recipe, product, graph, heldFor = () => null, currency = null, assetEvidence = {}, explain = false}, type) => {
     const {refresh, acquisition, sessionRead} = outputPlanOf({recipe, product, graph, currency, heldFor, explain, type})
     if (refresh) {
-        return {...refresh, assets: graphAssets(graph)}
+        return {output: {...refresh, assets: graphAssets(graph)}}
     }
     const {answer: session} = sessionRead
     const held = acquisition && heldFor(acquisition.key)
@@ -98,12 +106,12 @@ export const readRecipeOutputOf = ({recipe, product, graph, heldFor = () => null
     const read = held ? heldAnswer({session, kind: acquisition.kind, terminal: held}) : session
     const missing = assets.filter(id => isDefinitiveFailure(assetEvidence[id]))
     if (missing.length) {
-        return {...withMissingAsset(read, missing), acquisition, assets}
+        return {output: {...withMissingAsset(read, missing), acquisition, assets}}
     }
     const display = read.status === READY && (held && acquisition.kind === DESCRIBE
-        ? bandDisplay({recipe, product, bands: read.bands, type})
-        : sessionRead.display())
-    return {...read, ...display, acquisition, assets}
+        ? () => bandDisplay({recipe, product, bands: read.bands, type})
+        : sessionRead.display)
+    return {output: {...read, acquisition, assets}, display}
 }
 
 const outputPlanOf = ({recipe, product, graph, currency, heldFor, explain, type}) => {
@@ -368,7 +376,7 @@ const answer = ({
     status, authority = null, description = null, bands = [], validity = null,
     diagnostics = [], error = null, readiness = null
 }) => ({
-    status, authority, description, bands, presentation: {}, availableBands: {}, dependencyValidity: validity, diagnostics, error,
+    status, authority, description, bands, dependencyValidity: validity, diagnostics, error,
     readiness
 })
 

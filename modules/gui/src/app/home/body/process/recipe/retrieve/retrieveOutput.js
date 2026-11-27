@@ -16,7 +16,7 @@ import {
 } from '../../sourceRuntime/assetEvidence'
 import {draftDisagreementsOfState, recordStalenessOfState} from '../../sourceRuntime/recordCurrency'
 import {buildMapDependencyGraph} from '../outputs/mapDependencyGraph'
-import {IMAGE_OUTPUT, INVALID, NEEDS_EVIDENCE, readRecipeOutputOf, READY, UNAVAILABLE} from '../outputs/recipeOutput'
+import {IMAGE_OUTPUT, INVALID, NEEDS_EVIDENCE, readPhysicalOutputOf, READY, UNAVAILABLE} from '../outputs/recipeOutput'
 import {retrieveAvailabilityOf} from '../requirements/operationAvailability'
 import {configurationGate, outputRequirementGate, sourceRequirementsOf} from '../requirements/sourceRequirements'
 import {exportRequirements} from './exportRequirements'
@@ -114,7 +114,7 @@ export const readRetrieveOutput = ({recipeTypeOf = getRecipeType, ...question}) 
 const readRetrieve = ({state, recipe, loadedRecipes, heldFor, evidenceOwnerOf, now}, type) => {
     const declarations = sourceRequirementsOf(type)
     const graph = buildMapDependencyGraph({recipe, loadedRecipes})
-    const output = readRecipeOutputOf({
+    const output = readPhysicalOutputOf({
         recipe, product: {name: IMAGE_OUTPUT}, graph, heldFor, currency: recordStalenessOfState(state),
         assetEvidence: assetEvidenceOfState(state)
     }, type)
@@ -257,8 +257,6 @@ const withheld = (output, {wait, code, recipeId, assetId, section}) => ({
     authority: null,
     description: null,
     bands: [],
-    presentation: {},
-    availableBands: {},
     diagnostics: [{code, ...(recipeId && {recipeId}), ...(assetId && {assetId}), ...(section && {section})}]
 })
 

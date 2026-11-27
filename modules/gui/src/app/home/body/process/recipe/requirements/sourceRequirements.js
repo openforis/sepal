@@ -25,7 +25,7 @@ import {
     IMAGE_OUTPUT,
     INVALID as OUTPUT_INVALID,
     NEEDS_EVIDENCE as OUTPUT_PENDING,
-    readRecipeOutputOf,
+    readPhysicalOutputOf,
     READY as OUTPUT_READY,
     UNAVAILABLE as OUTPUT_UNAVAILABLE
 } from '../outputs/recipeOutput'
@@ -331,7 +331,7 @@ const outputReadsOfState = ({state, recipe, heldFor}, type) => {
         throw new Error(`Requirements of ${recipe.type} are judged by its output read, which needs the runtime's answers (heldFor)`)
     }
     const loadedRecipes = state.process?.loadedRecipes || {}
-    const output = readRecipeOutputOf({
+    const output = readPhysicalOutputOf({
         recipe,
         product: {name: IMAGE_OUTPUT},
         graph: buildMapDependencyGraph({recipe, loadedRecipes}),
