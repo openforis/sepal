@@ -51,6 +51,9 @@ services:
       PGADMIN_DEFAULT_EMAIL: "admin@sepal.io"
       PGADMIN_DEFAULT_PASSWORD: "unused"
       PGADMIN_SERVER_JSON_FILE: /pgadmin4/servers.json
+      # Renames the server on hosts whose pgAdmin was set up before; servers added by hand are dropped too
+      PGADMIN_REPLACE_SERVERS_ON_STARTUP: "True"
+      DEPLOY_ENVIRONMENT: "${DEPLOY_ENVIRONMENT:-}"
     ports:
       - "127.0.0.1:8981:80"
     volumes:
