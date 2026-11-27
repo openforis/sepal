@@ -220,18 +220,18 @@ AMI's (the script refuses the AMI's own build, whose AMI the running worker laun
 build so the worker switches to it. One AMI can serve many builds, so check which one the current
 deployment resolves to before deleting old AMIs.
 
-When adding a new deployable module (or renaming an existing one), you MUST add it to
-`PUBLISHED_MODULES` in `modules/ops/script/module-images.sh`, and to `module_inputs` there if its
-Dockerfile reads anything outside `modules/<module>`. `build-and-push-images.sh` publishes every module in
-that list; a module missing from it will not be deployed. Each image is also tagged `src-<hash>` of its
-inputs at the built commit, and a build whose module inputs are unchanged retags that image instead of
-rebuilding it, so deploys leave the module running.
+When adding a new deployable module (or renaming an existing one), you MUST update
+`modules/ops/script/build-and-push-images.sh` to include `build <module>` and `push <module>`
+entries for it. This script builds and pushes all production Docker images; a module missing
+from it will not be deployed. If its Dockerfile reads anything outside `modules/<module>`, add that to
+`module_inputs` in `modules/ops/script/module-images.sh`: a build whose inputs are unchanged reuses the
+image tagged `src-<hash>` of them instead of rebuilding it, so deploys leave the module running.
 
 A deployed module's compose `image:` line must use
 `${<M>_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/<m>:${SEPAL_VERSION:-latest}}` so the deploy can pin
 it by digest. Modules run by `deploy-sepal-apps.yml` or `deploy-sepal-storage.yml` must also be listed in that
-playbook's `images.py env {{ version }} …` arguments (`deploy.yml` derives its list from `modules` and `images`);
-`module-images.test.sh` checks both.
+playbook's `images.py env {{ version }} …` arguments, and `deploy.yml` lists every other image its modules run
+in `images`; `modules/ops/test/module-images.test.sh` checks these.
 
 Jenkins tests are temporarily skipped by default while their runtime and reliability are improved. Set
 `SKIP_TESTS=false` (clear the job's checkbox) to enable them; skipped builds leave the saved test record unchanged.
