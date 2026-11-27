@@ -3,10 +3,12 @@ import {createRoot} from 'react-dom/client'
 import {of, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-// The gui is served separately from the gateway, so it detects a newer deploy of itself by polling
-// the build number the gui container serves, and asks the user to reload once it differs.
+// The gui is served separately from the gateway, so it detects a different deploy of itself by polling
+// the version the gui container serves, and asks the user to reload once it differs.
 
 const POLL_INTERVAL_MS = 5 * 60 * 1000
+const RUNNING = '0123456789ab'
+const OTHER = 'ba9876543210'
 
 const server = {response: undefined, requests: []}
 vi.mock('~/http-client', () => ({
@@ -36,10 +38,10 @@ describe('VersionCheck', () => {
 
     beforeEach(() => {
         vi.useFakeTimers()
-        window._sepal_global_ = {buildNumber: '7'}
+        window._sepal_global_ = {version: RUNNING}
         server.requests.length = 0
         notifications.length = 0
-        server.response = of({buildNumber: '7'})
+        server.response = of({version: RUNNING})
     })
 
     afterEach(() => {
@@ -47,8 +49,8 @@ describe('VersionCheck', () => {
         vi.useRealTimers()
     })
 
-    it('tells the user to reload once the served build differs from the running one', () => {
-        server.response = of({buildNumber: '8'})
+    it('tells the user to reload once the served version differs from the running one', () => {
+        server.response = of({version: OTHER})
         mount()
 
         pass(POLL_INTERVAL_MS)
@@ -59,7 +61,7 @@ describe('VersionCheck', () => {
         expect(server.requests).toHaveLength(1)
     })
 
-    it('stays quiet while the served build matches', () => {
+    it('stays quiet while the served version matches', () => {
         mount()
 
         pass(POLL_INTERVAL_MS)
@@ -73,7 +75,7 @@ describe('VersionCheck', () => {
         mount()
         pass(POLL_INTERVAL_MS)
 
-        server.response = of({buildNumber: '8'})
+        server.response = of({version: OTHER})
         pass(POLL_INTERVAL_MS)
 
         expect(notifications).toHaveLength(1)
@@ -84,14 +86,14 @@ describe('VersionCheck', () => {
         mount()
         pass(POLL_INTERVAL_MS)
 
-        server.response = of({buildNumber: '8'})
+        server.response = of({version: OTHER})
         pass(POLL_INTERVAL_MS)
 
         expect(notifications).toHaveLength(1)
     })
 
-    it.each([[''], ['%VITE_BUILD_NUMBER%'], ['${BUILD_NUMBER}']])('does not poll when the running build number is %j', buildNumber => {
-        window._sepal_global_ = {buildNumber}
+    it.each([[''], ['__SEPAL_GUI_VERSION__'], [undefined]])('does not poll when the running version is %j', version => {
+        window._sepal_global_ = {version}
         mount()
 
         pass(POLL_INTERVAL_MS)

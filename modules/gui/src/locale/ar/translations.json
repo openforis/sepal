@@ -333,10 +333,7 @@
     "number": ""
   },
   "footer": {
-    "buildNumber": "",
-    "buildNumberCopied": "",
-    "gitCommit": "",
-    "gitCommitCopied": ""
+    "version": ""
   },
   "format": {
     "dollars": "",

@@ -6,6 +6,7 @@ import {Layout} from '~/widget/layout'
 import {WebSocketConnectionIndicator} from '~/widget/webSocketIndicator'
 
 import {MessagesButton} from '../messages/messages'
+import {guiVersion} from '../monitoring/versionCheck'
 import {UsageButton} from '../user/usage'
 import {UserDetailsButton} from '../user/userDetails'
 import styles from './footer.module.css'
@@ -35,52 +36,21 @@ Footer.propTypes = {}
 
 const Title = () => {
     const wikiURL = 'https://github.com/openforis/sepal'
-    const buildNumber = window._sepal_global_.buildNumber
-    const gitCommit = window._sepal_global_.gitCommit
-    const gitShortCommit = gitCommit && `${gitCommit.substring(0, 10)}...`
+    const version = guiVersion()
 
     const tooltip =
-        <Layout type='vertical' spacing='none'>
-            <Layout type='horizontal-nowrap'>
-                <div>{msg('footer.buildNumber')}</div>
-                <ButtonGroup layout='horizontal-nowrap' spacing='tight'>
-                    <Button
-                        chromeless
-                        shape='pill'
-                        linkUrl={`http://ops.sepal.io:8443/job/Sepal/${buildNumber}/`}
-                        linkTarget='jenkins'
-                        disabled={!buildNumber}
-                        label={buildNumber || '?'}
-                    />
-                    <CopyButton
-                        value={buildNumber}
-                        chromeless
-                        shape='circle'
-                        icon='copy'
-                        disabled={!buildNumber}
-                    />
-                </ButtonGroup>
-            </Layout>
-            <Layout type='horizontal-nowrap'>
-                <div>{msg('footer.gitCommit')}</div>
-                <ButtonGroup layout='horizontal-nowrap' spacing='tight'>
-                    <Button
-                        chromeless
-                        shape='pill'
-                        linkUrl={`https://github.com/openforis/sepal/tree/${gitCommit}`}
-                        linkTarget='github'
-                        disabled={!gitCommit}
-                        label={gitShortCommit || '?'}
-                    />
-                    <CopyButton
-                        value={gitCommit}
-                        chromeless
-                        shape='circle'
-                        icon='copy'
-                        disabled={!gitCommit}
-                    />
-                </ButtonGroup>
-            </Layout>
+        <Layout type='horizontal-nowrap'>
+            <div>{msg('footer.version')}</div>
+            <ButtonGroup layout='horizontal-nowrap' spacing='tight'>
+                <div>{version || '?'}</div>
+                <CopyButton
+                    value={version}
+                    chromeless
+                    shape='circle'
+                    icon='copy'
+                    disabled={!version}
+                />
+            </ButtonGroup>
         </Layout>
 
     return (

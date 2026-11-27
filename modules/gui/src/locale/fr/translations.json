@@ -333,10 +333,7 @@
     "number": "Doit être un nombre"
   },
   "footer": {
-    "buildNumber": "Numero de compilation",
-    "buildNumberCopied": "Numero de compilation copié dans le presse-papier",
-    "gitCommit": "Commit Git",
-    "gitCommitCopied": "Git commit copié dans le presse papier"
+    "version": "Version"
   },
   "format": {
     "dollars": "${value}",

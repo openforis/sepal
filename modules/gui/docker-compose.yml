@@ -6,9 +6,6 @@ services:
     build:
       context: ../..
       dockerfile: ./modules/gui/Dockerfile
-      args:
-        BUILD_NUMBER: "${BUILD_NUMBER:-''}"
-        GIT_COMMIT: "${GIT_COMMIT:-''}"
       ulimits:
         nofile:
           soft: 65536

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs from /docker-entrypoint.d/ in the nginx-unprivileged runtime image.
-# Substitutes runtime env vars (BUILD_NUMBER, GIT_COMMIT, BASE_URL, etc.)
+# Substitutes runtime env vars (BASE_URL, GOOGLE_MAPS_API_KEY, etc.)
 # into the React app's index.html and 404.html before nginx starts.
 
 set -e
@@ -20,5 +20,3 @@ fi
 
 template "${DIST}/index-template.html" "${DIST}/index.html"
 template "${DIST}/404-template.html" "${DIST}/404.html"
-
-printf '{"buildNumber": "%s"}\n' "${BUILD_NUMBER}" > "${DIST}/version.json"

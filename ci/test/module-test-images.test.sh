@@ -53,8 +53,6 @@ ESC=$'\e'
 
 function has { docker run --rm --entrypoint sh "$1" -c "$2"; }
 
-function env_of { docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$1"; }
-
 for suite in gateway gui; do
     first=$(test_image $suite)
     second=$(BUILD_NUMBER=2 GIT_COMMIT=bbbbbbb test_image $suite)
@@ -67,10 +65,20 @@ check "a code change changes the GUI test image" 'changes_test_image gui modules
 check "a library change changes the GUI test image" 'changes_test_image gui lib/js/shared/src/log.js'
 check "a test change changes the GUI test image" 'changes_test_image gui modules/gui/src/apps.test.js'
 
-gateway=$(BUILD_NUMBER=7 production gateway)
-gui=$(BUILD_NUMBER=7 GIT_COMMIT=ccccccc production gui)
-check "release metadata still reaches the production images" \
-    'env_of "$gateway" | grep -qx BUILD_NUMBER=7 && env_of "$gui" | grep -qx GIT_COMMIT=ccccccc'
+function image_id { docker image inspect --format '{{.Id}}' "$1"; }
+
+gateway=$(production gateway)
+gui=$(production gui)
+first_gateway=$(image_id "$gateway"); first_gui=$(image_id "$gui")
+docker image rm "$gateway" "$gui" > /dev/null
+gateway=$(BUILD_NUMBER=2 GIT_COMMIT=bbbbbbb production gateway)
+gui=$(BUILD_NUMBER=2 GIT_COMMIT=bbbbbbb production gui)
+check "release metadata leaves the production images unchanged, so deploys leave unchanged modules running" \
+    '[[ $(image_id "$gateway") == "$first_gateway" && $(image_id "$gui") == "$first_gui" ]]'
+page_version=$(has "$gui" 'grep -oE "version: .[0-9a-f]{12}." "$MODULE/dist/index.html"' | cut -c11-22)
+served_version=$(has "$gui" 'cat "$MODULE/dist/version.json"')
+check "the GUI's production image carries its version in the page and in version.json" \
+    '[[ -n $page_version && $served_version == "{\"version\": \"$page_version\"}" ]]' "page: $page_version, served: $served_version"
 
 "$WORKSPACE/ci/test-images.sh" build worker gee gui > "$WORK/out" 2>&1 || { tail -20 "$WORK/out"; exit 1; }
 worker=$(production worker)

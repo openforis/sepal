@@ -380,10 +380,7 @@
     "username": "Username format is invalid"
   },
   "footer": {
-    "buildNumber": "Build number",
-    "buildNumberCopied": "Build number copied to clipboard",
-    "gitCommit": "Git commit",
-    "gitCommitCopied": "Git commit copied to clipboard"
+    "version": "Version"
   },
   "format": {
     "dollars": "${value}",
