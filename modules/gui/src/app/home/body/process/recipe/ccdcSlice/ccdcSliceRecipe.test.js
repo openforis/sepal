@@ -35,7 +35,7 @@ const {buildRecipeDependencyGraph} = await import('#sepal/recipe/source/dependen
 const {materializedTemplates, sliceRequest} = await import('./sliceEvidence')
 const {retrieveTask} = await import('./ccdcSliceRecipe')
 const {readRecipeOutput} = await import('../outputs/recipeOutput')
-const {submitRetrieve} = await import('../retrieve/retrieveOutput')
+const {submitRetrieve} = await import('../retrieve/recipeTaskSubmitter')
 
 registry.CCDC_SLICE = {
     getDateRange: recipe => {
@@ -112,7 +112,7 @@ const submit = recipe => {
     submitted.length = 0
     const submittedOptions = recipe.ui.retrieveOptions
     const read = readOf(recipe)
-    submitRetrieve({...read, request: sliceRequest({output: read.output, retrieveOptions: submittedOptions}), task: retrieveTask})
+    submitRetrieve({read: () => read, retrieveOptions: submittedOptions, requestOf: sliceRequest, task: retrieveTask, formatTitle: ({name}) => name})
     return submitted[0]?.params.image
 }
 

@@ -19,10 +19,14 @@ const capture = vi.hoisted(() => ({
     rerender: null
 }))
 
-vi.mock('~/app/home/body/process/recipe/retrieve/withRetrieveOutput', () => ({
-    withRetrieveOutput: () => Component => props =>
-        <Component {...props} retrieveOutput={capture.read} readRetrieveOutput={() => capture.read}/>
-}))
+vi.mock('~/app/home/body/process/recipe/retrieve/withRetrieveOutput', async () => {
+    const {submitRetrieve} = await import('./recipeTaskSubmitter')
+    return {
+        withRetrieveOutput: () => Component => props =>
+            <Component {...props} retrieveOutput={capture.read} readRetrieveOutput={() => capture.read}
+                submitRetrieveOutput={options => submitRetrieve({...options, read: () => capture.read})}/>
+    }
+})
 vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
 
 vi.mock('~/app/home/body/process/recipeFormPanel', () => ({

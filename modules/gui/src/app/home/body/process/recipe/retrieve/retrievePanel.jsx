@@ -3,6 +3,7 @@ import React from 'react'
 import {ReactReduxContext} from 'react-redux'
 
 import {AssetDestination} from '~/app/home/body/process/recipe/retrieve/assetDestination'
+import {DISPATCH_STARTED} from '~/app/home/body/process/recipe/retrieve/recipeTaskSubmitter'
 import {
     isUnresolved,
     MISSING_SELECTION,
@@ -11,8 +12,7 @@ import {
     reconciledChoices,
     RESOLVING,
     RETRIEVABLE,
-    retrieveDecision,
-    submitRetrieve
+    retrieveDecision
 } from '~/app/home/body/process/recipe/retrieve/retrieveOutput'
 import {withRetrieveOutput} from '~/app/home/body/process/recipe/retrieve/withRetrieveOutput'
 import {WorkspaceDestination} from '~/app/home/body/process/recipe/retrieve/workspaceDestination'
@@ -754,18 +754,15 @@ class _MosaicRetrievePanel extends React.Component {
     // What is accepted is submitted, a request about the recipe's output decided again by the submission itself from
     // the session as it now stands. The project remembers the destination only once the retrieval was accepted.
     retrieve(values) {
-        const {requestOptions, onRetrieve, readRetrieveOutput, selection = physicalSelection, task, submitTask} = this.props
+        const {requestOptions, onRetrieve, submitRetrieveOutput, selection = physicalSelection, task, submitTask} = this.props
         if (requestOptions) {
             this.rememberDestination(values)
             return onRetrieve(values)
         }
-        const read = readRetrieveOutput()
-        if (!read) {
-            return
-        }
-        const {recipe, output, pending} = read
-        const request = selection.request({recipe, output, retrieveOptions: this.withAllBands(values)})
-        if (submitRetrieve({recipe, output, pending, request, task, submitTask})) {
+        const outcome = submitRetrieveOutput({
+            retrieveOptions: this.withAllBands(values), requestOf: selection.request, task, submitTask
+        })
+        if (outcome.status === DISPATCH_STARTED) {
             this.rememberDestination(values)
         }
     }

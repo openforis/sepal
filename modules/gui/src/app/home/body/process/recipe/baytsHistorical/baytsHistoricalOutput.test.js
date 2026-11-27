@@ -18,7 +18,7 @@ const {retrieveTask: maskingTask} = await import('../masking/maskingRecipe')
 const {retrieveTask: stackTask} = await import('../stack/stackRecipe')
 const {buildMapDependencyGraph} = await import('../outputs/mapDependencyGraph')
 const {readRecipeOutput} = await import('../outputs/recipeOutput')
-const {physicalRequest, submitRetrieve} = await import('../retrieve/retrieveOutput')
+const {submitRetrieve} = await import('../retrieve/recipeTaskSubmitter')
 
 afterAll(addRecipeType(baytsHistorical()))
 afterAll(addRecipeType(masking()))
@@ -108,10 +108,9 @@ const readOf = recipe => {
 const retrieve = (recipe, task, selection) => {
     const output = readOf(recipe)
     return submitRetrieve({
-        recipe,
-        output,
-        pending: false,
-        request: physicalRequest({output, retrieveOptions: {scale: 30, assetId: 'users/x/out', destination: 'GEE', ...selection}}),
+        read: () => ({recipe, output, pending: false}),
+        retrieveOptions: {scale: 30, assetId: 'users/x/out', destination: 'GEE', ...selection},
+        formatTitle: ({name}) => name,
         task,
         submitExport
     })

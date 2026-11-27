@@ -40,7 +40,8 @@ const {retrieveTask: radarMosaicTask} = await import('../radarMosaic/radarMosaic
 const {retrieveTask: planetMosaicTask} = await import('../planetMosaic/planetMosaicRecipe')
 const {canPreview, displayTypes, layerProduct, productArgs, readRecipeOutput} = await import('./recipeOutput')
 const {buildMapDependencyGraph} = await import('./mapDependencyGraph')
-const {physicalRequest, readRetrieveOutput, retrieveDecision, submitRetrieve} = await import('../retrieve/retrieveOutput')
+const {readRetrieveOutput, retrieveDecision} = await import('../retrieve/retrieveOutput')
+const {submitRetrieve} = await import('../retrieve/recipeTaskSubmitter')
 
 // Storage listed just now: a Retrieve is authorized by it (recipeListing.js).
 const CURRENT_LISTING = {checkedAt: Date.now()}
@@ -1532,10 +1533,9 @@ const layerRead = (recipe, layerConfig) => {
 }
 
 const retrieve = ({recipe, output, pending}, destination, task, selection = {useAllBands: true}) => submitRetrieve({
-    recipe,
-    output,
-    pending,
-    request: physicalRequest({output, retrieveOptions: {scale: 30, assetId: 'users/x/out', destination, ...selection}}),
+    read: () => ({recipe, output, pending}),
+    retrieveOptions: {scale: 30, assetId: 'users/x/out', destination, ...selection},
+    formatTitle: ({name}) => name,
     task,
     submitExport
 })

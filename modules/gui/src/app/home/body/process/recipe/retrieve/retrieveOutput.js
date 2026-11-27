@@ -3,10 +3,7 @@ import _ from 'lodash'
 import {physicalDestinationCompatibility} from '#sepal/recipe/output/physicalDestinationCompatibility'
 import {VALID} from '#sepal/recipe/source/dependencyValidity'
 import {CURRENT, EXPIRED, listingAuthority, WAITING} from '~/app/home/body/process/recipeSession/recipeListing'
-import {getLogger} from '~/log'
 import {selectFrom} from '~/stateUtils'
-import {msg} from '~/translate'
-import {Notifications} from '~/widget/notifications'
 
 import {getRecipeType} from '../../recipeTypeRegistry'
 import {
@@ -22,7 +19,7 @@ import {buildMapDependencyGraph} from '../outputs/mapDependencyGraph'
 import {IMAGE_OUTPUT, INVALID, NEEDS_EVIDENCE, readRecipeOutputOf, READY, UNAVAILABLE} from '../outputs/recipeOutput'
 import {retrieveAvailabilityOf} from '../requirements/operationAvailability'
 import {configurationGate, outputRequirementGate, sourceRequirementsOf} from '../requirements/sourceRequirements'
-import {exportRequirements, submitRetrieveRecipeTask} from './recipeTaskSubmitter'
+import {exportRequirements} from './exportRequirements'
 
 // Retrieve over a recipe's image output: what may be retrieved, decided once from one read, by the panel that
 // offers it and by the submission that sends it.
@@ -55,8 +52,6 @@ import {exportRequirements, submitRetrieveRecipeTask} from './recipeTaskSubmitte
 // A request is the selection translated into the physical names it exports: {names, retrieveOptions}, and the
 // options a structured selection could not translate, `unrecognized`, which no band answers. Recipes whose
 // selection means something else supply their own translation.
-
-const log = getLogger('retrieveOutput')
 
 export const RESOLVING = 'RESOLVING'
 export const BLOCKED = 'BLOCKED'
@@ -165,29 +160,38 @@ export const inOrderOf = (offered, chosen) => {
     ]
 }
 
-export const retrieveDecision = ({output, pending, names, unrecognized = [], destination, task = {}}) => {
+export const retrieveDecision = question => assessRetrieveSelection(question).decision
+
+export const assessRetrieveSelection = ({output, pending, names, unrecognized = [], destination, task = {}}, forSubmission = false) => {
     const unresolved = unresolvedOutput(output, pending)
     if (unresolved) {
-        return unresolved
+        return {decision: unresolved}
     }
     if (unrecognized.length) {
-        return decision(BLOCKED, UNRECOGNIZED_SELECTION, {missingBandNames: unrecognized})
+        return {decision: decision(BLOCKED, UNRECOGNIZED_SELECTION, {missingBandNames: unrecognized})}
     }
     if (!names.length) {
-        return decision(BLOCKED, NO_SELECTION, {destinations: emptySelectionDestinations(output.bands)})
+        return {decision: decision(BLOCKED, NO_SELECTION, {destinations: emptySelectionDestinations(output.bands)})}
     }
     const available = new Set(output.bands.map(({name}) => name))
     const missing = names.filter(name => !available.has(name))
     if (missing.length) {
-        return decision(BLOCKED, MISSING_SELECTION, {missingBandNames: missing})
+        return {decision: decision(BLOCKED, MISSING_SELECTION, {missingBandNames: missing})}
     }
-    const destinations = physicalDestinations(output.bands, names, task.fallbackPyramidingPolicy)
+    const requirements = exportRequirements(output.bands, {
+        bands: names, useAllBands: false, fallbackPyramidingPolicy: task.fallbackPyramidingPolicy,
+        destination: forSubmission ? destination : undefined
+    })
+    const {destinations} = requirements
     if (!destinations) {
-        return decision(BLOCKED, UNVERIFIED_SELECTION)
+        return {decision: decision(BLOCKED, UNVERIFIED_SELECTION)}
     }
-    return destination && destinations[destination] === false
-        ? decision(BLOCKED, INCOMPATIBLE_DESTINATION, {destinations})
-        : decision(RETRIEVABLE, null, {destinations})
+    const incompatible = (forSubmission || destination)
+        && (typeof destination !== 'string' || !Object.hasOwn(destinations, destination) || !destinations[destination])
+    return {
+        decision: incompatible ? decision(BLOCKED, INCOMPATIBLE_DESTINATION, {destinations}) : decision(RETRIEVABLE, null, {destinations}),
+        requirements
+    }
 }
 
 // What a request about something other than the output's bands - Time Series' indicators - is held to of it: the same
@@ -211,36 +215,6 @@ export const reconciledChoices = ({decision, saved, offered}) => {
     }
     const kept = saved.filter(choice => offered.includes(choice))
     return kept.length === saved.length ? undefined : kept
-}
-
-// Decides from the read it is handed, which is the caller's to take at the moment of submission, and submits exactly
-// what it decided on. Nothing is published before the decision: a refused retrieval leaves no trace but its notice.
-// `submitTask` is the recipe's own task, where it has one; otherwise the generic image export, sent by `submitExport`.
-export const submitRetrieve = ({recipe, output, pending, request, task = {}, submitTask, submitExport}) => {
-    const {names, unrecognized, retrieveOptions} = request
-    const verdict = retrieveDecision({
-        output, pending, names, unrecognized, destination: retrieveOptions.destination, task
-    })
-    if (verdict.status !== RETRIEVABLE) {
-        log.warn(`Retrieve refused for recipe ${recipe.id}:`, verdict)
-        Notifications.error({message: msg('process.retrieve.error.imageOutput')})
-        return false
-    }
-    try {
-        submitTask
-            ? submitTask({recipe, retrieveOptions})
-            : submitRetrieveRecipeTask(recipe, {
-                ...taskConfig(task),
-                ...exportAuthority({output, task}),
-                retrieveOptions,
-                visualizationBands: output.availableBands
-            }, submitExport)
-        return true
-    } catch (error) {
-        log.error(`Retrieve blocked for recipe ${recipe.id}:`, error)
-        Notifications.error({message: msg('process.retrieve.error.imageOutput')})
-        return false
-    }
 }
 
 // Why the description may not authorize an export now, if it may not: {wait, code, recipeId}. A wait comes after
@@ -317,22 +291,6 @@ const unreadyOutput = (readiness, pending) => {
         : decision(BLOCKED, UNREADY_OUTPUT)
 }
 
-// The destinations these bands can be exported to, by the requirements submission itself validates; null when a
-// band's shape is unverified.
-const physicalDestinations = (physicalBands, names, fallbackPyramidingPolicy) =>
-    exportRequirements(physicalBands, {bands: names, useAllBands: false, fallbackPyramidingPolicy}).destinations
-
 // Where an export of some of these bands could go, before any is chosen.
 const emptySelectionDestinations = physicalBands =>
     physicalDestinationCompatibility({bands: physicalBands, selectedBandNames: [], useAllBands: false}).destinations
-
-const exportAuthority = ({output, task: {fallbackPyramidingPolicy}}) =>
-    withFallback({imageOutputDescription: output.description}, fallbackPyramidingPolicy)
-
-const withFallback = (authority, fallbackPyramidingPolicy) =>
-    fallbackPyramidingPolicy === undefined ? authority : {...authority, fallbackPyramidingPolicy}
-
-const taskConfig = ({dataSetType, includeTimeRange}) => ({
-    ...(dataSetType && {dataSetType}),
-    ...(includeTimeRange !== undefined && {includeTimeRange})
-})

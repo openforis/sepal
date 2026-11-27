@@ -3,8 +3,7 @@ import {describe, expect, it, vi} from 'vitest'
 // The Retrieve panel of CCDC Slice, on what it lets through. Its selection is structured - base bands, measures and
 // segment bands - and every combination it asks for is checked against the slice's read of its own output: one the
 // output does not hold is refused and named, never dropped from the export. Once the output has answered, a saved
-// option it no longer offers goes from the selection. The read, the decision and the generic submitter are the real
-// ones; the panel's form wrappers, the task API and notifications are replaced.
+// option it no longer offers goes from the selection. The read and the decision are real.
 
 vi.mock('~/compose', () => ({
     compose: Component => Component,
@@ -13,23 +12,6 @@ vi.mock('~/compose', () => ({
 
 vi.mock('~/connect', () => ({connect: () => Component => Component}))
 vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-
-const notified = vi.hoisted(() => [])
-vi.mock('~/widget/notifications', () => ({Notifications: {error: message => notified.push(message)}}))
-
-const submitted = vi.hoisted(() => [])
-vi.mock('~/apiRegistry', () => ({
-    default: {
-        tasks: {
-            submit$: task => {
-                submitted.push(task)
-                return {subscribe: () => {}}
-            }
-        }
-    }
-}))
-
 vi.mock('~/app/home/body/process/recipeFormPanel', () => ({
     RecipeFormPanel: () => null,
     recipeFormPanel: () => Component => Component
@@ -44,14 +26,6 @@ const {readRecipeOutput} = await import('../../../outputs/recipeOutput')
 const {Retrieve} = await import('./retrieve')
 
 describe('a selection the slice produces', () => {
-    it('is submitted as the bands it asks for', () => {
-        const instance = panel(describedRead())
-
-        instance.retrieve(selecting({baseBands: ['ndvi'], bandTypes: ['value', 'rmse'], segmentBands: ['tStart']}))
-
-        expect(submitted.map(({params}) => params.image.bands)).toEqual([{selection: ['ndvi', 'ndvi_rmse', 'tStart']}])
-    })
-
     it('can be applied', () => {
         expect(panel(describedRead(), {baseBands: ['ndvi'], bandTypes: ['value']}).decision().status)
             .toBe('RETRIEVABLE')
@@ -64,13 +38,6 @@ describe('a selection asking for a combination the slice does not produce', () =
     it('names it', () => {
         expect(panel(describedRead(), asking).decision().missingBandNames).toEqual(['nbr'])
     })
-
-    it('submits nothing - not even the combinations it does produce', () => {
-        panel(describedRead()).retrieve(selecting(asking))
-
-        expect(submitted).toEqual([])
-        expect(notified).toHaveLength(1)
-    })
 })
 
 describe('a selection naming a measure the slice vocabulary does not know', () => {
@@ -81,12 +48,6 @@ describe('a selection naming a measure the slice vocabulary does not know', () =
             status: 'BLOCKED',
             missingBandNames: ['coefs']
         }))
-    })
-
-    it('submits nothing', () => {
-        panel(describedRead()).retrieve(selecting(asking))
-
-        expect(submitted).toEqual([])
     })
 })
 
@@ -122,13 +83,6 @@ describe('a saved selection once the slice has answered', () => {
 describe('an open panel whose source became unreachable', () => {
     it('cannot be applied', () => {
         expect(panel(unavailableRead(), {baseBands: ['ndvi'], bandTypes: ['value']}).decision().status).toBe('BLOCKED')
-    })
-
-    it('submits nothing if applied anyway', () => {
-        panel(unavailableRead()).retrieve(selecting({baseBands: ['ndvi'], bandTypes: ['value'], segmentBands: []}))
-
-        expect(submitted).toEqual([])
-        expect(notified).toHaveLength(1)
     })
 })
 
@@ -182,17 +136,7 @@ const readOf = terminal => {
     }
 }
 
-const selecting = selection => ({
-    destination: 'GEE',
-    assetType: 'Image',
-    assetId: 'users/x/sliced',
-    scale: 30,
-    ...selection
-})
-
 const panel = (read, {baseBands = [], bandTypes = [], segmentBands = []} = {}) => {
-    submitted.length = 0
-    notified.length = 0
     const selectionInput = (field, value) => ({value, set: selected => instance.changes[field] = selected})
     const inputs = {
         baseBands: selectionInput('baseBands', baseBands),

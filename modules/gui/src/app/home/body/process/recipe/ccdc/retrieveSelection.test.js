@@ -29,7 +29,8 @@ vi.mock('~/apiRegistry', () => ({
 const {ccdcMeasures, ccdcOutputBands, ccdcPhysicalBands} = await import('#sepal/recipe/type/ccdc')
 const {buildRecipeDependencyGraph} = await import('#sepal/recipe/source/dependencyGraph')
 const {readRecipeOutput} = await import('../outputs/recipeOutput')
-const {retrieveDecision, submitRetrieve} = await import('../retrieve/retrieveOutput')
+const {retrieveDecision} = await import('../retrieve/retrieveOutput')
+const {submitRetrieve} = await import('../retrieve/recipeTaskSubmitter')
 const {getAllVisualizations, submitRetrieveTask} = await import('./ccdcRecipe')
 const {ccdcMeasureSelection} = await import('./retrieveSelection')
 
@@ -134,4 +135,4 @@ const request = (ccdc, measures) =>
     ccdcMeasureSelection.request({recipe: ccdc, output: readOf(ccdc).output, retrieveOptions: options(measures)})
 
 const retrieve = (ccdc, measures) =>
-    submitRetrieve({...readOf(ccdc), request: request(ccdc, measures), submitTask: submitRetrieveTask})
+    submitRetrieve({read: () => readOf(ccdc), requestOf: () => request(ccdc, measures), submitTask: submitRetrieveTask})

@@ -18,7 +18,8 @@ const {retrieveTask: stackTask} = await import('./stackRecipe')
 const {retrieveTask: maskingTask} = await import('../masking/maskingRecipe')
 const {buildMapDependencyGraph} = await import('../outputs/mapDependencyGraph')
 const {readRecipeOutput} = await import('../outputs/recipeOutput')
-const {physicalRequest, retrieveDecision, submitRetrieve} = await import('../retrieve/retrieveOutput')
+const {retrieveDecision} = await import('../retrieve/retrieveOutput')
+const {submitRetrieve} = await import('../retrieve/recipeTaskSubmitter')
 
 afterAll(addRecipeType(stack()))
 afterAll(addRecipeType(masking()))
@@ -133,10 +134,9 @@ const readOf = recipe => {
 const retrieve = (recipe, task, destination) => {
     const output = readOf(recipe)
     return submitRetrieve({
-        recipe,
-        output,
-        pending: false,
-        request: physicalRequest({output, retrieveOptions: {scale: 30, assetId: 'users/x/out', destination, useAllBands: true}}),
+        read: () => ({recipe, output, pending: false}),
+        retrieveOptions: {scale: 30, assetId: 'users/x/out', destination, useAllBands: true},
+        formatTitle: ({name}) => name,
         task,
         submitExport
     })

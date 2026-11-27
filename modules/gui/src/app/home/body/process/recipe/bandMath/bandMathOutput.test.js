@@ -22,7 +22,8 @@ const {retrieveTask: bandMathTask} = await import('./bandMathRecipe')
 const {retrieveTask: maskingTask} = await import('../masking/maskingRecipe')
 const {buildMapDependencyGraph} = await import('../outputs/mapDependencyGraph')
 const {readRecipeOutput} = await import('../outputs/recipeOutput')
-const {physicalRequest, readRetrieveOutput, retrieveDecision, submitRetrieve} = await import('../retrieve/retrieveOutput')
+const {readRetrieveOutput, retrieveDecision} = await import('../retrieve/retrieveOutput')
+const {submitRetrieve} = await import('../retrieve/recipeTaskSubmitter')
 const {retrieveAvailability} = await import('../requirements/operationAvailability')
 
 afterAll(addRecipeType(bandMath()))
@@ -74,7 +75,7 @@ describe('retrieving a Band Math recipe whose calculation reads a band its input
 
         expect(retrieveAvailability({state: stateOf(recipe), recipe, heldFor: heldFor(recipe, UNOBSERVABLE)}).available).toBe(false)
         expect(output.diagnostics).toEqual([{code: 'CONFIGURATION_UNMET', section: 'process.bandMath.panel.calculations.button'}])
-        expect(submitRetrieve({recipe, output, pending, request: request(output), task: bandMathTask, submitExport})).toBe(false)
+        expect(submit({recipe, output, pending}, bandMathTask)).toBe('REFUSED')
         expect(submitted).toEqual([])
     })
 
@@ -83,7 +84,7 @@ describe('retrieving a Band Math recipe whose calculation reads a band its input
         const {output, pending} = retrieveRead(recipe)
 
         expect(retrieveAvailability({state: stateOf(recipe), recipe, heldFor: heldFor(recipe)}).available).toBe(true)
-        expect(submitRetrieve({recipe, output, pending, request: request(output), task: bandMathTask, submitExport})).toBe(true)
+        expect(submit({recipe, output, pending}, bandMathTask)).toBe('DISPATCH_STARTED')
         expect(submitted).toHaveLength(1)
     })
 })
@@ -116,7 +117,7 @@ describe('a Remapping over Band Math with broken calculation references', () => 
         expect(requestGate({state, recipe: over, operation: 'IMAGE_OUTPUT', heldFor: held})).toMatchObject({withdraw: true})
         expect(retrieveAvailability({state, recipe: over, heldFor: held}).available).toBe(false)
         const {output, pending} = readRetrieveOutput({state, recipeId: over.id, heldFor: held})
-        expect(submitRetrieve({recipe: over, output, pending, request: request(output), task: remappingTask, submitExport})).toBe(false)
+        expect(submit({recipe: over, output, pending}, remappingTask)).toBe('REFUSED')
         expect(submitted).toEqual([])
 
         const repairedState = stateOf(over, BAND_MATH)
@@ -125,7 +126,7 @@ describe('a Remapping over Band Math with broken calculation references', () => 
         expect(requestGate({state: repairedState, recipe: over, operation: 'IMAGE_OUTPUT', heldFor: repairedHeld})).toBeNull()
         expect(retrieveAvailability({state: repairedState, recipe: over, heldFor: repairedHeld}).available).toBe(true)
         const repaired = readRetrieveOutput({state: repairedState, recipeId: over.id, heldFor: repairedHeld})
-        expect(submitRetrieve({recipe: over, ...repaired, request: request(repaired.output), task: remappingTask, submitExport})).toBe(true)
+        expect(submit({recipe: over, ...repaired}, remappingTask)).toBe('DISPATCH_STARTED')
     })
 })
 
@@ -204,10 +205,9 @@ const acquired = (graph, observed) => {
 const retrieve = (recipe, task, destination) => {
     const output = readOf(recipe, OBSERVED)
     return submitRetrieve({
-        recipe,
-        output,
-        pending: false,
-        request: physicalRequest({output, retrieveOptions: {scale: 30, assetId: 'users/x/out', destination, useAllBands: true}}),
+        read: () => ({recipe, output, pending: false}),
+        retrieveOptions: {scale: 30, assetId: 'users/x/out', destination, useAllBands: true},
+        formatTitle: ({name}) => name,
         task,
         submitExport
     })
@@ -247,5 +247,6 @@ const heldFor = (recipe, observation = OBSERVED, ...records) => {
 const UNOBSERVABLE = 'UNOBSERVABLE'
 const REFUSED_OBSERVATION = {status: 'UNAVAILABLE', description: null, diagnostics: [], error: {message: 'Earth Engine refused the image'}}
 
-const request = output =>
-    physicalRequest({output, retrieveOptions: {scale: 30, assetId: 'users/x/out', destination: 'GEE', useAllBands: true}})
+const retrieveOptions = {scale: 30, assetId: 'users/x/out', destination: 'GEE', useAllBands: true}
+
+const submit = (read, task) => submitRetrieve({read: () => read, retrieveOptions, formatTitle: ({name}) => name, task, submitExport}).status

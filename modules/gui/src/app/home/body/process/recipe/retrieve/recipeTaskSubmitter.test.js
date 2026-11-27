@@ -1,10 +1,7 @@
 import {describe, expect, it, vi} from 'vitest'
 
-// The generic Retrieve submitter, exercised directly. Only its boundaries are replaced - the task API, the
-// recipe-type registry, the task-info builder, visualizations, translations and analytics - so what runs is
-// the submitter's own logic.
-//
-// Nothing is rendered and no component is mounted or inspected.
+// Submit through the application operation with a session read and the real task builder. Delivery, recipe metadata,
+// task paths, visualizations, translations and analytics are supplied by the test.
 //
 // A synthetic recipe type rather than a real one: what is under test is what the submitter does when a type
 // declares a date-range provider, declares one that answers nothing, or declares none at all. Naming a real
@@ -59,7 +56,7 @@ vi.mock('~/translate', () => ({
     msg: key => (Array.isArray(key) ? key.join('.') : key)
 }))
 
-const {submitRetrieveRecipeTask} = await import('./recipeTaskSubmitter')
+const {submitRetrieve} = await import('./recipeTaskSubmitter')
 
 const recipe = () => ({
     id: 'recipe-1',
@@ -72,28 +69,44 @@ const recipe = () => ({
 
 // Submitted with the description a Retrieve read would give of the recipe's one band.
 const submit = (recipeType, config) => {
-    state.submitted = []
-    state.events = []
-    state.recipeType = recipeType
     const submitted = recipe()
-    submitRetrieveRecipeTask(submitted, {
-        retrieveOptions: submitted.ui.retrieveOptions,
+    return submitRecipe(submitted, {
         imageOutputDescription: resolved({id: submitted.id, bands: [band('band-1', 'mean')]}),
         ...config
-    })
-    return state.submitted
+    }, recipeType)
 }
 
 const propertiesOf = ([task]) => task.params.image.properties
 
 const imageOf = ([task]) => task.params.image
 
-const submitRecipe = (recipeInstance, config) => {
+const SUBMITTED = {id: 'SYNTHETIC'}
+
+const submitRecipe = (recipeInstance, {retrieveOptions = recipeInstance.ui.retrieveOptions, imageOutputDescription, ...task},
+    recipeType = SUBMITTED) => {
     state.submitted = []
     state.events = []
-    state.recipeType = {id: 'SYNTHETIC'}
-    submitRetrieveRecipeTask(recipeInstance, {retrieveOptions: recipeInstance.ui.retrieveOptions, ...config})
+    state.recipeType = recipeType
+    state.outcome = submitRetrieve({
+        read: () => ({
+            recipe: recipeInstance, pending: false,
+            output: {
+                status: 'READY', dependencyValidity: {status: 'VALID'}, description: imageOutputDescription,
+                bands: imageOutputDescription?.output.bands || [band('band-1', 'mean')]
+            }
+        }),
+        retrieveOptions,
+        task,
+        formatTitle: ({name}) => name
+    })
     return state.submitted
+}
+
+const expectRefusal = (submit, detail) => {
+    submit()
+    expect(state.outcome).toMatchObject({status: 'REFUSED', ...detail})
+    expect(state.submitted).toEqual([])
+    expect(state.events).toEqual([])
 }
 
 const outerRecipe = (bands, destination = 'GEE') => ({
@@ -121,7 +134,7 @@ const resolved = ({id = 'masked-1', bands}) => ({
 // return - so a witness can tell "the range was read" from "the range object was passed through".
 const instant = millis => ({valueOf: () => millis})
 
-describe('submitRetrieveRecipeTask', () => {
+describe('submitRetrieve', () => {
     // The defect. A recipe type that declares no date-range provider is a legitimate type - Masking is one -
     // and Retrieve calls the provider unconditionally, so submitting one throws before a task is ever built.
     it('submits a recipe type that declares no date range', () => {
@@ -139,8 +152,7 @@ describe('submitRetrieveRecipeTask', () => {
     // consults the registry at all, so an unregistered type still submits - existing behavior, outside this
     // packet, and deliberately left unpinned.
     it('does not treat an unregistered type as one without a date-range provider', () => {
-        expect(() => submit(undefined)).toThrow()
-        expect(state.submitted).toHaveLength(0)
+        expectRefusal(() => submit(null), {error: expect.any(TypeError)})
     })
 
     // Compatibility: a type that does provide a range keeps writing it, reduced through valueOf, and the
@@ -185,7 +197,7 @@ describe('submitRetrieveRecipeTask', () => {
 //
 // Rejections assert the category and that nothing was submitted, not the wording - the messages are
 // developer-facing and not a contract anyone may depend on.
-describe('submitRetrieveRecipeTask with a resolved image output', () => {
+describe('submitRetrieve with a resolved image output', () => {
     it('carries each declared policy for the selected bands', () => {
         const submitted = submitRecipe(outerRecipe(['tStart', 'ndvi_coefs']), {
             imageOutputDescription: resolved({
@@ -211,7 +223,7 @@ describe('submitRetrieveRecipeTask with a resolved image output', () => {
         })
     })
 
-    it('describes only the selected bands, keeping the selection as submitted', () => {
+    it('dispatches only the selected bands, ordered by the description', () => {
         const submitted = submitRecipe(outerRecipe(['coefs', 'class']), {
             imageOutputDescription: resolved({
                 bands: [
@@ -224,7 +236,7 @@ describe('submitRetrieveRecipeTask with a resolved image output', () => {
         })
 
         expect(imageOf(submitted).pyramidingPolicy).toEqual({coefs: 'sample', class: 'mode'})
-        expect(imageOf(submitted).bands).toEqual({selection: ['coefs', 'class']})
+        expect(imageOf(submitted).bands).toEqual({selection: ['class', 'coefs']})
     })
 
     // Order is schema, not correspondence. Matching by position would pair each selected band with whichever
@@ -252,10 +264,12 @@ describe('submitRetrieveRecipeTask with a resolved image output', () => {
     // A legacy caller that states no selection means all bands. They are submitted by name, so what is executed
     // is what the policies describe rather than the producer's default image.
     it.each([
-        ['an empty selection', []],
+        ['an explicit all-band selection', ['stale']],
         ['an absent selection', undefined]
     ])('submits every described band by name for %s', (_name, selection) => {
-        const submitted = submitRecipe(outerRecipe(selection), {
+        const selected = outerRecipe(selection)
+        const submitted = submitRecipe(selected, {
+            retrieveOptions: {...selected.ui.retrieveOptions, useAllBands: selection ? true : undefined},
             imageOutputDescription: resolved({
                 bands: [band('coefs', 'sample'), band('class', 'mode')]
             })
@@ -268,32 +282,29 @@ describe('submitRetrieveRecipeTask with a resolved image output', () => {
     // Dropping it would export a band with Earth Engine's default policy while reporting success, and
     // inventing one would be the guess the description exists to avoid.
     it('rejects a selected band the description does not describe', () => {
-        expect(() => submitRecipe(outerRecipe(['class', 'ghost']), {
+        expectRefusal(() => submitRecipe(outerRecipe(['class', 'ghost']), {
             imageOutputDescription: resolved({bands: [band('class', 'mode')]})
-        })).toThrow(/band/)
-        expect(state.submitted).toHaveLength(0)
+        }), {decision: {reason: 'MISSING_SELECTION'}})
     })
 
     // A Masking over CCDC resolves CCDC's bands, but the recipe being submitted is the Masking. A
     // description carrying the inner reference is evidence about a different execution.
     it('rejects a description whose execution reference is not the submitted recipe', () => {
-        expect(() => submitRecipe(outerRecipe(['tStart']), {
+        expectRefusal(() => submitRecipe(outerRecipe(['tStart']), {
             imageOutputDescription: resolved({id: 'ccdc-1', bands: [band('tStart', 'sample')]})
-        })).toThrow(/execution/)
-        expect(state.submitted).toHaveLength(0)
+        }), {error: {message: expect.stringMatching(/execution/)}})
     })
 
     // Identity is the pair, not the id. An asset and a recipe can share a string, and only a recipe is
     // being submitted here.
     it('rejects a description whose execution reference is not a recipe', () => {
-        expect(() => submitRecipe(outerRecipe(['tStart']), {
+        expectRefusal(() => submitRecipe(outerRecipe(['tStart']), {
             imageOutputDescription: {
                 executionReference: {type: 'ASSET', id: 'masked-1'},
                 output: {kind: 'IMAGE', bands: [band('tStart', 'sample')]},
                 evidence: []
             }
-        })).toThrow(/execution/)
-        expect(state.submitted).toHaveLength(0)
+        }), {error: {message: expect.stringMatching(/execution/)}})
     })
 
     // A map product describes an image a layer shows, never what an export builds. The same description without its
@@ -302,10 +313,9 @@ describe('submitRetrieveRecipeTask with a resolved image output', () => {
         const count = resolved({bands: [band('count', 'mean')]})
 
         expect(submitRecipe(outerRecipe(['count']), {imageOutputDescription: count})).toHaveLength(1)
-        expect(() => submitRecipe(outerRecipe(['count']), {
+        expectRefusal(() => submitRecipe(outerRecipe(['count']), {
             imageOutputDescription: {...count, output: {...count.output, product: {name: 'COUNT'}}}
-        })).toThrow(/map product COUNT/)
-        expect(state.submitted).toHaveLength(0)
+        }), {error: {message: expect.stringMatching(/map product COUNT/)}})
     })
 
     it('does not modify the recipe, the description or their arrays', () => {
@@ -322,7 +332,7 @@ describe('submitRetrieveRecipeTask with a resolved image output', () => {
     })
 })
 
-describe('submitRetrieveRecipeTask destination validation over resolved physical schema', () => {
+describe('submitRetrieve destination validation over resolved physical schema', () => {
     const mixedBands = [
         band('array', 'sample', {arrayDimensions: 1}),
         band('scalar', undefined, {arrayDimensions: 0})
@@ -347,8 +357,7 @@ describe('submitRetrieveRecipeTask destination validation over resolved physical
     })
 
     it.each(['DRIVE', 'SEPAL'])('rejects selected array bands for the %s scalar renderer', destination => {
-        expect(() => submitSelection({destination, bands: ['array']})).toThrow(/array|dimension|band/i)
-        expect(state.submitted).toEqual([])
+        expectRefusal(() => submitSelection({destination, bands: ['array']}), {decision: {reason: 'INCOMPATIBLE_DESTINATION'}})
     })
 
     it.each(['DRIVE', 'SEPAL'])('allows selected scalar bands for %s without requiring or sending a policy', destination => {
@@ -370,36 +379,31 @@ describe('submitRetrieveRecipeTask destination validation over resolved physical
     })
 
     it('rejects a selected scalar band with unknown policy for Earth Engine', () => {
-        expect(() => submitSelection({destination: 'GEE', bands: ['scalar']})).toThrow(/policy|band/i)
-        expect(state.submitted).toEqual([])
+        expectRefusal(() => submitSelection({destination: 'GEE', bands: ['scalar']}), {decision: {reason: 'INCOMPATIBLE_DESTINATION'}})
     })
 
     it.each([
-        ['GEE', []],
         ['GEE', undefined],
-        ['DRIVE', []],
+        ['DRIVE', true],
         ['SEPAL', undefined]
-    ])('validates every described band when %s receives an all-band selection', (destination, bands) => {
-        expect(() => submitSelection({destination, bands})).toThrow(/array|dimension|policy|band/i)
-        expect(state.submitted).toEqual([])
+    ])('validates every described band when %s receives an all-band selection', (destination, useAllBands) => {
+        expectRefusal(() => submitSelection({destination, useAllBands}), {decision: {reason: 'INCOMPATIBLE_DESTINATION'}})
     })
 
     it.each(['DRIVE', 'SEPAL'])('does not treat unknown dimensionality as scalar for %s', destination => {
-        expect(() => submitSelection({
+        expectRefusal(() => submitSelection({
             destination,
             bands: ['unknown'],
             output: resolved({bands: [{name: 'unknown', pyramidingPolicy: 'sample'}]})
-        })).toThrow(/dimension|band/i)
-        expect(state.submitted).toEqual([])
+        }), {decision: {reason: 'UNVERIFIED_SELECTION'}})
     })
 
     it('uses every described band when useAllBands is explicit, ignoring a stale scalar selection', () => {
-        expect(() => submitSelection({
+        expectRefusal(() => submitSelection({
             destination: 'DRIVE',
             bands: ['scalar'],
             useAllBands: true
-        })).toThrow(/array|dimension|band/i)
-        expect(state.submitted).toEqual([])
+        }), {decision: {reason: 'INCOMPATIBLE_DESTINATION'}})
     })
 
     it('submits every described band when useAllBands is explicit, ignoring a stale manual selection', () => {
@@ -418,19 +422,18 @@ describe('submitRetrieveRecipeTask destination validation over resolved physical
     })
 
     it('rejects an explicitly empty manual selection instead of treating it as all bands', () => {
-        expect(() => submitSelection({
+        expectRefusal(() => submitSelection({
             destination: 'DRIVE',
             bands: [],
             useAllBands: false,
             output: resolved({bands: [band('scalar', undefined, {arrayDimensions: 0})]})
-        })).toThrow(/selection|band/i)
-        expect(state.submitted).toEqual([])
+        }), {decision: {reason: 'NO_SELECTION'}})
     })
 })
 
 // The fallback is temporary migration authority supplied separately from observed evidence. It may complete
 // missing scalar GEE policies, but it cannot replace resolved policies or relax physical-schema validation.
-describe('submitRetrieveRecipeTask with resolved output and a migration fallback', () => {
+describe('submitRetrieve with resolved output and a migration fallback', () => {
     const mixedOutput = () => resolved({
         bands: [
             band('array', 'sample', {arrayDimensions: 1}),
@@ -446,7 +449,7 @@ describe('submitRetrieveRecipeTask with resolved output and a migration fallback
         })
 
         expect(fallbackPyramidingPolicy).toHaveBeenCalledOnce()
-        expect(fallbackPyramidingPolicy).toHaveBeenCalledWith(['scalar'])
+        expect(fallbackPyramidingPolicy).toHaveBeenCalledExactlyOnceWith(['scalar'])
         expect(imageOf(submitted).pyramidingPolicy).toEqual({scalar: 'mean'})
     })
 
@@ -457,21 +460,23 @@ describe('submitRetrieveRecipeTask with resolved output and a migration fallback
             fallbackPyramidingPolicy
         })
 
-        expect(fallbackPyramidingPolicy).toHaveBeenCalledWith(['scalar'])
+        expect(fallbackPyramidingPolicy).toHaveBeenCalledExactlyOnceWith(['scalar'])
         expect(imageOf(submitted).pyramidingPolicy).toEqual({array: 'sample', scalar: 'mode'})
     })
 
     it.each([
-        ['an empty selection', []],
+        ['an explicit all-band selection', ['stale']],
         ['an absent selection', undefined]
     ])('selects every described band before applying fallback for %s', (_name, bands) => {
         const fallbackPyramidingPolicy = vi.fn(() => ({scalar: 'mean'}))
-        const submitted = submitRecipe(outerRecipe(bands), {
+        const selected = outerRecipe(bands)
+        const submitted = submitRecipe(selected, {
+            retrieveOptions: {...selected.ui.retrieveOptions, useAllBands: bands ? true : undefined},
             imageOutputDescription: mixedOutput(),
             fallbackPyramidingPolicy
         })
 
-        expect(fallbackPyramidingPolicy).toHaveBeenCalledWith(['scalar'])
+        expect(fallbackPyramidingPolicy).toHaveBeenCalledExactlyOnceWith(['scalar'])
         expect(imageOf(submitted).pyramidingPolicy).toEqual({array: 'sample', scalar: 'mean'})
         expect(imageOf(submitted).bands).toEqual({selection: ['array', 'scalar']})
     })
@@ -499,7 +504,7 @@ describe('submitRetrieveRecipeTask with resolved output and a migration fallback
         ['an object with a blank band-specific override', {first: 'mean', second: ' ', '.default': 'mean'}],
         ['an incomplete function result', () => ({first: 'mean', second: ''})]
     ])('blocks when %s does not supply every missing scalar policy', (_name, fallbackPyramidingPolicy) => {
-        expect(() => submitRecipe(outerRecipe(['first', 'second']), {
+        expectRefusal(() => submitRecipe(outerRecipe(['first', 'second']), {
             imageOutputDescription: resolved({
                 bands: [
                     band('first', undefined, {arrayDimensions: 0}),
@@ -507,8 +512,7 @@ describe('submitRetrieveRecipeTask with resolved output and a migration fallback
                 ]
             }),
             fallbackPyramidingPolicy
-        })).toThrow(/fallback|policy|band/i)
-        expect(state.submitted).toEqual([])
+        }), {decision: {reason: 'INCOMPATIBLE_DESTINATION'}})
     })
 
     it('does not consult fallback when every selected policy is resolved', () => {
@@ -538,10 +542,10 @@ describe('submitRetrieveRecipeTask with resolved output and a migration fallback
     it('does not fill a policy when scalar dimensionality is unknown', () => {
         const fallbackPyramidingPolicy = vi.fn(() => ({unknown: 'mean'}))
 
-        expect(() => submitRecipe(outerRecipe(['unknown']), {
+        expectRefusal(() => submitRecipe(outerRecipe(['unknown']), {
             imageOutputDescription: resolved({bands: [{name: 'unknown'}]}),
             fallbackPyramidingPolicy
-        })).toThrow(/dimension|band/i)
+        }), {decision: {reason: 'UNVERIFIED_SELECTION'}})
         expect(fallbackPyramidingPolicy).not.toHaveBeenCalled()
         expect(state.submitted).toEqual([])
     })
@@ -549,7 +553,7 @@ describe('submitRetrieveRecipeTask with resolved output and a migration fallback
 
 // The description decides what an export requires, so nothing is submitted without one - with or without a fallback
 // policy to apply to it.
-describe('submitRetrieveRecipeTask when the task service rejects the submission', () => {
+describe('submitRetrieve when the task service rejects the submission', () => {
     it('notifies the user, with the reason the service gave', () => {
         state.notifications = []
         state.submissionError = {status: 400, response: {message: 'operation required'}}
@@ -577,21 +581,19 @@ describe('submitRetrieveRecipeTask when the task service rejects the submission'
     })
 })
 
-describe('submitRetrieveRecipeTask without a resolved image output', () => {
+describe('submitRetrieve without a resolved image output', () => {
     it.each([
         ['alone', {}],
         ['beside a fallback policy', {fallbackPyramidingPolicy: {'.default': 'mean'}}]
     ])('is refused, submitting nothing, %s', (_case, config) => {
-        expect(() => submit({id: 'SYNTHETIC'}, {imageOutputDescription: undefined, ...config})).toThrow(/image output description/)
-        expect(state.submitted).toEqual([])
-        expect(state.events).toEqual([])
+        expectRefusal(() => submit({id: 'SYNTHETIC'}, {imageOutputDescription: undefined, ...config}), {error: {message: expect.stringMatching(/image output description/)}})
     })
 })
 
 // Explicit Retrieve options. The submitter sends the options a command was given rather than whatever the recipe
 // happens to hold, so one value must control every task field - a stale stored value must not leak into
 // any of them.
-describe('submitRetrieveRecipeTask with explicit retrieveOptions', () => {
+describe('submitRetrieve with explicit retrieveOptions', () => {
     const staleRecipe = () => ({
         id: 'recipe-1',
         projectId: 'project-1',

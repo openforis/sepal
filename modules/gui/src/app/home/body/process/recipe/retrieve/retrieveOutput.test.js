@@ -1,17 +1,9 @@
 import {afterAll, beforeEach, describe, expect, it, vi} from 'vitest'
 
-import {published$} from '~/widget/notificationPublisher'
-
 // Retrieve over the real shared declarations: the session's records, the shared graph, the common read, the decision
 // and the generic submitter. What is exported is what the description says, with the policies it declares, and never
-// over dependencies not known to be sound. Only the sending of the built task is replaced, and the notices published
-// are observed; the terminal a Retrieve panel's acquisition would retain is supplied where a scenario needs one.
-
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-
-const notified = []
-const notices = published$.subscribe(notification => notified.push(notification))
-afterAll(() => notices.unsubscribe())
+// over dependencies not known to be sound. Tests supply the delivery and title formatting seams, and the terminal
+// a Retrieve panel's acquisition would retain where a scenario needs one.
 
 const submitted = []
 const submitExport = task => submitted.push(task)
@@ -24,7 +16,8 @@ const {remappingInputRequirements, remappingRequirements} = await import('../rem
 const {retrieveTask: remappingTask} = await import('../remapping/remappingRecipe')
 const {addRecipeType} = await import('../../recipeTypeRegistry')
 const {DEFAULT_DEPENDENCY_EVIDENCE_POLICY, OBSERVED} = await import('../../sourceRuntime/calculationEvidence')
-const {physicalRequest, readRetrieveOutput, retrieveDecision, submitRetrieve} = await import('./retrieveOutput')
+const {readRetrieveOutput, retrieveDecision} = await import('./retrieveOutput')
+const {submitRetrieve} = await import('./recipeTaskSubmitter')
 
 // Storage listed just now: a Retrieve is authorized by it (recipeListing.js).
 const CURRENT_LISTING = {checkedAt: Date.now()}
@@ -35,7 +28,6 @@ afterAll(addRecipeType({id: 'RADAR_MOSAIC', imageSource: true, getPreSetVisualiz
 
 beforeEach(() => {
     submitted.length = 0
-    notified.length = 0
 })
 
 describe('a described recipe', () => {
@@ -49,10 +41,11 @@ describe('a described recipe', () => {
     })
 
     it('names a saved band it does not provide, and exports nothing', () => {
-        retrieve(read([RADAR]), {destination: 'GEE', bands: ['VV', 'VV_med']})
+        expect(retrieve(read([RADAR]), {destination: 'GEE', bands: ['VV', 'VV_med']})).toMatchObject({
+            status: 'REFUSED', decision: {reason: 'MISSING_SELECTION', missingBandNames: ['VV_med']}
+        })
 
         expect(submitted).toEqual([])
-        expect(notified).toHaveLength(1)
     })
 
     it('exports every band it describes for "all bands"', () => {
@@ -60,9 +53,21 @@ describe('a described recipe', () => {
 
         expect(submitted[0].params.image.bands.selection).toEqual(['VV', 'VH', 'ratio_VV_VH', 'orbit', 'dayOfYear', 'daysFromTarget'])
     })
+
+    it.each([
+        ['an unsupported string', 'UNKNOWN'],
+        ['an inherited property name', 'toString'],
+        ['an absent value', undefined],
+        ['an array containing GEE', ['GEE']]
+    ])('refuses to dispatch when the destination is %s', (_case, destination) => {
+        expect(retrieve(read([RADAR]), {destination, bands: ['VV']})).toMatchObject({
+            status: 'REFUSED', decision: {reason: 'INCOMPATIBLE_DESTINATION'}
+        })
+        expect(submitted).toEqual([])
+    })
 })
 
-it('withholds a previously retrievable output when dependency evidence expires at the submission read', () => {
+it('refuses an output whose evidence expires at submission without a translation provider', () => {
     const observedAt = 0
     const expiresAt = observedAt + DEFAULT_DEPENDENCY_EVIDENCE_POLICY.maxAgeMs
     const recipe = {...RADAR, ui: {dependencyEvidence: {frame: {status: OBSERVED, observedAt, evidence: {digest: 'frame'}}}}}
@@ -88,7 +93,13 @@ it('withholds a previously retrievable output when dependency evidence expires a
     expect(expired.output).toMatchObject({
         status: 'UNAVAILABLE', diagnostics: [{code: 'CONFIGURATION_UNMET', section: section.label}]
     })
-    expect(retrieve(expired, {destination, bands})).toBe(false)
+    const now = vi.fn(() => expiresAt)
+    const submitRead = at => readRetrieveOutput({...options, now: at})
+    const formatTitle = vi.fn(({name}) => name)
+    expect(submitRetrieve({read: submitRead, retrieveOptions: {destination, bands}, now, formatTitle, submitExport}))
+        .toMatchObject({status: 'REFUSED', decision: {reason: 'UNRESOLVED_OUTPUT'}})
+    expect(now).toHaveBeenCalledTimes(1)
+    expect(formatTitle).not.toHaveBeenCalled()
     expect(submitted).toEqual([])
 })
 
@@ -136,7 +147,9 @@ describe('a recipe producing no image', () => {
     it('is read as having no image output, and is neither previewed nor retrieved', () => {
         const answer = read([DESIGN])
 
-        retrieve(answer, {destination: 'GEE', bands: ['class']})
+        expect(retrieve(answer, {destination: 'GEE', bands: ['class']})).toMatchObject({
+            status: 'REFUSED', decision: {reason: 'UNRESOLVED_OUTPUT'}
+        })
 
         expect(answer.output).toMatchObject({
             status: 'INVALID',
@@ -144,7 +157,6 @@ describe('a recipe producing no image', () => {
         })
         expect(canPreview(answer.output)).toBe(false)
         expect(submitted).toEqual([])
-        expect(notified).toHaveLength(1)
     })
 
     it('refuses a Masking over one, located at the design', () => {
@@ -181,21 +193,19 @@ describe('submitting a Remapping with confirmed constraint evidence', () => {
     ])('exports only after the requirement is met: %s', (_case, band, allowed) => {
         const options = remappingOptions(band)
 
-        const {recipe, output, pending} = readRetrieveOutput(options)
-        const accepted = submitRetrieve({
-            recipe, output, pending, task: remappingTask,
-            request: physicalRequest({output, retrieveOptions: {destination: 'GEE', assetId: 'users/x/remapped', scale: 30, useAllBands: true}}),
+        const {recipe, output} = readRetrieveOutput(options)
+        const outcome = submitRetrieve({
+            read: now => readRetrieveOutput({...options, now}), task: remappingTask, formatTitle: ({name}) => name,
+            retrieveOptions: {destination: 'GEE', assetId: 'users/x/remapped', scale: 30, useAllBands: true},
             submitExport
         })
 
-        expect(accepted).toBe(allowed)
+        expect(outcome.status).toBe(allowed ? 'DISPATCH_STARTED' : 'REFUSED')
         if (allowed) {
             expect(submitted.map(({params: {image}}) => [image.recipe.id, image.bands.selection, image.pyramidingPolicy]))
                 .toEqual([[recipe.id, ['class'], {class: 'mode'}]])
-            expect(notified).toEqual([])
         } else {
             expect(submitted).toEqual([])
-            expect(notified).toHaveLength(1)
             expect(output.diagnostics).toEqual([{code: 'CONFIGURATION_UNMET', section: 'process.remapping.panel.mapping.button.label'}])
         }
     })
@@ -230,11 +240,10 @@ const read = ([recipe, ...others], held = null) => readRetrieveOutput({
     heldFor: () => held
 })
 
-const retrieve = ({recipe, output, pending}, retrieveOptions, task) => submitRetrieve({
-    recipe,
-    output,
-    pending,
-    request: physicalRequest({output, retrieveOptions: {scale: 30, assetId: 'users/x/out', ...retrieveOptions}}),
+const retrieve = (read, retrieveOptions, task) => submitRetrieve({
+    read: () => read,
+    retrieveOptions: {scale: 30, assetId: 'users/x/out', ...retrieveOptions},
+    formatTitle: ({name}) => name,
     task,
     submitExport
 })

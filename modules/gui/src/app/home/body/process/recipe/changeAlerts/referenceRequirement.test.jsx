@@ -221,7 +221,7 @@ vi.mock('~/app/home/map/layer/earthEngineImageLayer', () => ({
 const {SourceEvidenceSync} = await import('../sources/sourceEvidenceSync')
 const {changeAlertsObservation} = await import('./referenceObservation')
 const {withRetrieveOutput} = await import('../retrieve/withRetrieveOutput')
-const {physicalRequest, retrieveDecision, submitRetrieve} = await import('../retrieve/retrieveOutput')
+const {retrieveDecision} = await import('../retrieve/retrieveOutput')
 const {CHECKED, CHECKING, readSourceRequirements} = await import('../requirements/sourceRequirements')
 const {
     CHECKING_SOURCE, selectedSourceStatusOfState, sourceProblemsOfState, UNAVAILABLE_SOURCE, UNSUITABLE_SOURCE
@@ -2451,11 +2451,9 @@ describe('a Retrieve whose recipe nothing else watches', () => {
         }
         const recipeReads = createRecipeReads(type => type === 'CHANGE_ALERTS' ? definition : registry[type])
         const submitTask = vi.fn()
-        const submit = () => {
-            const read = retrieve.readRetrieveOutput()
-            const request = physicalRequest({output: read.output, retrieveOptions: {destination: 'GEE'}})
-            return submitRetrieve({...read, request, submitTask})
-        }
+        const submit = () => retrieve.submitRetrieveOutput({
+            retrieveOptions: {destination: 'GEE'}, submitTask
+        }).status
 
         fake.heldMetadata = []
         await editor({selection: {type: 'ASSET', id: SEGMENTS_ASSET}, owner: false, recipeReads})
@@ -2465,18 +2463,18 @@ describe('a Retrieve whose recipe nothing else watches', () => {
         expect(retrieve.readRetrieveOutput()).toMatchObject({
             pending: true, output: {diagnostics: [{code: 'SOURCE_PENDING'}]}
         })
-        expect(submit()).toBe(false)
+        expect(submit()).toBe('REFUSED')
         await answerHeldReads()
 
         // The reference supplies NDVI, so the ordinary Change Alerts requirement would allow export here.
         expect(retrieve.readRetrieveOutput().output.diagnostics).toEqual([{code: 'SOURCE_UNSUITABLE', section: section.label}])
-        expect(submit()).toBe(false)
+        expect(submit()).toBe('REFUSED')
         expect(submitTask).not.toHaveBeenCalled()
 
         fake.assets[SEGMENTS_ASSET] = segmentsAsset([...VALID_BANDS, ...measureBands('nbr')])
         await act(async () => retrieve.refreshRetrieveOutput())
         expect(observe$).toHaveBeenCalledTimes(2)
-        expect(submit()).toBe(true)
+        expect(submit()).toBe('DISPATCH_STARTED')
         expect(submitTask).toHaveBeenCalledTimes(1)
     })
 

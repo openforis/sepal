@@ -2,7 +2,7 @@ import {act, useEffect} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {isObservable, of, ReplaySubject, throwError} from 'rxjs'
+import {isObservable, of, ReplaySubject, Subject, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {Recipe} from '~/app/home/body/process/recipeContext'
@@ -18,6 +18,7 @@ import {PortalContainer, PortalContext} from '~/widget/portal'
 // widget, which checks Earth Engine, is not rendered.
 
 const submitted = vi.hoisted(() => [])
+const delivery = vi.hoisted(() => ({response: null, notifications: [], events: []}))
 const geeReads = vi.hoisted(() => [])
 // What Earth Engine answers for a band request, where the scenario needs one observed.
 const observed = vi.hoisted(() => ({answer: null}))
@@ -53,7 +54,7 @@ vi.mock('~/apiRegistry', () => ({default: {
     tasks: {
         submit$: task => {
             submitted.push(task)
-            return of(task)
+            return delivery.response || of(task)
         }
     }
 }}))
@@ -66,8 +67,8 @@ vi.mock('~/translate', () => ({
     ].join(' ')
 }))
 vi.mock('~/user', () => ({isGoogleAccount: () => true}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
+vi.mock('~/eventPublisher', () => ({publishEvent: event => delivery.events.push(event)}))
+vi.mock('~/widget/notifications', () => ({Notifications: {error: notification => delivery.notifications.push(notification)}}))
 // The one destination widget that checks Earth Engine: it names the asset, picks a strategy and reports that
 // its check has settled. Array bands can only go to Earth Engine, so a CCDC export needs it.
 vi.mock('~/app/home/body/process/recipe/retrieve/assetDestination', () => ({
@@ -105,6 +106,8 @@ const {maskingObservation} = await import('../../maskingSourceEvidence')
 const {Retrieve} = await import('./retrieve')
 const {Retrieve: ClassificationRetrieve} = await import('../../../classification/panels/retrieve/retrieve')
 const {Retrieve: CcdcRetrieve} = await import('../../../ccdc/panels/retrieve/retrieve')
+const {Retrieve: SliceRetrieve} = await import('../../../ccdcSlice/panels/retrieve/retrieve')
+const {Retrieve: OpticalRetrieve} = await import('../../../opticalMosaic/panels/retrieve/retrieve')
 const {Retrieve: PhenologyRetrieve} = await import('../../../phenology/panels/retrieve/retrieve')
 const {default: ccdc} = await import('../../../ccdc/ccdc')
 const {retrieveAvailability} = await import('../../../requirements/operationAvailability')
@@ -116,6 +119,95 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 // these expectations too.
 const MINIMUM_LOADING_MS = 500
 const PAST_MINIMUM_MS = MINIMUM_LOADING_MS + 50
+
+const opticalForExport = () => ({...MOSAIC, title: 'Optical mosaic', ui: {retrieve: {destination: 'GEE', bands: ['nir', 'red']}}})
+
+it('dispatches an Optical Mosaic through Apply and reports a service rejection after close', async () => {
+    const recipe = opticalForExport()
+    const response = new Subject()
+    delivery.response = response
+    await open({recipes: [recipe], id: recipe.id, Panel: OpticalRetrieve, observation: null})
+    const unsubscribe = onOptionsSaved(recipe.id, () => store.dispatch(editAction(recipe.id, {title: 'Optical mosaic at Apply'})))
+
+    await click('process.retrieve.apply')
+    unsubscribe()
+
+    expect(activation.closed).toBe(true)
+    expect(submitted).toHaveLength(1)
+    expect(submitted[0]).toMatchObject({
+        operation: 'image.GEE',
+        params: {
+            title: 'process.retrieve.form.task.GEE Optical mosaic at Apply',
+            image: {bands: {selection: ['red', 'nir']}, pyramidingPolicy: {red: 'mean', nir: 'mean'}}
+        }
+    })
+    expect(delivery.events).toContain('submit_task')
+    expect(delivery.notifications).toEqual([])
+
+    await act(async () => root.unmount())
+    root = null
+    response.error({response: {message: 'export quota exceeded'}})
+
+    expect(delivery.notifications).toEqual([{message: 'process.retrieve.error.submit', error: 'export quota exceeded'}])
+})
+
+it('refuses the Optical Mosaic export when evidence expires as the options are saved', async () => {
+    const recipe = opticalForExport()
+    await open({recipes: [recipe], id: recipe.id, Panel: OpticalRetrieve, observation: null})
+    const listing = store.getState().process.recipeListing
+    const unsubscribe = onOptionsSaved(recipe.id, () => store.dispatch(withListing({...listing, checkedAt: 0})))
+
+    await click('process.retrieve.apply')
+    unsubscribe()
+
+    expect(store.getState().process.loadedRecipes[recipe.id].ui.retrieve.assetId).toBe('users/x/segments')
+    expect(submitted).toEqual([])
+    expect(delivery.events).not.toContain('submit_task')
+    expect(delivery.notifications).toEqual([{message: 'process.retrieve.error.imageOutput'}])
+})
+
+describe('applying a CCDC Slice', () => {
+    it.each(['Apply', 'Enter'])('rechecks the session at %s before saving the form', async gesture => {
+        const recipe = {
+            id: 'slice-1', type: 'CCDC_SLICE', title: 'A slice',
+            model: {
+                source: {type: 'RECIPE_REF', id: CCDC.id},
+                date: {dateType: 'SINGLE', date: '2020-01-01'},
+                options: {gapStrategy: 'MASK', harmonics: 3}
+            },
+            ui: {retrieve: {destination: 'GEE', baseBands: ['ndvi'], bandTypes: ['value'], segmentBands: []}}
+        }
+        observed.answer = ({recipe}) => ccdcOutputBands(ccdcMeasures({model: recipe.model}))
+        await open({recipes: [recipe, CCDC], id: recipe.id, Panel: SliceRetrieve, observation: null})
+        await click('process.ccdcSlice.panel.retrieve.form.segmentBands.tStart.label')
+        const saved = () => store.getState().process.loadedRecipes[recipe.id].ui.retrieve
+        const listing = store.getState().process.recipeListing
+        const apply = buttons().find(button => button.textContent === 'process.ccdcSlice.panel.retrieve.apply')
+        expect(apply.disabled).toBe(false)
+        const submitForm = () => gesture === 'Apply' ? apply.click()
+            : apply.closest('form').dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}))
+
+        await act(async () => {
+            store.dispatch(withListing({...listing, checkedAt: 0}))
+            submitForm()
+        })
+
+        expect(saved().segmentBands).toEqual([])
+        expect(activation.closed).toBe(false)
+        expect(submitted).toEqual([])
+
+        await act(async () => store.dispatch(withListing(listing)))
+        await act(async () => submitForm())
+
+        expect(saved().segmentBands).toEqual(['tStart'])
+        expect(activation.closed).toBe(true)
+        expect(submitted).toHaveLength(1)
+        expect(submitted[0].params.image).toMatchObject({
+            bands: {selection: ['ndvi', 'tStart']},
+            pyramidingPolicy: {ndvi: 'mean', tStart: 'mean'}
+        })
+    })
+})
 
 describe('retrieving a generated index from Masking over an optical mosaic', () => {
     it('shows the index in the band control, and submits it once clicked and applied', async () => {
@@ -1087,7 +1179,7 @@ const open = async (args = {}) => {
     await advanceBy(PAST_MINIMUM_MS)
 }
 
-const mountPanel = ({recipes = [MASKING, MOSAIC], id = MASKING.id, Panel = Retrieve} = {}) => {
+const mountPanel = ({recipes = [MASKING, MOSAIC], id = MASKING.id, Panel = Retrieve, observation = maskingObservation} = {}) => {
     const [, ...sources] = recipes
     listed.recipes = sources.map(({id, type}) => ({id, name: id, type}))
     store = createStore(
@@ -1115,7 +1207,7 @@ const mountPanel = ({recipes = [MASKING, MOSAIC], id = MASKING.id, Panel = Retri
                     <SourceRuntimeProvider>
                         <RuntimeProbe/>
                         <Recipe id={id}>
-                            <SourceEvidenceSync observation={maskingObservation}/>
+                            {observation && <SourceEvidenceSync observation={observation}/>}
                             <Panel/>
                         </Recipe>
                     </SourceRuntimeProvider>
@@ -1180,6 +1272,23 @@ const credentialsAction = () => ({
     })
 })
 
+const withListing = recipeListing => ({
+    type: 'SET_LISTING_EVIDENCE',
+    reduce: state => ({...state, process: {...state.process, recipeListing}})
+})
+
+const onOptionsSaved = (id, change) => {
+    const current = () => store.getState().process.loadedRecipes[id].ui.retrieve
+    const previous = current()
+    const unsubscribe = store.subscribe(() => {
+        if (current() !== previous) {
+            unsubscribe()
+            change()
+        }
+    })
+    return unsubscribe
+}
+
 // A transient view change, leaving everything the panel resolves - and the evidence the sync component holds -
 // exactly as it was.
 const editUi = (id, update) => editRecipe(id, {
@@ -1213,6 +1322,9 @@ afterEach(() => {
     vi.useRealTimers()
     document.body.innerHTML = ''
     submitted.length = 0
+    delivery.response = null
+    delivery.notifications.length = 0
+    delivery.events.length = 0
     geeReads.length = 0
     observed.answer = null
     activation.closed = false

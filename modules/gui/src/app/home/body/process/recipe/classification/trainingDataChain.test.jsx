@@ -68,7 +68,8 @@ const {assetEvidenceOfState} = await import('../../sourceRuntime/assetEvidence')
 const {recordStalenessOfState} = await import('../../sourceRuntime/recordCurrency')
 const {getPreSetVisualizations} = await import('../stack/visualizations')
 const {retrieveAvailability} = await import('../requirements/operationAvailability')
-const {physicalRequest, readRetrieveOutput, submitRetrieve} = await import('../retrieve/retrieveOutput')
+const {readRetrieveOutput} = await import('../retrieve/retrieveOutput')
+const {submitRetrieve} = await import('../retrieve/recipeTaskSubmitter')
 const {requestGate} = await import('../requirements/sourceRequirements')
 const {sourceProblemsOfState} = await import('../requirements/selectedSourceStatus')
 const {RecipeImageLayer} = await import('../map/recipeImageLayer')
@@ -147,9 +148,9 @@ describe('a Classification without training data', () => {
         const submitTask = vi.fn()
         const {recipe, output, pending} = retrieveRead(REMAPPING)
 
-        const submitted = submitRetrieve({recipe, output, pending, request: physicalRequest({output}), submitTask})
+        const submitted = submitRetrieve({read: () => ({recipe, output, pending}), submitTask})
 
-        expect(submitted).toBe(false)
+        expect(submitted.status).toBe('REFUSED')
         expect(submitTask).not.toHaveBeenCalled()
     })
 
