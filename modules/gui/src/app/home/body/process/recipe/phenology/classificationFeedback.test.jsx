@@ -69,6 +69,22 @@ afterEach(async () => {
     container?.remove()
 })
 
+it('locates incompatible classifier inputs at Sources through the registered recipe type', () => {
+    const recipe = phenologyRecipe({band: 'probability_1'})
+    Object.assign(recipe.model.sources, {dataSetType: 'RADAR', dataSets: {SENTINEL_1: ['SENTINEL_1']}})
+    const records = [recipe, classificationRecipe({classifier: RANDOM_FOREST, points: true}), mosaicRecipe()]
+    const state = {process: {loadedRecipes: Object.fromEntries(records.map(record => [record.id, record]))}}
+
+    const {gate} = retrieveAvailability({state, recipe, heldFor: () => null})
+
+    expect(gate).toMatchObject({
+        withdraw: true, read: {
+            item: {path: ['model', 'sources', 'dataSets']},
+            verdict: {diagnostic: {diagnostics: [{code: 'UNSUPPLIED_CLASSIFIER_INPUTS', missing: ['red', 'nir']}]}}
+        }
+    })
+})
+
 describe('a Phenology analysing a band its Classification computes, by whether that Classification stores training points', () => {
     it('names the Classification beside the classification field, and holds Retrieve, while it cannot be trained', async () => {
         await open({band: 'probability_1', classifier: RANDOM_FOREST, points: false})

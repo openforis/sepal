@@ -73,6 +73,22 @@ afterEach(async () => {
     container?.remove()
 })
 
+it('locates incompatible classifier inputs at Sources through the registered recipe type', () => {
+    const recipe = seriesRecipe()
+    Object.assign(recipe.model.sources, {dataSetType: 'RADAR', dataSets: {SENTINEL_1: ['SENTINEL_1']}})
+    const records = [recipe, classificationRecipe({classifier: {type: 'RANDOM_FOREST'}, points: true}), mosaicRecipe()]
+    const state = {process: {loadedRecipes: Object.fromEntries(records.map(record => [record.id, record]))}}
+
+    const {gate} = retrieveAvailability({state, recipe, heldFor: () => null})
+
+    expect(gate).toMatchObject({
+        withdraw: true, read: {
+            item: {path: ['model', 'sources', 'dataSets']},
+            verdict: {diagnostic: {diagnostics: [{code: 'UNSUPPLIED_CLASSIFIER_INPUTS', missing: ['red', 'nir']}]}}
+        }
+    })
+})
+
 describe('a Time Series selecting a Classification that stores no points', () => {
     it('names it beside the classification field, marks SRC, and holds Retrieve and its chart naming SRC, while holding Apply', async () => {
         await open({points: false})
