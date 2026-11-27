@@ -7,10 +7,9 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
 import {recipeContent} from '~/app/home/body/process/recipe/outputs/recipeContent'
-import {createRecipeOutput} from '~/app/home/body/process/recipe/outputs/recipeOutput'
 import {Recipe, withRecipe} from '~/app/home/body/process/recipeContext'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
-import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import {createRecipeReads, SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import {compose} from '~/compose'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
 
@@ -64,7 +63,6 @@ const {mapProductGate} = await import('../requirements/operationAvailability')
 const {withSourceRuntime} = await import('../../sourceRuntime/sourceRuntimeContext')
 const {TabContext} = await import('~/widget/tabs/tabContext')
 
-const recipeOutput = createRecipeOutput(getRecipeType)
 addRecipeType(ccdc())
 addRecipeType(classification())
 addRecipeType(opticalMosaic())
@@ -195,8 +193,8 @@ describe('the count a CCDC shows over a Classification the session does not yet 
         fake.loads[CLASSIFICATION] = loaded
         const type = getRecipeType('CCDC')
         const waiting = {...type, mapProducts: {...type.mapProducts, project: () => null}}
-        const output = createRecipeOutput(id => id === 'CCDC' ? waiting : getRecipeType(id))
-        await open({breakpointBands: ['ndvi'], classificationHeld: false, marks: false, output})
+        const recipeReads = createRecipeReads(id => id === 'CCDC' ? waiting : getRecipeType(id))
+        await open({breakpointBands: ['ndvi'], classificationHeld: false, marks: false, recipeReads})
 
         await act(async () => {
             loaded.next(classificationRecipe({input: MOSAIC_INPUT, trainingData: [COLLECTED]}))
@@ -354,7 +352,7 @@ async function settled() {
 // The CCDC's map, showing its count in the style its type offers, beside its toolbar's marks unless `marks` is false.
 // `classificationHeld: false`: the session does not hold the Classification's record, which storage answers when a test
 // says so.
-async function open({breakpointBands, classification, input = MOSAIC_INPUT, trainingData = [COLLECTED], classifier, classificationHeld = true, marks = true, output = recipeOutput}) {
+async function open({breakpointBands, classification, input = MOSAIC_INPUT, trainingData = [COLLECTED], classifier, classificationHeld = true, marks = true, recipeReads}) {
     const records = [
         ccdcRecipe({breakpointBands, classification}),
         ...(classificationHeld ? [classificationRecipe({input, trainingData, classifier})] : []),
@@ -380,7 +378,7 @@ async function open({breakpointBands, classification, input = MOSAIC_INPUT, trai
     root = createRoot(container)
     await act(async () => root.render(
         <Provider store={store}>
-            <SourceRuntimeProvider recipeOutput={output}>
+            <SourceRuntimeProvider recipeReads={recipeReads}>
                 <Runtime/>
                 <Recipe id={CCDC}>
                     <TabContext id={CCDC} busyIn$={new Subject()}>

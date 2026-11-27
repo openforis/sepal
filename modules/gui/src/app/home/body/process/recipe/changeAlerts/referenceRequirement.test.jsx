@@ -8,7 +8,7 @@ import {withRecipe} from '~/app/home/body/process/recipeContext'
 import {Recipe} from '~/app/home/body/process/recipeContext'
 import {disposeInstalledSessions, installStore, openStoredRecipe} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
-import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import {createRecipeReads, SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import {compose} from '~/compose'
 import {selectFrom} from '~/stateUtils'
 import lookStyles from '~/style/look.module.css'
@@ -221,7 +221,7 @@ vi.mock('~/app/home/map/layer/earthEngineImageLayer', () => ({
 const {SourceEvidenceSync} = await import('../sources/sourceEvidenceSync')
 const {changeAlertsObservation} = await import('./referenceObservation')
 const {withRetrieveOutput} = await import('../retrieve/withRetrieveOutput')
-const {retrieveDecision} = await import('../retrieve/retrieveOutput')
+const {physicalRequest, retrieveDecision, submitRetrieve} = await import('../retrieve/retrieveOutput')
 const {CHECKED, CHECKING, readSourceRequirements} = await import('../requirements/sourceRequirements')
 const {
     CHECKING_SOURCE, selectedSourceStatusOfState, sourceProblemsOfState, UNAVAILABLE_SOURCE, UNSUITABLE_SOURCE
@@ -2438,6 +2438,59 @@ describe('a Retrieve whose recipe nothing else watches', () => {
 
         expect(decision()).toBe('RETRIEVABLE')
     })
+
+    it('watches and judges the reference declared by its Process metadata', async () => {
+        const original = registry.CHANGE_ALERTS
+        const monitored = original.sourceRequirements.find(({role, section}) => role && section.id === 'sources')
+        const section = {id: 'reference', label: 'Reference with NBR'}
+        const observe$ = vi.fn(changeAlertsObservation.observe$)
+        const definition = {
+            ...original,
+            sourceObservation: {...changeAlertsObservation, observe$},
+            sourceRequirements: [...original.sourceRequirements, {...monitored, section, parameters: () => ({measure: 'nbr'})}]
+        }
+        const recipeReads = createRecipeReads(type => type === 'CHANGE_ALERTS' ? definition : registry[type])
+        const submitTask = vi.fn()
+        const submit = () => {
+            const read = retrieve.readRetrieveOutput()
+            const request = physicalRequest({output: read.output, retrieveOptions: {destination: 'GEE'}})
+            return submitRetrieve({...read, request, submitTask})
+        }
+
+        fake.heldMetadata = []
+        await editor({selection: {type: 'ASSET', id: SEGMENTS_ASSET}, owner: false, recipeReads})
+
+        expect(observe$).toHaveBeenCalledTimes(1)
+        expect(fake.heldMetadata).toHaveLength(1)
+        expect(retrieve.readRetrieveOutput()).toMatchObject({
+            pending: true, output: {diagnostics: [{code: 'SOURCE_PENDING'}]}
+        })
+        expect(submit()).toBe(false)
+        await answerHeldReads()
+
+        // The reference supplies NDVI, so the ordinary Change Alerts requirement would allow export here.
+        expect(retrieve.readRetrieveOutput().output.diagnostics).toEqual([{code: 'SOURCE_UNSUITABLE', section: section.label}])
+        expect(submit()).toBe(false)
+        expect(submitTask).not.toHaveBeenCalled()
+
+        fake.assets[SEGMENTS_ASSET] = segmentsAsset([...VALID_BANDS, ...measureBands('nbr')])
+        await act(async () => retrieve.refreshRetrieveOutput())
+        expect(observe$).toHaveBeenCalledTimes(2)
+        expect(submit()).toBe(true)
+        expect(submitTask).toHaveBeenCalledTimes(1)
+    })
+
+    it('skips the reference observation when its Process metadata declares no selected-source requirements', async () => {
+        const original = registry.CHANGE_ALERTS
+        const definition = {...original, sourceRequirements: original.sourceRequirements.filter(({role}) => !role)}
+        const recipeReads = createRecipeReads(type => type === 'CHANGE_ALERTS' ? definition : registry[type])
+
+        await editor({selection: {type: 'ASSET', id: SEGMENTS_ASSET}, owner: false, recipeReads})
+
+        expect(metadataReads(SEGMENTS_ASSET)).toBe(0)
+        expect(runtime.evidenceOwnerOf(ALERTS)).toBeNull()
+        expect(decisionAtApply()).toBe('RETRIEVABLE')
+    })
 })
 
 describe('a test ending while its editor is saving', () => {
@@ -2597,7 +2650,7 @@ function alertsModel(selection) {
     }
 }
 
-const editor = async ({selection, owner = true, chart = false, chartBand = 'ndvi', layer = false, actions = false, panels = [], unloaded, initialized = true, wizard = false, options, records, sources, date}) => {
+const editor = async ({selection, owner = true, chart = false, chartBand = 'ndvi', layer = false, actions = false, panels = [], unloaded, initialized = true, wizard = false, options, records, sources, date, recipeReads}) => {
     const initialState = sessionState({selection, tabs: [{id: ALERTS}], unloaded, records})
     const alerts = initialState.process.loadedRecipes[ALERTS]
     alerts.ui.initialized = initialized
@@ -2622,7 +2675,7 @@ const editor = async ({selection, owner = true, chart = false, chartBand = 'ndvi
     root = createRoot(container)
     await act(async () => root.render(
         <Provider store={store}>
-            <SourceRuntimeProvider>
+            <SourceRuntimeProvider recipeReads={recipeReads}>
                 <Recipe id={ALERTS}>
                     {owner ? <SourceEvidenceSync observation={changeAlertsObservation}/> : null}
                     <RetrieveProbe/>

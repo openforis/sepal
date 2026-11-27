@@ -7,11 +7,10 @@ import {selectFrom} from '~/stateUtils'
 
 import {assetEvidenceOfState} from '../../sourceRuntime/assetEvidence'
 import {recordStalenessOfState} from '../../sourceRuntime/recordCurrency'
-import {withSourceRuntime} from '../../sourceRuntime/sourceRuntimeContext'
+import {withRecipeReads} from '../../sourceRuntime/sourceRuntimeContext'
 import {buildMapDependencyGraph} from '../outputs/mapDependencyGraph'
 import {OutputWatch} from '../outputs/outputWatch'
 import {IMAGE_OUTPUT} from '../outputs/recipeOutput'
-import {readRetrieveOutput} from './retrieveOutput'
 
 // Gives a Retrieve panel the read of its recipe's image output, and watches that question for as long as the panel is
 // open. The source runtime loads what the read needs, shared with a map layer asking the same question, and holds it
@@ -59,7 +58,8 @@ export const withRetrieveOutput = () => WrappedComponent => {
         render() {
             const {
                 retrieveGraph: _retrieveGraph, retrieveStaleness: _retrieveStaleness, retrieveSaves: _retrieveSaves,
-                retrieveAssets: _retrieveAssets, sourceRuntime: _sourceRuntime, ...props
+                retrieveAssets: _retrieveAssets, recipeOutput: _recipeOutput, recipeRetrieve: _recipeRetrieve,
+                sourceRuntime: _sourceRuntime, ...props
             } = this.props
             return <WrappedComponent {...props} retrieveOutput={this.read()} readRetrieveOutput={this.read} refreshRetrieveOutput={this.refresh}/>
         }
@@ -92,8 +92,8 @@ export const withRetrieveOutput = () => WrappedComponent => {
         }
 
         read() {
-            const {recipeId, sourceRuntime} = this.props
-            return readRetrieveOutput({
+            const {recipeId, recipeRetrieve, sourceRuntime} = this.props
+            return recipeRetrieve.read({
                 state: this.context.store.getState(),
                 recipeId,
                 heldFor: key => sourceRuntime.heldFor(key),
@@ -105,6 +105,6 @@ export const withRetrieveOutput = () => WrappedComponent => {
     return compose(
         RetrieveOutputOwner,
         connect(mapStateToProps),
-        withSourceRuntime()
+        withRecipeReads()
     )
 }

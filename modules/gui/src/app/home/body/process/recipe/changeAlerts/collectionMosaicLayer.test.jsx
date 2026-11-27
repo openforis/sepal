@@ -73,17 +73,16 @@ vi.mock('~/apiRegistry', async () => {
 // The layer's selector is the last connected while its module loads: a module's body runs after its imports'.
 const {RecipeImageLayer} = await import('../map/recipeImageLayer')
 const layerSelector = fake.selectors.at(-1)
-const {createRecipeOutput} = await import('../outputs/recipeOutput')
-const {addRecipeType} = await import('../../recipeTypeRegistry')
+const {addRecipeType, getRecipeType} = await import('../../recipeTypeRegistry')
 const {default: changeAlertsType} = await import('./changeAlerts')
 const {default: ccdcType} = await import('../ccdc/ccdc')
 const {default: maskingType} = await import('../masking/masking')
-const {SourceRuntimeProvider, withSourceRuntime} = await import('../../sourceRuntime/sourceRuntimeContext')
+const {createRecipeReads, SourceRuntimeProvider, withSourceRuntime} = await import('../../sourceRuntime/sourceRuntimeContext')
 const {disposeInstalledSessions, installStore, openStoredRecipe} = await import('~/app/home/body/process/recipeSession/recipeSession.test.fixtures')
 const {recipeSessionOf} = await import('../../recipeSession/recipeSession')
 const {recipeStorage} = await import('../../recipeSession/recipeStorage.test.fixtures')
 
-const recipeOutput = createRecipeOutput()
+const recipeReads = createRecipeReads(getRecipeType)
 addRecipeType(changeAlertsType())
 addRecipeType(ccdcType())
 addRecipeType(maskingType())
@@ -492,7 +491,7 @@ const show = async ({layerConfig, inAnotherRecipe = false, model, shown, others 
     root = createRoot(document.createElement('div'))
     await act(async () => root.render(
         <Provider store={store}>
-            <SourceRuntimeProvider recipeOutput={recipeOutput}>
+            <SourceRuntimeProvider recipeReads={recipeReads}>
                 <RuntimeProbe onRuntime={runtime => sourceRuntime = runtime}/>
             </SourceRuntimeProvider>
         </Provider>
@@ -504,7 +503,7 @@ const show = async ({layerConfig, inAnotherRecipe = false, model, shown, others 
         source,
         layerConfig: config,
         sourceRuntime,
-        recipeOutput,
+        recipeOutput: recipeReads.recipeOutput,
         currentRecipe: inAnotherRecipe ? {id: 'host-1', type: 'MOSAIC', model: {}, ui: {initialized: true}} : recipe,
         map: {},
         mapArea: {updateLayerConfig: () => {}},

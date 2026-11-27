@@ -4,6 +4,9 @@ import {useStore} from 'react-redux'
 import {withContext} from '~/context'
 
 import {createRecipeOutput} from '../recipe/outputs/recipeOutput'
+import {sourceRequirementsOf} from '../recipe/requirements/sourceRequirements'
+import {RecipeRetrieve} from '../recipe/retrieve/retrieveOutput'
+import {getRecipeType} from '../recipeTypeRegistry'
 import {createReduxSourceEnvironment} from './reduxSourceEnvironment'
 import {createSourceRuntime} from './sourceRuntime'
 
@@ -18,13 +21,24 @@ import {createSourceRuntime} from './sourceRuntime'
 
 const Context = React.createContext()
 
-export const SourceRuntimeProvider = ({children, recipeOutput}) => {
+export const createRecipeReads = recipeTypeOf => ({
+    recipeOutput: createRecipeOutput(recipeTypeOf),
+    recipeRetrieve: new RecipeRetrieve(recipeTypeOf),
+    sourceObservationOf: recipe => recipeTypeOf(recipe.type)?.sourceObservation,
+    sourceRequirementsOf: recipe => sourceRequirementsOf(recipeTypeOf(recipe.type))
+})
+
+const defaultRecipeReads = createRecipeReads(getRecipeType)
+
+export const SourceRuntimeProvider = ({children, recipeReads = defaultRecipeReads}) => {
     const store = useStore()
     const [runtime] = React.useState(() => {
         const environment = createReduxSourceEnvironment({store})
-        const output = recipeOutput ?? createRecipeOutput()
+        const {recipeOutput, recipeRetrieve} = recipeReads
         const sourceRuntime = createSourceRuntime({
-            planOutput: output.plan,
+            planOutput: recipeOutput.plan,
+            sourceObservationOf: recipeReads.sourceObservationOf,
+            sourceRequirementsOf: recipeReads.sourceRequirementsOf,
             environment$: environment.environment$,
             session: environment.session,
             sessionChanges$: environment.sessionChanges$,
@@ -38,7 +52,7 @@ export const SourceRuntimeProvider = ({children, recipeOutput}) => {
             writeRecipe: environment.writeRecipe
         })
         return {
-            context: {sourceRuntime, recipeOutput: output},
+            context: {sourceRuntime, recipeOutput, recipeRetrieve},
             close: () => {
                 sourceRuntime.close()
                 environment.close()
@@ -68,5 +82,5 @@ export const withSourceRuntime = () => Component => class WithSourceRuntime exte
     }
 }
 
-// Map output uses both the configured reader and the runtime that holds the evidence it reads.
-export const withRecipeOutput = withContext(Context)
+// Map output and Retrieve use configured readers alongside the runtime that holds their evidence.
+export const withRecipeReads = withContext(Context)

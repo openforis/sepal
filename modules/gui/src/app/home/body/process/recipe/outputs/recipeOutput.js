@@ -78,16 +78,16 @@ export const UNKNOWN_PRODUCT = 'UNKNOWN_PRODUCT'
 export const ASSET_UNAVAILABLE = 'ASSET_UNAVAILABLE'
 
 export const createRecipeOutput = (recipeTypeOf = getRecipeType) => ({
-    read: question => readOutput(question, recipeTypeOf(question.recipe.type)),
+    read: question => readRecipeOutputOf(question, recipeTypeOf(question.recipe.type)),
     plan: question => planOutput(question, recipeTypeOf),
     layer: (recipe, layerConfig) => mapLayerOutput(recipeTypeOf(recipe.type)?.mapProducts, layerConfig),
     presets: recipe => recipeTypeOf(recipe.type)?.getPreSetVisualizations?.(recipe) || []
 })
 
 export const readRecipeOutput = ({recipeTypeOf = getRecipeType, ...question}) =>
-    readOutput(question, recipeTypeOf(question.recipe.type))
+    readRecipeOutputOf(question, recipeTypeOf(question.recipe.type))
 
-const readOutput = ({recipe, product, graph, heldFor = () => null, currency = null, assetEvidence = {}, explain = false}, type) => {
+export const readRecipeOutputOf = ({recipe, product, graph, heldFor = () => null, currency = null, assetEvidence = {}, explain = false}, type) => {
     const {refresh, acquisition, sessionRead} = outputPlanOf({recipe, product, graph, currency, heldFor, explain, type})
     if (refresh) {
         return {...refresh, assets: graphAssets(graph)}

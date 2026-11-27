@@ -19,7 +19,7 @@ import {withTab} from '~/widget/tabs/tabContext'
 import {getRecipeImageLayer} from '../../recipeImageLayerRegistry'
 import {assetEvidenceOfState} from '../../sourceRuntime/assetEvidence'
 import {recordStalenessOfState} from '../../sourceRuntime/recordCurrency'
-import {withRecipeOutput} from '../../sourceRuntime/sourceRuntimeContext'
+import {withRecipeReads} from '../../sourceRuntime/sourceRuntimeContext'
 import {buildMapDependencyGraph} from '../outputs/mapDependencyGraph'
 import {OutputWatch} from '../outputs/outputWatch'
 import {pixelGeneration, samePixels} from '../outputs/pixelGeneration'
@@ -371,7 +371,7 @@ class _RecipeImageLayer extends React.Component {
 export const RecipeImageLayer = compose(
     _RecipeImageLayer,
     connect(mapStateToProps),
-    withRecipeOutput(),
+    withRecipeReads(),
     withMapArea(),
     withTab(),
     withSubscriptions()

@@ -2,7 +2,6 @@ import PropTypes from 'prop-types'
 import React from 'react'
 import {ReactReduxContext} from 'react-redux'
 
-import {retrieveAvailability} from '~/app/home/body/process/recipe/requirements/operationAvailability'
 import {AssetDestination} from '~/app/home/body/process/recipe/retrieve/assetDestination'
 import {
     isUnresolved,
@@ -19,7 +18,7 @@ import {withRetrieveOutput} from '~/app/home/body/process/recipe/retrieve/withRe
 import {WorkspaceDestination} from '~/app/home/body/process/recipe/retrieve/workspaceDestination'
 import {RecipeFormPanel, recipeFormPanel} from '~/app/home/body/process/recipeFormPanel'
 import {updateProject} from '~/app/home/body/process/recipeList/projects'
-import {withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import {withRecipeReads} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import {asFunctionalComponent} from '~/classComponent'
 import {compose} from '~/compose'
 import {connect} from '~/connect'
@@ -123,12 +122,12 @@ const constraints = {
 
 // A selection is held as its owner judges it from the session (`requestGate`), beside whatever else holds it. Retrieve
 // is withdrawn as its action is (retrieveAvailability), for a finding that action is disabled by.
-const mapStateToProps = (state, {requestGate, inputs, recipeId, sourceRuntime}) => {
+const mapStateToProps = (state, {requestGate, inputs, recipeId, sourceRuntime, recipeRetrieve}) => {
     const recipe = selectFrom(state, ['process.loadedRecipes', recipeId])
     return {
         projects: selectFrom(state, 'process.projects'),
         requestHold: requestGate ? requestGate(state, selectedValues(inputs?.bands?.value)) : null,
-        withdrawn: Boolean(recipe) && Boolean(retrieveAvailability({
+        withdrawn: Boolean(recipe) && Boolean(recipeRetrieve.availability({
             state,
             recipe,
             evidenceOwnerOf: id => sourceRuntime?.evidenceOwnerOf(id),
@@ -996,7 +995,7 @@ class _MosaicRetrievePanel extends React.Component {
 export const MosaicRetrievePanel = compose(
     _MosaicRetrievePanel,
     connect(mapStateToProps),
-    withSourceRuntime(),
+    withRecipeReads(),
     withRetrieveOutput(),
     recipeFormPanel({id: 'retrieve', fields, constraints, mapRecipeToProps}),
     asFunctionalComponent({
