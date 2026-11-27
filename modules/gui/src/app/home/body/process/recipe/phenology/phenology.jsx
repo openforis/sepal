@@ -1,18 +1,21 @@
 import moment from 'moment'
 import React from 'react'
 
-import {Aoi} from '~/app/home/body/process/recipe/aoi'
-import {initializeLayers} from '~/app/home/body/process/recipe/recipeImageLayerSource'
+import {Aoi} from '~/app/home/body/process/recipe/map/aoi'
+import {initializeLayers} from '~/app/home/body/process/recipe/map/recipeImageLayerSource'
 import {recipe} from '~/app/home/body/process/recipeContext'
 import {Map} from '~/app/home/map/map'
 import {compose} from '~/compose'
 import {selectFrom} from '~/stateUtils'
 import {msg} from '~/translate'
 
-import {classificationReferenceFeedback, classifiedOutputRequirements, collectionClassifierRequirements} from '../collectionClassifierRequirements'
+import {collectionBandRequirements} from '../collections/collectionBandRequirements'
+import {classificationReferenceFeedback, classifiedOutputRequirements, collectionClassifierRequirements} from '../collections/collectionClassifierRequirements'
+import {dataSetPeriodRequirement} from '../collections/dataSetPeriodRequirement'
+import {withSelectedClassification} from '../collections/selectedClassification'
 import {bandPresentation} from './bands'
 import {PhenologyToolbar} from './panels/phenologyToolbar'
-import {defaultModel} from './phenologyRecipe'
+import {defaultModel, initialSources} from './phenologyRecipe'
 import {getPreSetVisualizations} from './visualizations'
 
 const mapRecipeToProps = recipe => ({
@@ -38,8 +41,10 @@ class _Phenology extends React.Component {
     }
 }
 
+// The root holds the Classification its Sources select for as long as its tab is open (selectedClassification.js).
 const Phenology = compose(
     _Phenology,
+    withSelectedClassification({loadError: 'process.phenology.panel.sources.classificationLoadError'}),
     recipe({defaultModel, mapRecipeToProps})
 )
 
@@ -61,10 +66,13 @@ export default () => ({
         recipe: Phenology
     },
     sourceRequirements: [
+        dataSetPeriodRequirement(SOURCES),
         ...collectionClassifierRequirements(SOURCES),
+        collectionBandRequirements(SOURCES, 'band'),
         classifiedOutputRequirements(SOURCES, 'band'),
         classificationReferenceFeedback(SOURCES)
     ],
+    initialSources,
     imageSource: true,
     getDateRange,
     bandPresentation,

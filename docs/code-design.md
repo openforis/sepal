@@ -47,7 +47,7 @@ independent definitions of the same policy that can drift, not repeated enforcem
 
 ## Contracts
 
-- In both directions, exchange application or plain values, not Koa contexts, BullMQ jobs, mysql2
+- In both directions, exchange application or plain values, not Koa contexts, BullMQ jobs, pg
   connections or provider response objects. A scheduler may return a token to pass back for cancellation;
   define how long it remains valid, and keep its internal job object behind the adapter.
 - State what each operation's success means. Queued, committed and delivered are different guarantees;
@@ -77,7 +77,7 @@ const routes = createRoutes({recipeService, requireAuth})
 inbound adapter: they extract `principal` and `recipeId` from HTTP and call `recipeService.loadRecipe`.
 
 Shared `db.withTransaction` and `db.withConnection` belong inside persistence adapters. Keep connection
-and session-lock cleanup explicit: transaction commit or rollback does not release a MySQL named lock.
+and session-lock cleanup explicit: transaction commit or rollback does not release a session-level advisory lock.
 
 ## Validation across model properties
 
@@ -108,6 +108,7 @@ Presentation policy:
   reads as proof that choices are incompatible.
 - Use ordinary field errors, warnings and existing busy indications. Put the explanation where the user can act;
   do not insert status rows that change form height or repeat every dependent error at the field being edited.
+  An error suppresses a widget's warnings; any remaining warning becomes visible after the error clears.
 - Cross-section advisories are deliberate domain decisions, not an automatic consequence of dependency edges or
   invalidation. Use one short aggregate advisory when an edit leaves retained settings incompatible and advance
   notice helps the user choose whether to proceed. Name the affected sections and the available remedies. Update

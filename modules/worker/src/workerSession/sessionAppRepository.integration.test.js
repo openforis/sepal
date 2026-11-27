@@ -10,7 +10,7 @@ import {SessionAppRepository} from './sessionAppRepository.js'
 import {createWorkerSession, State} from './workerSession.js'
 import {WorkerSessionRepository} from './workerSessionRepository.js'
 
-// The (username, app_path) key that makes an app permanent for the life of a session is MySQL's own.
+// The (username, app_path) key that makes an app permanent for the life of a session is the database's own.
 
 describe('SessionAppRepository', () => {
     let testDb
@@ -211,7 +211,7 @@ describe('SessionAppRepository', () => {
 
     // The one column a read returns only after a case-insensitive comparison has already matched it.
     const storedUsernames = async () => {
-        const [rows] = await testDb.query('SELECT username FROM session_app ORDER BY username')
+        const {rows} = await testDb.query('SELECT username FROM session_app ORDER BY username')
         return rows.map(({username}) => username)
     }
 

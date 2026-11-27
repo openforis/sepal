@@ -7,9 +7,10 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import {selectFrom} from '~/stateUtils'
-import {initStore} from '~/store'
 import errorIndicatorStyles from '~/widget/errorIndicator.module.css'
 import listItemStyles from '~/widget/listItem.module.css'
 import toolbarButtonStyles from '~/widget/toolbar/toolbarButton.module.css'
@@ -23,6 +24,7 @@ import {tooltipText} from '~/widget/tooltip.test.fixtures'
 // answers each asset's bands when a test says so.
 
 const earthEngine = vi.hoisted(() => ({requests: []}))
+const io = vi.hoisted(() => ({storage: null}))
 vi.mock('~/apiRegistry', () => ({default: {
     gee: {
         bands$: request => new Observable(subscriber => {
@@ -30,10 +32,9 @@ vi.mock('~/apiRegistry', () => ({default: {
         }),
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
     },
-    recipe: {save$: () => new Observable(), load$: () => new Observable(), loadAll$: () => of(LISTING)}
+    recipe: {save$: request => io.storage.save$(request), load$: () => new Observable(), loadAll$: () => of(LISTING)}
 }}))
 vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-vi.mock('~/app/home/user/userDetails', () => ({userDetailsHint: () => {}}))
 vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
 // The Input imagery list is open, and Band names once a test opens it; the panel editing one input is not, and no
 // button is pressed.
@@ -59,7 +60,7 @@ vi.mock('~/widget/tooltip', () => ({
 const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: stack} = await import('./stack')
 const {StackToolbar} = await import('./panels/stackToolbar')
-const {toBandNames} = await import('./panels/bandNames/bandNamesUpdate')
+const {commitRecipe} = await import('~/app/home/body/process/recipe/editing/derivedResult')
 const {EventShield} = await import('~/widget/eventShield')
 const {PortalContainer, PortalContext} = await import('~/widget/portal')
 
@@ -79,6 +80,8 @@ beforeEach(() => {
     earthEngine.requests = []
     panels.open.clear()
 })
+
+afterEach(disposeInstalledSessions)
 
 afterEach(async () => {
     await act(async () => root?.unmount())
@@ -244,16 +247,19 @@ describe('band names saved alike', () => {
 })
 
 describe('a band name saved blank', () => {
-    it('marks Band names at once, and is refused in its field once the panel opens', async () => {
+    it('marks Band names at once, and is named automatically once the panel opened is applied', async () => {
         await open(named(stackOver([input('i-1', ASSET_A, ['red', 'nir'])]), {'i-1-nir': ''}))
         expect(bandNamesMark()).toEqual({item: ASSET_A, message: expect.stringContaining('process.stack.panel.bandNames.problem.blank')})
 
         await openBandNames()
-
         expect(nameFields()).toEqual([
             {value: 'red', error: null},
-            {value: '', error: expect.stringContaining('fieldValidation.notBlank')}
+            {value: '', error: null}
         ])
+        await apply()
+
+        expect(bandNamesInError()).toBe(false)
+        expect(model().bandNames.bandNames[0].bands[1]).toEqual({id: 'i-1-nir', originalName: 'nir', outputName: 'nir', automaticName: 'nir'})
     })
 })
 
@@ -317,7 +323,7 @@ describe('an input its band names do not map', () => {
         await open(unmapped())
         await openBandNames()
         expect(nameFields()).toEqual([
-            {value: '', error: expect.stringContaining('fieldValidation.notBlank')},
+            {value: '', error: null},
             {value: 'swir', error: null}
         ])
 
@@ -326,9 +332,19 @@ describe('an input its band names do not map', () => {
 
         expect(bandNamesInError()).toBe(false)
         expect(model().bandNames.bandNames).toEqual([
-            {imageId: 'i-2', bands: [{id: 'i-2-swir', originalName: 'swir', outputName: 'swir'}]},
-            {imageId: 'i-1', bands: [{id: 'i-1-red', originalName: 'red', outputName: 'elevation'}]}
+            {imageId: 'i-1', bands: [{id: 'i-1-red', originalName: 'red', outputName: 'elevation'}]},
+            {imageId: 'i-2', bands: [{id: 'i-2-swir', originalName: 'swir', outputName: 'swir'}]}
         ])
+    })
+
+    it('is named automatically once the panel opened is applied', async () => {
+        await open(unmapped())
+        await openBandNames()
+
+        await apply()
+
+        expect(bandNamesInError()).toBe(false)
+        expect(model().bandNames.bandNames[0]).toEqual({imageId: 'i-1', bands: [{id: 'i-1-red', originalName: 'red', outputName: 'red', automaticName: 'red'}]})
     })
 })
 
@@ -358,10 +374,7 @@ describe('band names saved alike beside an input lacking a band', () => {
     it('leaves Band names marked, and the names refused in their fields, when the input is repaired', async () => {
         await both()
 
-        await setModel(model => {
-            const images = [{...model.inputImagery.images[0], includedBands: model.inputImagery.images[0].includedBands.slice(0, 1)}, model.inputImagery.images[1]]
-            return {...model, inputImagery: {images}, bandNames: {bandNames: toBandNames(images, model.bandNames.bandNames)}}
-        })
+        await commitImages(images => [{...images[0], includedBands: images[0].includedBands.slice(0, 1)}, images[1]])
         await answer({[ASSET_A]: ['red'], [ASSET_B]: ['swir']})
 
         expect(inputImageryInError()).toBe(false)
@@ -437,8 +450,11 @@ async function open(recipe, records = []) {
         assets: {user: [], other: []},
         dimensions: {width: 1024, height: 768}
     }
-    store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)
-    initStore(store)
+    io.storage = recipeStorage()
+    const opening = storedOpenRecipes(initialState, io.storage)
+    store = createStore((state = opening.state, action) => action.reduce ? action.reduce(state) : state)
+    installStore(store)
+    opening.openIn(store)
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -496,6 +512,14 @@ async function apply() {
 }
 
 const model = () => selectFrom(store.getState(), ['process.loadedRecipes', ID, 'model'])
+
+// The inputs as their editor applies them: committed, with what the commit derives.
+async function commitImages(change) {
+    const images = selectFrom(store.getState(), ['process.loadedRecipes', ID, 'model.inputImagery.images'])
+    await act(async () => commitRecipe(['process.loadedRecipes', ID], actionBuilder('SET_MODEL_AND_VALUES')
+        .set(['process.loadedRecipes', ID, 'model.inputImagery.images'], change(images))))
+    await settled()
+}
 
 // The model as its panels would leave it.
 async function setModel(change) {

@@ -1,4 +1,3 @@
-import {sepalAppsHost} from '../src/config.js'
 import modules from './modules.json' with {type: 'json'}
 
 // Each path also matches everything below it, and the first registered match wins.
@@ -62,15 +61,14 @@ const endpoints = [
         authenticate: true
     },
     {
+        // The internal protocol trusts message identities; browsers must use /api/ws.
         path: '/api/user-files',
         target: `http://${modules.userFiles}`,
-        ws: true,
         authenticate: true
     },
     {
         path: '/api/storage',
         target: `http://${modules.storage}`,
-        ws: false,
         authenticate: true
     },
     {
@@ -94,8 +92,8 @@ const endpoints = [
         authenticate: true
     },
     {
-        path: '/api/scene-metadata',
-        target: `http://${modules.sceneMetadata}`,
+        path: '/api/scene',
+        target: `http://${modules.scene}`,
         authenticate: true
     },
     {
@@ -115,7 +113,7 @@ const endpoints = [
     },
     {
         path: '/api/app-launcher',
-        target: `http://${sepalAppsHost || modules.appLauncher}`,
+        target: `http://${modules.appLauncher}`,
         ws: true,
         authenticate: true
     },

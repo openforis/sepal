@@ -49,6 +49,14 @@
     overflow: hidden;
 }
 
+.dimmed>.info {
+    opacity: var(--look-disabled-opacity);
+}
+
+.dimmed>.image {
+    filter: var(--dimmed-image-filter);
+}
+
 .inline {
     flex-shrink: 0;
 }

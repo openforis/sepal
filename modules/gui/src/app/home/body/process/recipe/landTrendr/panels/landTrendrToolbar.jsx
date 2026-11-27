@@ -1,7 +1,7 @@
 import React from 'react'
 
 import {setInitialized} from '~/app/home/body/process/recipe'
-import {ChartPixelButton} from '~/app/home/body/process/recipe/chartPixelButton'
+import {ChartPixelButton} from '~/app/home/body/process/recipe/charts/chartPixelButton'
 import {Aoi} from '~/app/home/body/process/recipe/mosaic/panels/aoi/aoi'
 import {createCompositeOptions} from '~/app/home/body/process/recipe/opticalMosaic/panels/compositeOptions/compositeOptions'
 import {withRecipe} from '~/app/home/body/process/recipeContext'
@@ -11,7 +11,8 @@ import {msg} from '~/translate'
 import {PanelWizard} from '~/widget/panelWizard'
 import {Toolbar} from '~/widget/toolbar/toolbar'
 
-import {RetrieveButton} from '../../retrieveButton'
+import {SectionButton} from '../../requirements/sectionButton'
+import {RetrieveButton} from '../../retrieve/retrieveButton'
 import {RecipeActions} from '../landTrendrRecipe'
 import {ChartPixel} from './chartPixel'
 import {Dates} from './dates/dates'
@@ -77,7 +78,7 @@ class _LandTrendrToolbar extends React.Component {
                         tooltip={msg('process.landTrendr.panel.dates.tooltip')}
                         disabled={!initialized}
                         panel/>
-                    <Toolbar.ActivationButton
+                    <SectionButton
                         id='sources'
                         label={msg('process.landTrendr.panel.sources.button')}
                         tooltip={msg('process.landTrendr.panel.sources.tooltip')}

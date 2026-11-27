@@ -10,7 +10,9 @@ import renameAsset$ from '#gee/jobs/ee/asset/rename'
 import assetVersions$ from '#gee/jobs/ee/asset/versions'
 import loadCCDCSegments$ from '#gee/jobs/ee/ccdc/loadSegments'
 import check$ from '#gee/jobs/ee/check'
+import loadDiasObservations$ from '#gee/jobs/ee/dias/loadObservations'
 import nextReferenceDataPoints$ from '#gee/jobs/ee/classification/nextReferenceDataPoints'
+import dependencyEvidence$ from '#gee/jobs/ee/dependencyEvidence'
 import imageBands$ from '#gee/jobs/ee/image/bands'
 import imageBounds$ from '#gee/jobs/ee/image/bounds'
 import distinctBandValues$ from '#gee/jobs/ee/image/distinctBandValues'
@@ -65,6 +67,7 @@ export default router =>
         .post('/image/sample', stream(ctx => sampleImage$(ctx)))
         .post('/assetMetadata', stream(ctx => assetMetadata$(ctx)))
         .post('/assetVersions', stream(ctx => assetVersions$(ctx)))
+        .post('/dependencyEvidence', stream(ctx => dependencyEvidence$(ctx)))
         .get('/projects', stream(ctx => projects$(ctx)))
         .get('/asset/descendants', stream(ctx => listAssets$(ctx)))
         .post('/asset/createFolder', stream(ctx => createFolder$(ctx)))
@@ -77,6 +80,7 @@ export default router =>
         .post('/aoi/geometry', stream(ctx => aoiGeometry$(ctx)))
         .post('/aoi/geoId', stream(ctx => aoiGeoId$(ctx)))
         .post('/ccdc/loadSegments', stream(ctx => loadCCDCSegments$(ctx)))
+        .post('/dias/loadObservations', stream(ctx => loadDiasObservations$(ctx)))
         .post('/landTrendr/loadSegments', stream(ctx => loadLandTrendrSegments$(ctx)))
         .post('/timeSeries/loadObservations', stream(ctx => loadTimeSeriesbservations$(ctx)))
         .post('/nextReferenceDataPoints', stream(ctx => nextReferenceDataPoints$(ctx)))

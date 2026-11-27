@@ -1,9 +1,27 @@
 /* Loaded before rc-tooltip's own stylesheet, so its rules are overridden with more specific selectors. */
 
+/* A tooltip keeps these margins from the screen's edges, scrolling what does not fit. */
+.rc-tooltip {
+    --tooltip-screen-margin-x: 1rem;
+    --tooltip-screen-margin-y: 1rem;
+    box-sizing: border-box;
+    max-width: 100dvw;
+}
+
+/* The library shifts a tooltip that crosses the screen's side until it touches it, so the side margin is
+   transparent padding of the tooltip itself. Capping the tooltip rather than its body keeps a body that
+   lifts its own max-width within the screen too. */
+.rc-tooltip[class*='rc-tooltip-placement-top'],
+.rc-tooltip[class*='rc-tooltip-placement-bottom'] {
+    padding-inline: var(--tooltip-screen-margin-x);
+}
+
+/* The height cap leaves out the body's padding (8px, from rc-tooltip) and border. */
 .rc-tooltip-inner {
     max-width: 25rem;
+    max-height: calc(100dvh - 2 * var(--tooltip-screen-margin-y) - 18px);
     opacity: 1;
-    overflow: hidden;
+    overflow: auto;
     box-shadow: 0 0 1rem var(--shadow-medium-color) !important;
     border: 1px solid var(--tooltip-border-color);
 }

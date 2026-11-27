@@ -1,8 +1,8 @@
 import moment from 'moment'
 import React from 'react'
 
-import {Aoi} from '~/app/home/body/process/recipe/aoi'
-import {initializeLayers} from '~/app/home/body/process/recipe/recipeImageLayerSource'
+import {Aoi} from '~/app/home/body/process/recipe/map/aoi'
+import {initializeLayers} from '~/app/home/body/process/recipe/map/recipeImageLayerSource'
 import {recipe} from '~/app/home/body/process/recipeContext'
 import {Map} from '~/app/home/map/map'
 import {compose} from '~/compose'
@@ -10,8 +10,9 @@ import {selectFrom} from '~/stateUtils'
 import {msg} from '~/translate'
 
 import {bandPresentation, mapProducts} from './bands'
-import {defaultModel} from './landTrendrRecipe'
+import {defaultModel, initialSources} from './landTrendrRecipe'
 import {LandTrendrToolbar} from './panels/landTrendrToolbar'
+import {sourcesRequirements} from './sourcesRequirements'
 import {getPreSetVisualizations} from './visualizations'
 
 const mapRecipeToProps = recipe => ({
@@ -42,6 +43,8 @@ const LandTrendr = compose(
     recipe({defaultModel, mapRecipeToProps})
 )
 
+const SOURCES = {id: 'sources', label: 'process.landTrendr.panel.sources.button'}
+
 const getDateRange = recipe => {
     const {startYear, endYear} = recipe.model.dates
     return [moment.utc(startYear, 'YYYY'), moment.utc(endYear, 'YYYY').endOf('year')]
@@ -58,6 +61,8 @@ export default () => ({
     components: {
         recipe: LandTrendr
     },
+    sourceRequirements: sourcesRequirements(SOURCES),
+    initialSources,
     imageSource: true,
     getDateRange,
     mapProducts,

@@ -1,8 +1,9 @@
 import _ from 'lodash'
 import moment from 'moment'
 
+import {dataSetPeriod} from '#sepal/recipe/type/opticalMosaic'
 import {recipeActionBuilder} from '~/app/home/body/process/recipe'
-import {pyramidingPolicies} from '~/app/home/body/process/recipe/recipeTaskSubmitter'
+import {pyramidingPolicies} from '~/app/home/body/process/recipe/retrieve/recipeTaskSubmitter'
 import {selectFrom} from '~/stateUtils'
 
 const DATE_FORMAT = 'YYYY-MM-DD'
@@ -11,6 +12,9 @@ export const SceneSelectionType = Object.freeze({
     ALL: 'ALL',
     SELECT: 'SELECT'
 })
+
+// The data sets a new recipe's Sources start with, as far as the years it reads let them contribute (initialSources.js).
+export const initialSources = {dataSets: ['LANDSAT_9', 'LANDSAT_8'], period: dataSetPeriod}
 
 export const defaultModel = {
     dates: {
@@ -22,8 +26,7 @@ export const defaultModel = {
         yearsAfter: 0
     },
     sources: {
-        cloudPercentageThreshold: 75,
-        dataSets: {LANDSAT: ['LANDSAT_9', 'LANDSAT_8']}
+        cloudPercentageThreshold: 75
     },
     sceneSelectionOptions: {
         type: SceneSelectionType.ALL,
@@ -44,7 +47,7 @@ export const defaultModel = {
         landsatCFMaskCirrusMasking: 'MODERATE',
         landsatCFMaskDilatedCloud: 'REMOVE',
         sepalCloudScoreMaxCloudProbability: 30,
-        cloudBuffering: 0,
+        cloudBuffer: 0,
         holes: 'ALLOW',
         snowMasking: 'ON',
         compose: 'MEDOID'

@@ -9,7 +9,7 @@
   "gee": "gee",
   "gui": "gui",
   "worker": "worker",
-  "sceneMetadata": "scene-metadata",
+  "scene": "scene",
   "storage": "storage",
   "taskManager": "task-manager",
   "terminal": "terminal",

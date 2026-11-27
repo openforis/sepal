@@ -1,12 +1,12 @@
 import PropTypes from 'prop-types'
 import React from 'react'
 
+import {refreshBudget} from '~/app/home/monitoring/budgetMonitor'
+import {refreshSessions} from '~/app/home/monitoring/sessionMonitor'
 import {compose} from '~/compose'
 import {msg} from '~/translate'
 import {withActivators} from '~/widget/activation/activator'
-import {refreshBudget} from '~/widget/budgetMonitor'
 import {ButtonSelect} from '~/widget/buttonSelect'
-import {refreshSessions} from '~/widget/sessionMonitor'
 
 class _UsageMenuButton extends React.Component {
     render() {
@@ -32,14 +32,22 @@ class _UsageMenuButton extends React.Component {
     }
 
     getOptions() {
-        const {activator: {activatables: {userReport, userSessions}}} = this.props
+        const {activator: {activatables: {userReport, userSessions, globalUsage, globalSessions}}} = this.props
+        // Only admins have the global panels, so only they get activatables for them.
+        const globalOptions = [
+            globalUsage?.activate && this.option({value: 'globalUsage', label: msg('user.report.globalUsage'), icon: 'users'}, globalUsage),
+            globalSessions?.activate && this.option({value: 'globalSessions', label: msg('user.report.globalSessions'), icon: 'network-wired'}, globalSessions)
+        ].filter(Boolean)
         return [
+            ...(globalOptions.length
+                ? [...globalOptions, {key: 'separator', group: true}]
+                : []),
             this.option({value: 'userReport', label: msg('user.report.title'), icon: 'chart-bar'}, userReport),
             this.option({value: 'userSessions', label: msg('user.report.sessions.title'), icon: 'server'}, userSessions)
         ]
     }
 
-    // Both panels show figures that drift between pushes, so each opens on fresh ones.
+    // The panels show figures that drift between pushes, so each opens on fresh ones.
     option(entry, {activate, canActivate}) {
         return {
             ...entry,
@@ -55,7 +63,7 @@ class _UsageMenuButton extends React.Component {
 
 export const UsageMenuButton = compose(
     _UsageMenuButton,
-    withActivators('userReport', 'userSessions')
+    withActivators('userReport', 'userSessions', 'globalUsage', 'globalSessions')
 )
 
 UsageMenuButton.propTypes = {

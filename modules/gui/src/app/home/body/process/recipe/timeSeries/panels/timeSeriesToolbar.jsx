@@ -2,7 +2,7 @@ import _ from 'lodash'
 import React from 'react'
 
 import {setInitialized} from '~/app/home/body/process/recipe'
-import {ChartPixelButton} from '~/app/home/body/process/recipe/chartPixelButton'
+import {ChartPixelButton} from '~/app/home/body/process/recipe/charts/chartPixelButton'
 import {Aoi} from '~/app/home/body/process/recipe/mosaic/panels/aoi/aoi'
 import {Options as RadarOptions} from '~/app/home/body/process/recipe/mosaic/panels/radarMosaicOptions/options'
 import {createCompositeOptions} from '~/app/home/body/process/recipe/opticalMosaic/panels/compositeOptions/compositeOptions'
@@ -17,8 +17,8 @@ import {msg} from '~/translate'
 import {PanelWizard} from '~/widget/panelWizard'
 import {Toolbar} from '~/widget/toolbar/toolbar'
 
-import {RetrieveButton} from '../../retrieveButton'
-import {SectionButton} from '../../sectionButton'
+import {SectionButton} from '../../requirements/sectionButton'
+import {RetrieveButton} from '../../retrieve/retrieveButton'
 import {RecipeActions} from '../timeSeriesRecipe'
 import {CHART_OPERATIONS, ChartPixel} from './chartPixel'
 import styles from './timeSeriesToolbar.module.css'
@@ -37,7 +37,7 @@ class _TimeSeriesToolbar extends React.Component {
 
     render() {
         const {recipeId, initialized, sources} = this.props
-        const dataSets = Object.keys(sources.dataSets)
+        const dataSets = Object.keys(sources.dataSets || {})
         return (
             <PanelWizard
                 panels={['aoi', 'dates', 'sources']}

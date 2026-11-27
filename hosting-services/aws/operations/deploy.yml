@@ -60,37 +60,51 @@
         src: "{{ config_home }}/certificates/docker-registry.crt"
         dest: "/etc/docker/certs.d/{{ lookup('env', 'DOCKER_REGISTRY_HOST') }}/ca.crt"
 
-    - name: Install docker
-      command: "amazon-linux-extras install docker -y"
-
-    - name: pip install urllib3
-      pip:
-        name: urllib3==1.26.18
-        executable: pip3
-
-    - name: pip install requests
-      pip:
-        name: requests
-        executable: pip3
+    - name: Install packages
+      dnf:
+        name: [docker, python3-requests]
 
     - file:
         path: "/usr/local/lib/docker/cli-plugins"
         state: directory
 
-    - uri:
+    - name: Install Docker Compose
+      get_url:
         url: https://github.com/docker/compose/releases/download/{{ lookup('env', 'DOCKER_COMPOSE_VERSION') }}/docker-compose-linux-x86_64
         dest: /usr/local/lib/docker/cli-plugins/docker-compose
         mode: +x
-        status_code: [200, 304]
+        force: true
+        timeout: 30
 
-    - uri:
+    # compose build needs a newer buildx than the docker rpm's. The CLI looks in /usr/local/lib first, and rpm updates
+    # leave it alone.
+    - name: Install Docker Buildx
+      get_url:
         url: https://github.com/docker/buildx/releases/download/{{ lookup('env', 'DOCKER_BUILDX_VERSION') }}/buildx-{{ lookup('env', 'DOCKER_BUILDX_VERSION') }}.linux-amd64
-        dest: /usr/libexec/docker/cli-plugins/docker-buildx
+        dest: /usr/local/lib/docker/cli-plugins/docker-buildx
         mode: +x
-        status_code: [200, 304]
+        force: true
+        timeout: 30
 
     - name: Copy /etc/docker/daemon.json
-      copy: src=docker/main-daemon.json dest=/etc/docker/daemon.json
+      copy:
+        src: docker/main-daemon.json
+        dest: /etc/docker/daemon.json
+        validate: dockerd --validate --config-file %s
+      register: docker_daemon_config
+
+    - name: Create Docker systemd override directory
+      file:
+        path: /etc/systemd/system/docker.service.d
+        state: directory
+        mode: '0755'
+
+    - name: Preserve complete BuildKit logs
+      copy:
+        src: docker/buildkit-logs.conf
+        dest: /etc/systemd/system/docker.service.d/buildkit-logs.conf
+        mode: '0644'
+      register: docker_buildkit_logs
 
     - name: Add ec2-user to docker group
       user:
@@ -103,6 +117,13 @@
         state: started
         enabled: yes
         masked: no
+
+    - name: Restart docker to apply daemon configuration
+      systemd:
+        name: docker
+        state: restarted
+        daemon_reload: yes
+      when: docker_daemon_config.changed or docker_buildkit_logs.changed
 
     - docker_network:
         name: sepal
@@ -130,5 +151,6 @@
 
   roles:
     - { role: live-patching }
+    - { role: btop }
     - { role: build-module, module: ops }
     - { role: run-module, module: ops }

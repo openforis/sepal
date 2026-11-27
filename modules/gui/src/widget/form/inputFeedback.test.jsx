@@ -32,11 +32,19 @@ afterEach(() => {
 })
 
 describe('an input told about beyond its own constraints', () => {
-    it('shows the error it is told, a warning beside it, and the buttons it is given', () => {
-        show({told: {error: 'Not in the reference', warning: ['Chart: no magnitude'], buttons: [<button key='refresh'>Refresh</button>]}})
+    it('shows errors before warnings, retaining the warning and feedback buttons through repair', () => {
+        const warning = ['Chart: no magnitude']
+        const buttons = [<button key='refresh'>Refresh</button>]
+        show({told: {error: 'Not in the reference', warning, buttons}})
 
         expect(said('error')).toEqual(['Not in the reference'])
-        expect(said('warning')).toEqual(['Chart: no magnitude'])
+        expect(said('warning')).toEqual([])
+        expect(offersRefresh()).toBe(true)
+
+        show({told: {warning, buttons}})
+
+        expect(said('error')).toEqual([])
+        expect(said('warning')).toEqual(warning)
         expect(offersRefresh()).toBe(true)
     })
 
@@ -46,6 +54,14 @@ describe('an input told about beyond its own constraints', () => {
         act(() => input.setInvalid('Required'))
 
         expect(said('error')).toEqual(['Required', 'Not in the reference'])
+    })
+
+    it('says once what it is told that its own error already says', () => {
+        show({told: {error: 'Required'}})
+
+        act(() => input.setInvalid('Required'))
+
+        expect(said('error')).toEqual(['Required'])
     })
 
     it('explains a check it waits for in its label\'s tooltip, after the tooltip it was given', () => {

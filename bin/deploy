@@ -28,6 +28,8 @@ function usage() {
     echo "  -s, --script      project/hosting-services relative path to script to execute. Cannot be used with --operation or --platform."
     echo "  -l, --local       deploy using the local working tree instead of the sources the build was made from."
     echo "  -w, --wait        wait for a build that doesn't exist yet, checking every minute."
+    echo "  -i, --ignore-version  deploy hosts on an Amazon Linux release behind the one in aws-common/env as they are."
+    echo "  -u, --update-version  upgrade hosts on an Amazon Linux release behind the one in aws-common/env to it."
     echo "  -h, --help        print this usage."
     echo ""
     if [ ! -z "$ERROR" ]; then
@@ -182,6 +184,76 @@ function verify_images() {
 )
 }
 
+function is_production() {
+    [ "$(deploy_environment)" == "PROD" ]
+}
+
+function deploy_environment() {
+    (set -a; source $CONFIG_DIR/env; echo $DEPLOY_ENVIRONMENT | tr '[:lower:]' '[:upper:]')
+}
+
+# The environment each deployment is tagged with in the private repository, as deployed/<environment>/<timestamp>/<build>
+function deployed_tag_environment() {
+    case $(deploy_environment) in
+        PROD)
+        echo prod
+        ;;
+        UAT)
+        echo test
+        ;;
+    esac
+}
+
+function tag_deployed_build() {
+    local ENVIRONMENT=$1
+    local TAG=deployed/$ENVIRONMENT/$(date -u +%Y%m%dT%H%M%SZ)/$BUILD_NUMBER
+    echo ""
+    echo "Tagging build $BUILD_NUMBER as $TAG..."
+    if ! create_tag $TAG; then
+        echo ""
+        echo "================================================================"
+        echo "Build $BUILD_NUMBER is deployed, but tagging it as $TAG failed."
+        echo "Fix the problem above, then run:"
+        echo "  git tag $TAG 'build-$BUILD_NUMBER^{commit}'"
+        echo "  git push origin refs/tags/$TAG"
+        echo "================================================================"
+    fi
+}
+
+# Fetches the build's tag, as a --local deployment doesn't
+function create_tag() {
+    local TAG=$1
+    local BUILD_TAG=build-$BUILD_NUMBER
+    git -C $PROJECT_DIR fetch --quiet --no-tags origin "+refs/tags/$BUILD_TAG:refs/tags/$BUILD_TAG" \
+        && git -C $PROJECT_DIR tag $TAG "refs/tags/$BUILD_TAG^{commit}" \
+        && git -C $PROJECT_DIR push --quiet origin "refs/tags/$TAG"
+}
+
+# A build from a branch that isn't merged into master may lack fixes production already runs,
+# and bin/publish refuses to publish it after the deployment
+function confirm_build_merged() {
+    if $PROJECT_DIR/bin/publish --check $BUILD_NUMBER; then
+        return
+    fi
+    read -r -p "Deploy it to production anyway? [y/N] " ANSWER
+    if [[ ! "$ANSWER" =~ ^[yY]$ ]]; then
+        echo "Deployment cancelled"
+        exit 1
+    fi
+}
+
+function publish_build() {
+    echo ""
+    if ! $PROJECT_DIR/bin/publish --key $AWS_COMMON/sepal-publish --yes $BUILD_NUMBER; then
+        echo ""
+        echo "================================================================"
+        echo "Build $BUILD_NUMBER is deployed to production, but publishing it failed."
+        echo "Fix the problem above, then run: bin/publish --key $AWS_COMMON/sepal-publish $BUILD_NUMBER"
+        echo "================================================================"
+        exit 1
+    fi
+}
+
 function build_docker_image() {
     echo "Building Docker image..."
     docker build --build-arg BUILD_NUMBER=$BUILD_NUMBER --build-arg GIT_COMMIT=$GIT_COMMIT -t $IMAGE_NAME $PROJECT_DIR/deploy 1>/dev/null
@@ -203,6 +275,8 @@ function run_docker_image() {
     -v $PROJECT_DIR:/usr/local/lib/sepal \
     -v $CONFIG_DIR:/etc/sepal/conf.d \
     -e PROJECT_DIR=/usr/local/lib/sepal \
+    -e AMAZON_LINUX_RELEASE_ACTION=$RELEASE_ACTION \
+    "${AWS_COMMON_ARGS[@]}" \
     sepal-deploy \
     bash -c "/usr/local/lib/sepal/hosting-services/$SCRIPT_PATH $BUILD_NUMBER /etc/sepal/conf.d"
 }
@@ -247,6 +321,14 @@ case $key in
     WAIT=true
     shift # past argument
     ;;
+    -i|--ignore-version)
+    IGNORE_VERSION=true
+    shift # past argument
+    ;;
+    -u|--update-version)
+    UPDATE_VERSION=true
+    shift # past argument
+    ;;
     -h|--help)
     usage
     ;;
@@ -274,6 +356,33 @@ fi
 if [ -z "$SCRIPT_PATH" ]; then
     SCRIPT_PATH="$PLATFORM/sepal/$OPERATION.sh"
 fi
+if [[ -n "$IGNORE_VERSION" && -n "$UPDATE_VERSION" ]]; then
+    usage "--ignore-version and --update-version cannot be used together"
+fi
+RELEASE_ACTION=check
+if [ -n "$IGNORE_VERSION" ]; then
+    RELEASE_ACTION=ignore
+elif [ -n "$UPDATE_VERSION" ]; then
+    RELEASE_ACTION=update
+fi
+
+# The outer checkout protects pulls even when the selected build has an older deployment script.
+if [[ ${SEPAL_REGISTRY_GUARDED:-} != 1 && "$SCRIPT_PATH" =~ ^aws/sepal/(provision|deploy|rollout|build-worker-ami)\.sh$ ]]; then
+    REGISTRY_STEP=${BASH_REMATCH[1]}
+    REGISTRY_ENV=$(deployed_tag_environment)
+    if [ -z "$REGISTRY_ENV" ]; then
+        REGISTRY_ENV=$(deploy_environment | tr '[:upper:]' '[:lower:]')
+    fi
+    REGISTRY_ARGS=()
+    if [[ ("$REGISTRY_STEP" == deploy || "$REGISTRY_STEP" == rollout) && ("$REGISTRY_ENV" == prod || "$REGISTRY_ENV" == test) ]]; then
+        REGISTRY_ARGS+=(--record)
+    fi
+    if [ -n "$WAIT" ]; then
+        REGISTRY_ARGS+=(--wait)
+    fi
+    exec python3 "$PROJECT_DIR/modules/ops/script/registry_maintenance.py" protect --repo "$PROJECT_DIR" \
+        --environment "$REGISTRY_ENV" --build "$BUILD_NUMBER" "${REGISTRY_ARGS[@]}" -- "$PROJECT_DIR/bin/deploy" "${ARGS[@]}"
+fi
 
 if [ -n "$GIT_COMMIT" ]; then
     : # already running from the build sources
@@ -288,9 +397,43 @@ if [ ! -f "$ABSOLUTE_SCRIPT_PATH" ]; then
     usage "Deployment script doesn't exist: $ABSOLUTE_SCRIPT_PATH"
 fi
 
-if [[ ("$OPERATION" == "deploy") || ("$OPERATION" == "rollout") ]]; then
+# Keyed on the script, so running an operation's script with --script is checked the same way
+STEP=
+if [[ "$SCRIPT_PATH" =~ ^[^/]+/sepal/(provision|deploy|rollout)\.sh$ ]]; then
+    STEP=${BASH_REMATCH[1]}
+fi
+PRODUCTION=
+if [ -n "$STEP" ] && is_production; then
+    PRODUCTION=true
+fi
+
+# Settings all AWS deploy environments share, such as the Amazon Linux release they run. Only its env is mounted,
+# at its own path, which the release check names when the file needs updating; the publish key stays on the host.
+AWS_COMMON=$(dirname $CONFIG_DIR)/aws-common
+AWS_COMMON_ARGS=()
+if [ -f "$AWS_COMMON/env" ]; then
+    AWS_COMMON_ARGS=(-v $AWS_COMMON/env:$AWS_COMMON/env:ro -e AWS_COMMON=$AWS_COMMON)
+elif [[ "$SCRIPT_PATH" == aws/* && ("$STEP" == "deploy" || "$STEP" == "rollout") ]]; then
+    usage "Missing $AWS_COMMON/env, the settings all AWS deploy environments share"
+fi
+
+if [ -n "$PRODUCTION" ]; then
+    confirm_build_merged
+fi
+
+if [[ "$STEP" == "deploy" || "$STEP" == "rollout" ]]; then
     verify_images
 fi
 
 build_docker_image
 run_docker_image
+
+if [[ "$STEP" == "deploy" || "$STEP" == "rollout" ]]; then
+    TAG_ENVIRONMENT=$(deployed_tag_environment)
+    if [[ -n "$TAG_ENVIRONMENT" && ${SEPAL_REGISTRY_GUARDED:-} != 1 ]]; then
+        tag_deployed_build $TAG_ENVIRONMENT
+    fi
+    if [ -n "$PRODUCTION" ]; then
+        publish_build
+    fi
+fi

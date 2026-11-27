@@ -210,7 +210,7 @@ describe('MessageRepository', () => {
     })
 
     const savedMessageIds = async () => {
-        const [rows] = await testDb.query('SELECT id FROM message ORDER BY id')
+        const {rows} = await testDb.query('SELECT id FROM message ORDER BY id')
         return rows.map(({id}) => id)
     }
 })

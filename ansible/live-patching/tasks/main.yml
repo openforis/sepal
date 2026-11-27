@@ -1,28 +1,21 @@
 ---
-# https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/al2-live-patching.html
-- name: Install binutils
-  yum:
-    name: binutils
-    state: latest
+# https://docs.aws.amazon.com/linux/al2023/ug/live-patching.html
+- name: Install kpatch-dnf
+  dnf:
+    name: kpatch-dnf
 
-- name: Install yum-plugin-kernel-livepatch
-  yum:
-    name: yum-plugin-kernel-livepatch
-    state: latest
-
-- name: Enable yum-plugin-kernel-livepatch
-  yum:
-    enable_plugin: yum-plugin-kernel-livepatch
+# Installs the live patches of each kernel the host runs, as they are released
+- name: Enable automatic kernel live patches
+  command: dnf kernel-livepatch -y auto
+  changed_when: false
 
 - name: Install kpatch-runtime
-  yum:
+  dnf:
     name: kpatch-runtime
     state: latest
 
 - name: Enable kpatch.service
   ansible.builtin.systemd:
     name: kpatch.service
+    state: started
     enabled: yes
-
-- name: Enable livepatch
-  command: amazon-linux-extras enable livepatch

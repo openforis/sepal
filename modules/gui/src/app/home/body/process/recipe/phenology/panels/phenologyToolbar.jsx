@@ -13,8 +13,8 @@ import {PanelWizard} from '~/widget/panelWizard'
 import {Toolbar} from '~/widget/toolbar/toolbar'
 
 import {setInitialized} from '../../../recipe'
-import {RetrieveButton} from '../../retrieveButton'
-import {SectionButton} from '../../sectionButton'
+import {SectionButton} from '../../requirements/sectionButton'
+import {RetrieveButton} from '../../retrieve/retrieveButton'
 import {Dates} from './dates/dates'
 import styles from './phenologyToolbar.module.css'
 import {Retrieve} from './retrieve/retrieve'
@@ -29,7 +29,7 @@ const mapRecipeToProps = recipe => ({
 class _PhenologyToolbar extends React.Component {
     render() {
         const {recipeId, initialized, sources} = this.props
-        const dataSets = Object.keys(sources.dataSets)
+        const dataSets = Object.keys(sources.dataSets || {})
         return (
             <PanelWizard
                 panels={['aoi', 'dates', 'sources']}

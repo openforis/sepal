@@ -42,6 +42,14 @@ describe('TaskRepository', () => {
         )
     })
 
+    test('loads params that are a top-level array back as the array', async () => {
+        const task = aTask({params: [{image: 'a'}, {image: 'b'}]})
+
+        await repository.insert(task)
+
+        assert.deepEqual((await repository.getTask(task.id)).params, task.params)
+    })
+
     test('answers nothing for a task it does not hold', async () => {
         assert.equal(await repository.getTask('no-such-task'), null)
     })
@@ -105,6 +113,28 @@ describe('TaskRepository', () => {
         await repository.resetProgressClock()
         assert.deepEqual(await repository.stalledTasks(new Date('2026-10-06T10:05:00.000Z')), [])
         assert.equal((await repository.getTask(task.id)).statusDescription, progress)
+    })
+
+    test('fails a task as stalled only if it has reported no progress since the cutoff', async () => {
+        const silent = aTask({id: 't-1'})
+        const reporting = aTask({id: 't-2'})
+        for (const task of [silent, reporting]) {
+            await repository.insert(task)
+            await repository.activate(task, task.id.padEnd(64, 'c'))
+        }
+        const cutoff = new Date('2026-10-06T10:05:00.000Z')
+        now = new Date('2026-10-06T10:20:00.000Z')
+        const progress = JSON.stringify({messageKey: 'tasks.ee.export.running', defaultMessage: 'Exporting'})
+        await repository.recordProgress(reporting, progress)
+
+        const failStalled = task => repository.transition(task, {from: [State.ACTIVE], to: State.FAILED, silentSince: cutoff})
+
+        assert.equal(await failStalled(silent), true)
+        assert.equal(await failStalled(reporting), false)
+        assert.partialDeepStrictEqual(
+            await repository.getTask(reporting.id),
+            {state: State.ACTIVE, statusDescription: progress}
+        )
     })
 
     test('cancellations are timed from the last change, which a restart resets', async () => {

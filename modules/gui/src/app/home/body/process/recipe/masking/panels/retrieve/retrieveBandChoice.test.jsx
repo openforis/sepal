@@ -6,8 +6,9 @@ import {isObservable, of, ReplaySubject, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {Recipe} from '~/app/home/body/process/recipeContext'
-import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
-import {initStore} from '~/store'
+import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {bandsAnswer} from '~/app/home/body/process/sourceRuntime/bandsAnswer.test.fixtures'
+import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import {EventShield} from '~/widget/eventShield'
 import {PortalContainer, PortalContext} from '~/widget/portal'
 
@@ -69,7 +70,7 @@ vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
 vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
 // The one destination widget that checks Earth Engine: it names the asset, picks a strategy and reports that
 // its check has settled. Array bands can only go to Earth Engine, so a CCDC export needs it.
-vi.mock('~/widget/assetDestination', () => ({
+vi.mock('~/app/home/body/process/recipe/retrieve/assetDestination', () => ({
     AssetDestination: ({assetInput, strategyInput, onValidityCheckChange}) => {
         useEffect(() => {
             assetInput.set('users/x/segments')
@@ -80,28 +81,34 @@ vi.mock('~/widget/assetDestination', () => ({
     }
 }))
 vi.mock('~/widget/tooltip', () => ({Tooltip: ({children}) => children}))
+// Whether the panel closed itself, as it does when its action is withdrawn.
+const activation = vi.hoisted(() => ({closed: false}))
 vi.mock('~/widget/activation/activatable', () => ({
     withActivatable: () => Component => props => (
-        <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
+        <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => (activation.closed = true)}}/>
     )
 }))
-// The registry as production wires Masking's own entry.
+// The registry as production wires Masking's and CCDC's entries.
+const registered = vi.hoisted(() => ({}))
 vi.mock('~/app/home/body/process/recipeTypeRegistry', async () => {
     const {getPreSetVisualizations} = await import('../../visualizations')
     return {
         getRecipeType: type => type === 'MASKING'
             ? {id: 'MASKING', getPreSetVisualizations}
-            : {id: type, getDateRange: () => [], getPreSetVisualizations: () => []}
+            : registered[type] || {id: type, getDateRange: () => [], getPreSetVisualizations: () => []}
     }
 })
 
 const {ccdcMeasures, ccdcOutputBands} = await import('#sepal/recipe/type/ccdc')
-const {SourceEvidenceSync} = await import('~/app/home/body/process/recipe/sourceEvidenceSync')
+const {SourceEvidenceSync} = await import('~/app/home/body/process/recipe/sources/sourceEvidenceSync')
 const {maskingObservation} = await import('../../maskingSourceEvidence')
 const {Retrieve} = await import('./retrieve')
 const {Retrieve: ClassificationRetrieve} = await import('../../../classification/panels/retrieve/retrieve')
 const {Retrieve: CcdcRetrieve} = await import('../../../ccdc/panels/retrieve/retrieve')
 const {Retrieve: PhenologyRetrieve} = await import('../../../phenology/panels/retrieve/retrieve')
+const {default: ccdc} = await import('../../../ccdc/ccdc')
+const {retrieveAvailability} = await import('../../../requirements/operationAvailability')
+registered.CCDC = ccdc()
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -406,15 +413,19 @@ describe('retrieving CCDC measures', () => {
         expect(submitted[0].params.image.bands).toEqual(['red'])
     })
 
-    // A breakpoint band is the recipe's configuration, not a saved choice: nothing chosen can be dropped to fix it.
-    it('still names a breakpoint band the collection no longer carries, and submits nothing', async () => {
+    // A breakpoint band is the recipe's configuration, not a saved choice: Retrieve is withdrawn for it, and Sources says
+    // why.
+    it('closes once its collection no longer carries a breakpoint band, naming Sources, and submits nothing', async () => {
         observed.answer = catalogue
         const breakingOnThermal = {...CCDC, model: {...CCDC.model, sources: {...CCDC.model.sources, breakpointBands: ['thermal']}}}
-        const saved = onSentinel2(retrieving(['red'], breakingOnThermal))
+        await open({recipes: [retrieving(['red'], breakingOnThermal)], id: CCDC.id, Panel: CcdcRetrieve})
+        expect(offers('red')).toBe(true)
+        expect(activation.closed).toBe(false)
 
-        await open({recipes: [saved], id: CCDC.id, Panel: CcdcRetrieve})
+        await editRecipe(CCDC.id, {model: onSentinel2(breakingOnThermal).model})
 
-        expect(shown()).toContain('process.retrieve.form.bands.unavailable thermal')
+        expect(activation.closed).toBe(true)
+        expect(retrieveGate(CCDC.id)).toMatchObject({withdraw: true, code: 'CONFIGURATION_UNMET', section: CCDC_SOURCES})
 
         await click('process.retrieve.apply')
 
@@ -445,14 +456,15 @@ describe('retrieving CCDC measures', () => {
             expect(submitted[0].params.image.bands).toEqual(['red'])
         })
 
-        it('still names a configured date breakpoint, and submits nothing', async () => {
+        it('closes as it opens over a configured date breakpoint, naming Sources, and submits nothing', async () => {
             observed.answer = catalogue
             const breakingOnDates = {...CCDC, model: {...CCDC.model, sources: {...CCDC.model.sources, breakpointBands: ['unixTimeDays']}}}
             const saved = medoid(retrieving(['red'], breakingOnDates))
 
             await open({recipes: [saved], id: CCDC.id, Panel: CcdcRetrieve})
 
-            expect(shown()).toContain('process.retrieve.form.bands.unavailable unixTimeDays')
+            expect(activation.closed).toBe(true)
+            expect(retrieveGate(CCDC.id)).toMatchObject({withdraw: true, code: 'CONFIGURATION_UNMET', section: CCDC_SOURCES})
 
             await click('process.retrieve.apply')
 
@@ -934,7 +946,7 @@ const CLASSIFICATION = {
     model: {
         inputImagery: {images: [MODEL_IMAGERY]},
         legend: {entries: CLASSES},
-        trainingData: {dataSets: [{type: 'SAMPLE_CLASSIFICATION', referenceData: [{x: 0.5, y: 0.5, class: 1}]}]},
+        trainingData: {dataSets: [{type: 'SAMPLE_CLASSIFICATION', referenceData: [{x: 0.5, y: 0.5, class: 1}, {x: 1.5, y: 0.5, class: 2}]}]},
         classifier: {type: 'RANDOM_FOREST'}
     }
 }
@@ -1040,11 +1052,15 @@ const CHANGE_ALERTS = {
     }
 }
 
-// The reference segments asset as Earth Engine describes it; any other read is unanswered.
-const REFERENCE_BANDS_READ = {asset: 'users/x/segments', includeDataTypes: true}
+// The reference segments asset as Earth Engine describes it - its bands, beside the properties recording the
+// representation its dates are in; any other read is unanswered.
+const REFERENCE_BANDS_READ = {asset: 'users/x/segments', includeDataTypes: true, includeProperties: true}
 
-const referenceSegmentBands = ({asset}) => asset === REFERENCE_BANDS_READ.asset
-    ? [{name: 'tStart', arrayDimensions: 1}, {name: 'tEnd', arrayDimensions: 1}, {name: 'ndvi_coefs', arrayDimensions: 2}, {name: 'ndvi_rmse', arrayDimensions: 1}]
+const referenceSegmentBands = request => request.asset === REFERENCE_BANDS_READ.asset
+    ? bandsAnswer({
+        bands: [{name: 'tStart', arrayDimensions: 1}, {name: 'tEnd', arrayDimensions: 1}, {name: 'ndvi_coefs', arrayDimensions: 2}, {name: 'ndvi_rmse', arrayDimensions: 1}],
+        properties: {dateFormat: 1}
+    })(request)
     : null
 
 const maskingOver = source => ({
@@ -1060,6 +1076,9 @@ const maskingOver = source => ({
 
 let root
 let store
+let runtime
+
+const CCDC_SOURCES = 'process.ccdc.panel.sources.button'
 
 // The panel opens on a loading view held for a minimum, so a scenario about anything else waits that out
 // before looking. A scenario about the view itself mounts and advances the clock itself.
@@ -1083,7 +1102,7 @@ const mountPanel = ({recipes = [MASKING, MOSAIC], id = MASKING.id, Panel = Retri
             }
         }, action) => action.reduce ? action.reduce(state) : state
     )
-    initStore(store)
+    installStore(store)
     const container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -1094,6 +1113,7 @@ const mountPanel = ({recipes = [MASKING, MOSAIC], id = MASKING.id, Panel = Retri
             <PortalContext id='test-portal'>
                 <EventShield>
                     <SourceRuntimeProvider>
+                        <RuntimeProbe/>
                         <Recipe id={id}>
                             <SourceEvidenceSync observation={maskingObservation}/>
                             <Panel/>
@@ -1104,6 +1124,20 @@ const mountPanel = ({recipes = [MASKING, MOSAIC], id = MASKING.id, Panel = Retri
         </Provider>
     ))
 }
+
+const RuntimeProbe = withSourceRuntime()(({sourceRuntime}) => {
+    runtime = sourceRuntime
+    return null
+})
+
+// Why the recipe's Retrieve action is held, as its toolbar button says: the gate it is withdrawn or waits for.
+const retrieveGate = id => retrieveAvailability({
+    state: store.getState(),
+    recipe: store.getState().process.loadedRecipes[id],
+    evidenceOwnerOf: recipeId => runtime.evidenceOwnerOf(recipeId),
+    heldFor: key => runtime.heldFor(key),
+    now: Date.now()
+}).gate
 
 const buttons = () => [...document.querySelectorAll('button')]
 
@@ -1172,6 +1206,8 @@ const answering = () => {
 // React's scheduling under test control too.
 beforeEach(() => vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']}))
 
+afterEach(disposeInstalledSessions)
+
 afterEach(() => {
     act(() => root?.unmount())
     vi.useRealTimers()
@@ -1179,5 +1215,7 @@ afterEach(() => {
     submitted.length = 0
     geeReads.length = 0
     observed.answer = null
+    activation.closed = false
     store = null
+    runtime = null
 })

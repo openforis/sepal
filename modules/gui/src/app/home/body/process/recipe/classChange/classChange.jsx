@@ -2,17 +2,18 @@ import moment from 'moment'
 import React from 'react'
 
 import {FROM_IMAGE, TO_IMAGE} from '#sepal/recipe/type/classChange'
-import {initializeLayers} from '~/app/home/body/process/recipe/recipeImageLayerSource'
+import {initializeLayers} from '~/app/home/body/process/recipe/map/recipeImageLayerSource'
 import {recipe} from '~/app/home/body/process/recipeContext'
 import {Map} from '~/app/home/map/map'
 import {compose} from '~/compose'
 import {selectFrom} from '~/stateUtils'
 import {msg} from '~/translate'
 
-import {Aoi} from '../aoi'
-import {changeImageRequirements} from '../changeImageRequirements'
+import {Aoi} from '../map/aoi'
+import {changeImageRequirements} from '../requirements/changeImageRequirements'
 import {bandPresentation} from './bands'
 import {defaultModel} from './classChangeRecipe'
+import {classChangeDerivations} from './derivations'
 import {legendRequirements} from './legendRequirements'
 import {ClassChangeToolbar} from './panels/classChangeToolbar'
 import {getPreSetVisualizations} from './visualizations'
@@ -72,6 +73,7 @@ export default () => ({
         recipe: ClassChange
     },
     sourceRequirements: [...changeImageRequirements(IMAGES), ...legendRequirements(IMAGES)],
+    derivedResults: classChangeDerivations,
     imageSource: true,
     getDateRange,
     bandPresentation,

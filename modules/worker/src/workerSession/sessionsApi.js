@@ -137,13 +137,6 @@ const expiredPage = () => page(`
 way. Open SEPAL to check — your files are untouched either way.</p>`)
 
 const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Date(), expiryPolicy = {}, expiryTokens = null, sshHost = null}) => {
-    // hoursSince — ceil of the whole minutes since `date`, over 60. The minutes are FLOORED first,
-    // so a 1h0m45s session is 60 min → 1h, not 2h.
-    const hoursSince = date => {
-        const minutes = Math.floor((clock().getTime() - new Date(date).getTime()) / 1000 / 60)
-        return Math.ceil(minutes / 60)
-    }
-
     // usageAsMap — latest sampler reading, or null when absent/stale. Stale (sampler broken,
     // instance unreachable) must not render as live data in the GUI.
     const MAX_USAGE_AGE_MS = 5 * 60_000
@@ -199,7 +192,7 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
             timeoutHours: Math.max(0, hoursBetween(new Date(), session.timeoutTime)),
             instanceType: instanceTypeAsMap(instanceType, username, forCurrentUser),
             creationTime: new Date(session.creationTime).toISOString(),
-            costSinceCreation: round2(instanceType.hourlyCost * hoursSince(session.creationTime)),
+            costSinceCreation: round2(instanceType.hourlyCost * hoursBetween(session.creationTime, clock())),
             apps: session.apps ?? [],
             terminals: session.terminals ?? 0,
             verdict: session.verdict ?? 'unknown',
@@ -214,7 +207,7 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
         )
         return {
             sessions: report.sessions.map(session =>
-                sessionAsMap(session, instanceTypeById[session.instanceType], username, forCurrentUser)),
+                sessionAsMap(session, instanceTypeById[session.instanceType], username ?? session.username, forCurrentUser)),
             instanceTypes: report.instanceTypes.map(it => instanceTypeAsMap(it, username, forCurrentUser)),
         }
     }
@@ -267,6 +260,24 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
     const userUsage = resolve => async ctx => {
         const {username} = resolve(ctx)
         ctx.body = await sessionManager.generateUserUsageReport({username})
+    }
+
+    // One session's usage since it started, for the chart in the session list. Self routes are
+    // limited to the caller's own sessions; admin routes to the path user's.
+    const sessionUsage = resolve => async ctx => {
+        const {username} = resolve(ctx)
+        const {samples} = await sessionManager.sessionUsageHistory({sessionId: ctx.params.sessionId, username})
+        ctx.body = {samples: samples.map(({sampleTime, ...sample}) => ({time: sampleTime.toISOString(), ...sample}))}
+    }
+
+    const globalUsage = async ctx => {
+        ctx.body = await sessionManager.generateUserUsageReport({username: null})
+    }
+
+    // Every user's open sessions, each under its owner's username. No instanceTypes: their paths
+    // are per user, and the admin panel this serves starts no session.
+    const globalSessions = async ctx => {
+        ctx.body = {sessions: (await buildReport(null, false)).sessions}
     }
 
     // userSessions — {sessions} for the SELF report, no Koa ctx, for the session ws (./ws.js).
@@ -520,7 +531,7 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
     // ── close session ──────────────────────────────────────────────────────────
     const closeSession = resolve => async ctx => {
         const {username} = resolve(ctx)
-        await sessionManager.closeSession({sessionId: ctx.params.sessionId, username})
+        await sessionManager.closeSession({sessionId: ctx.params.sessionId, username, recoverStartup: true})
         ctx.status = 204
         ctx.body = {status: 'OK'}
     }
@@ -528,7 +539,7 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
     // ── close all sessions of a user (admin) ────────────────────────────────────
     const closeUserSessions = async ctx => {
         const {username} = pathUser(ctx)
-        await sessionManager.closeUserSessions(username)
+        await sessionManager.closeUserSessions(username, {recoverStartup: true})
         ctx.status = 204
         ctx.body = {status: 'OK'}
     }
@@ -558,6 +569,10 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
         generateReportOther: generateReport(pathUser),
         userUsageSelf: userUsage(selfUser),
         userUsageOther: userUsage(pathUser),
+        sessionUsageSelf: sessionUsage(selfUser),
+        sessionUsageOther: sessionUsage(pathUser),
+        globalUsage,
+        globalSessions,
         userSessions,
         mostRecentlyClosedByUser,
         mostRecentlyClosed,

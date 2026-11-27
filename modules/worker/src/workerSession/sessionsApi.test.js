@@ -9,6 +9,7 @@ import {createSessionsApi} from './sessionsApi.js'
 const sessionManager = {
     generateUserSessionReport: mock.fn(),
     generateUserUsageReport: mock.fn(),
+    sessionUsageHistory: mock.fn(),
     mostRecentlyClosedSessionByUser: mock.fn(),
     mostRecentlyClosedSession: mock.fn(),
     requestSession: mock.fn(),
@@ -423,14 +424,36 @@ describe('the email management link', () => {
     })
 })
 
+// ── session usage history ────────────────────────────────────────────────────
+
+test('sessionUsageSelf → the caller\'s session history, timed as UTC instants', async () => {
+    const sample = {sampleTime: new Date('2026-07-01T10:01:00.000Z'), cpuPct: 12, ramPct: 30, gpuPct: null, netBytesPerS: 300}
+    sessionManager.sessionUsageHistory.mock.mockImplementation(async () => ({samples: [sample]}))
+    const c = ctx({params: {sessionId: 's1'}})
+
+    await api.sessionUsageSelf(c)
+
+    assert.deepEqual(callsOf(sessionManager.sessionUsageHistory), [[{sessionId: 's1', username: 'alice'}]])
+    assert.deepEqual(c.body, {samples: [{time: '2026-07-01T10:01:00.000Z', cpuPct: 12, ramPct: 30, gpuPct: null, netBytesPerS: 300}]})
+})
+
+test('sessionUsageOther → scoped to the path user', async () => {
+    sessionManager.sessionUsageHistory.mock.mockImplementation(async () => ({samples: []}))
+    const c = ctx({params: {username: 'Bob', sessionId: 's1'}})
+
+    await api.sessionUsageOther(c)
+
+    assert.deepEqual(callsOf(sessionManager.sessionUsageHistory), [[{sessionId: 's1', username: 'bob'}]])
+})
+
 // ── close ────────────────────────────────────────────────────────────────────
 
 test('closeSessionSelf → 204 with {status: OK}, self user', async () => {
-    const c = ctx({params: {sessionId: 's1'}})
+    const c = ctx({params: {sessionId: 's1'}, request: {body: {recoverStartup: false}}})
     await api.closeSessionSelf(c)
     assert.deepEqual(
         callsOf(sessionManager.closeSession),
-        [[{sessionId: 's1', username: 'alice'}]]
+        [[{sessionId: 's1', username: 'alice', recoverStartup: true}]]
     )
     assert.equal(c.status, 204)
     assert.deepEqual(c.body, {status: 'OK'})
@@ -441,7 +464,7 @@ test('closeSessionOther → path username, 204', async () => {
     await api.closeSessionOther(c)
     assert.deepEqual(
         callsOf(sessionManager.closeSession),
-        [[{sessionId: 's1', username: 'bob'}]]
+        [[{sessionId: 's1', username: 'bob', recoverStartup: true}]]
     )
     assert.equal(c.status, 204)
 })
@@ -449,7 +472,7 @@ test('closeSessionOther → path username, 204', async () => {
 test('closeUserSessions → path username, 204', async () => {
     const c = ctx({params: {username: 'Bob'}})
     await api.closeUserSessions(c)
-    assert.deepEqual(callsOf(sessionManager.closeUserSessions), [['bob']])
+    assert.deepEqual(callsOf(sessionManager.closeUserSessions), [['bob', {recoverStartup: true}]])
     assert.equal(c.status, 204)
 })
 
@@ -591,6 +614,24 @@ test('apiKeyAuthenticate → reads apiKey from query too', async () => {
 
 // ── report serialization ──────────────────────────────────────────────────────
 
+for (const {state, creationTime, cost} of [
+    {state: 'PENDING', creationTime: '2026-07-01T11:59:30Z', cost: 0.03},
+    {state: 'ACTIVE', creationTime: '2026-07-01T11:59:00Z', cost: 0.05},
+    {state: 'ACTIVE', creationTime: '2026-07-01T10:58:30Z', cost: 3.08},
+]) {
+    test(`reports proportional ${state} cost since ${creationTime}, rounded for display`, async () => {
+        sessionManager.generateUserSessionReport.mock.mockImplementation(async () => ({
+            sessions: [pendingSession({state, creationTime: new Date(creationTime), instanceType: 'T3aSmall'})],
+            instanceTypes: [{id: 'T3aSmall', hourlyCost: 3}],
+        }))
+        const c = ctx()
+
+        await api.generateReportSelf(c)
+
+        assert.equal(c.body.sessions[0].costSinceCreation, cost)
+    })
+}
+
 test('generateReportSelf → full report map with session + instanceType', async () => {
     const instanceType = {
         id: 'T3aSmall', name: 't3a.small', tag: 't1', cpuCount: 1, ramGiB: 2, performance: 1,
@@ -625,7 +666,6 @@ test('generateReportSelf → full report map with session + instanceType', async
             tag: 't1', cpuCount: 1, ramGiB: 2, gpuCount: 0, ssdGB: 0, performance: 1, description: '1 CPU, 2 GB', hourlyCost: 0.02,
         },
         creationTime: '2026-07-01T10:00:00.000Z',
-        // 2h since creation (clock 12:00, creation 10:00) → ceil(2) * 0.02 = 0.04
         costSinceCreation: 0.04,
         apps: [],
         terminals: 0,
@@ -677,6 +717,29 @@ test('generateReportOther → admin path form in session + instanceType', async 
         'sessions/bob/instance-type/T3aSmall'
     )
     assert.equal(c.body.sessions[0].status, 'STARTING')
+})
+
+test('globalSessions → every user\'s sessions, each in its owner\'s admin form', async () => {
+    sessionManager.generateUserSessionReport.mock.mockImplementation(async () => ({
+        sessions: [
+            pendingSession({id: 's1', username: 'alice', instanceType: 'T3aSmall'}),
+            pendingSession({id: 's2', username: 'bob', instanceType: 'T3aSmall'}),
+        ],
+        instanceTypes: [{id: 'T3aSmall', hourlyCost: 0.02}]
+    }))
+    const c = ctx()
+    await api.globalSessions(c)
+    assert.deepEqual(callsOf(sessionManager.generateUserSessionReport), [[{
+        username: null, workerType: 'sandbox',
+    }]])
+    assert.deepEqual(
+        c.body.sessions.map(({username, path, sshLogin}) => ({username, path, sshLogin})),
+        [
+            {username: 'alice', path: 'sessions/alice/session/s1', sshLogin: `alice+${instanceName('s1')}`},
+            {username: 'bob', path: 'sessions/bob/session/s2', sshLogin: `bob+${instanceName('s2')}`},
+        ]
+    )
+    assert.ok(!('instanceTypes' in c.body))
 })
 
 test('report sessions include their associated apps', () => {
@@ -808,6 +871,18 @@ test('userUsageSelf → currentUser (lowercased), never a path param', async () 
         callsOf(sessionManager.generateUserUsageReport),
         [[{username: 'alice'}]]
     )
+})
+
+test('globalUsage → every user, body passthrough', async () => {
+    const report = {months: []}
+    sessionManager.generateUserUsageReport.mock.mockImplementation(async () => report)
+    const c = ctx()
+    await api.globalUsage(c)
+    assert.deepEqual(
+        callsOf(sessionManager.generateUserUsageReport),
+        [[{username: null}]]
+    )
+    assert.deepEqual(c.body, report)
 })
 
 test('serializes fresh usage and nulls stale or missing usage', () => {

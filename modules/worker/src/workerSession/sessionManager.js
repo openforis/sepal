@@ -36,6 +36,7 @@ import {generateUserUsageReport as _generateUserUsageReport} from './query/gener
 import {mostRecentlyClosedSession as _mostRecentlyClosedSession} from './query/mostRecentlyClosedSession.js'
 import {mostRecentlyClosedSessionByUser as _mostRecentlyClosedSessionByUser} from './query/mostRecentlyClosedSessionByUser.js'
 import {sessionOrdinals} from './query/sessionOrdinals.js'
+import {sessionUsageHistory as _sessionUsageHistory} from './query/sessionUsageHistory.js'
 import {userWorkerSessions as _userWorkerSessions} from './query/userWorkerSessions.js'
 import {createApiKeyGenerator, State, withApiKey} from './workerSession.js'
 
@@ -140,7 +141,8 @@ const createSessionManager = ({
 
     const closeSessionOnInstance = instanceId => _closeSessionOnInstance(instanceId, closeDeps)
 
-    const closeUserSessions = username => _closeUserSessions(username, closeDeps)
+    const closeUserSessions = (username, {recoverStartup = false} = {}) =>
+        _closeUserSessions(username, {...closeDeps, recoverStartup})
 
     // instanceDescription — how every surface names this instance: the derived two-word name a
     // user READS (instanceName.js), the SSH-menu ordinal they TYPE (query/sessionOrdinals.js), and
@@ -173,8 +175,8 @@ const createSessionManager = ({
         if (!terminated) {
             return false
         }
-        await instanceManager.releaseInstance(session?.instance?.id, sessionId)
         emitClosed({username: session?.username, sessionId})
+        await instanceManager.releaseInstance(session?.instance?.id, sessionId)
         emitChanged({username: session?.username})
         return true
     }
@@ -296,6 +298,7 @@ const createSessionManager = ({
         _generateUserSessionReport(query, {repo, appRepo, instanceManager, usageRepo, terminals, verdicts})
     const generateUserUsageReport = query =>
         _generateUserUsageReport(query, {usageRepo, instanceManager, clock, hourlyRetentionDays: usageHourlyRetentionDays})
+    const sessionUsageHistory = query => _sessionUsageHistory(query, {repo, usageRepo, clock})
     const findSessionByApiKey = apiKey => _findSessionByApiKey(apiKey, {repo})
     const allOpenSessions = () => _allOpenSessions(null, {repo})
 
@@ -430,6 +433,7 @@ const createSessionManager = ({
         userWorkerSessions,
         generateUserSessionReport,
         generateUserUsageReport,
+        sessionUsageHistory,
         findSessionByApiKey,
         allOpenSessions,
         mostRecentlyClosedSessionByUser,

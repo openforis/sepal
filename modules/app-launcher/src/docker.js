@@ -5,12 +5,14 @@ import Docker from 'dockerode'
 
 import {getLogger} from '#sepal/log'
 
+import {deployEnvironment} from './config.js'
 import {getCurrentCommitHash} from './git.js'
 import executeCommand from './terminal.js'
 
 const log = getLogger('appsService')
 
 const getAppPath = appName => `/var/lib/sepal/app-launcher/apps/${appName}`
+const APPS_NETWORK_FILE = new URL('../config/apps-network.yml', import.meta.url).pathname
 
 const docker = new Docker()
 
@@ -30,11 +32,12 @@ const composeFiles = async (appPath, includeOverride = true) => {
     const files = [path.join(appPath, 'docker-compose.yml')]
     if (
         includeOverride &&
-    process.env.DEPLOY_ENVIRONMENT === 'DEV' &&
+    deployEnvironment === 'DEV' &&
     await pathExists(path.join(appPath, 'docker-compose.override.yml'))
     ) {
         files.push(path.join(appPath, 'docker-compose.override.yml'))
     }
+    files.push(APPS_NETWORK_FILE)
     return files.flatMap(f => ['--file', f])
 }
 

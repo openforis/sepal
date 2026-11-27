@@ -196,6 +196,14 @@ export default {
             }
         }),
 
+    loadDiasObservations$: ({recipe, latLng}) =>
+        postJson$('/api/gee/dias/loadObservations', {
+            body: {recipe, latLng},
+            retry: {
+                maxRetries: 0
+            }
+        }),
+
     loadLandTrendrSegments$: ({recipe, latLng}) =>
         postJson$('/api/gee/landTrendr/loadSegments', {
             body: {recipe, latLng},
@@ -235,14 +243,14 @@ export default {
         }),
 
     scenesInSceneArea$: ({sceneAreaId, dates, sources, sceneSelectionOptions}) =>
-        get$(`/api/scene-metadata/sceneareas/${sceneAreaId}`, {
+        get$(`/api/scene/sceneareas/${sceneAreaId}`, {
             query: {
                 query: JSON.stringify({dates, sources, sceneSelectionOptions})
             }
         }),
 
     autoSelectScenes$: ({sceneAreaIds, sources, dates, sceneSelectionOptions, sceneCount, cloudCoverTarget}) =>
-        post$('/api/scene-metadata/best-scenes', {
+        post$('/api/scene/best-scenes', {
             body: {
                 query: JSON.stringify({
                     sceneAreaIds, sources, dates, sceneSelectionOptions, sceneCount, cloudCoverTarget
@@ -250,9 +258,10 @@ export default {
             }
         }),
 
-    areaPerStratum$: ({aoi, stratification, band, scale, crs, batch}) =>
+    // With `evidence`, answered {groups, calculatedFrom}: what the areas were calculated from.
+    areaPerStratum$: ({aoi, stratification, band, scale, crs, batch, evidence}) =>
         postJson$('/api/gee/samplingDesign/areaPerStratum', {
-            body: {aoi, stratification, band, scale, crs, batch},
+            body: {aoi, stratification, band, scale, crs, batch, evidence},
             // No HTTP retry: Online should surface EE failures promptly, and Batch task submission should
             // not be repeated by the client.
             retry: {
@@ -260,14 +269,22 @@ export default {
             }
         }),
 
-    probabilityPerStratum$: ({aoi, stratification, stratificationBand, probability, probabilityBand, mode, targetClass, scale, crs, batch}) =>
+    // With `evidence`, answered {probabilityPerStratum, calculatedFrom, stratumFrameEvidence}: what they were calculated
+    // from, and the frame alone again for clients of the previous release.
+    probabilityPerStratum$: ({aoi, stratification, stratificationBand, probability, probabilityBand, mode, targetClass, scale, crs, batch, evidence}) =>
         postJson$('/api/gee/samplingDesign/probabilityPerStratum', {
-            body: {aoi, stratification, stratificationBand, probability, probabilityBand, mode, targetClass, scale, crs, batch},
+            body: {aoi, stratification, stratificationBand, probability, probabilityBand, mode, targetClass, scale, crs, batch, evidence},
             // No HTTP retry: Online should surface EE failures promptly, and Batch task submission should
             // not be repeated by the client.
             retry: {
                 maxRetries: 0
             }
+        }),
+
+    // What a declared dependency's question reads now (#sepal/recipe/calculation/freshness).
+    dependencyEvidence$: ({dependency, question}) =>
+        postJson$('/api/gee/dependencyEvidence', {
+            body: {dependency, question}
         }),
 
     landsatProductId$: ({sceneId}) =>

@@ -40,9 +40,9 @@ class _CrudItem extends React.Component {
     }
 
     renderDefaultContent() {
-        const {title} = this.props
+        const {title, dimmed} = this.props
         return (
-            <div className={styles.item}>
+            <div className={[styles.item, dimmed ? styles.dimmed : null].join(' ')}>
                 {this.renderIcon()}
                 {this.renderImage()}
                 {this.renderInfo()}
@@ -86,7 +86,7 @@ class _CrudItem extends React.Component {
     }
 
     renderTitle() {
-        const {title, highlightTitle, titleClassName, titleTooltip, titleTooltipDisabled, titleTooltipPlacement} = this.props
+        const {title, highlightTitle, titleClassName, titleTooltip, titleTooltipClickTrigger, titleTooltipDisabled, titleTooltipPlacement} = this.props
         if (!title) {
             return null
         }
@@ -98,7 +98,7 @@ class _CrudItem extends React.Component {
         // Opt-in full-title tooltip (e.g. for an ellipsized label). Default: no title tooltip, unchanged.
         const tooltipped = titleTooltip
             ? (
-                <Tooltip msg={titleTooltip} placement={titleTooltipPlacement} disabled={titleTooltipDisabled}>
+                <Tooltip msg={titleTooltip} placement={titleTooltipPlacement} clickTrigger={titleTooltipClickTrigger} disabled={titleTooltipDisabled}>
                     {titleElement}
                 </Tooltip>
             )
@@ -349,6 +349,8 @@ CrudItem.propTypes = {
     copyValue: PropTypes.string,
     description: PropTypes.any,
     descriptionClassName: PropTypes.string,
+    // Fades the title, description and image; the buttons keep their own state.
+    dimmed: PropTypes.any,
     duplicateDisabled: PropTypes.any,
     duplicateTooltip: PropTypes.any,
     editDisabled: PropTypes.any,
@@ -374,7 +376,7 @@ CrudItem.propTypes = {
     removeContent: PropTypes.any,
     removeConfirmationLabel: PropTypes.string,
     removeDisabled: PropTypes.any,
-    removeMessage: PropTypes.string,
+    removeMessage: PropTypes.node,
     removePending: PropTypes.any,
     removeTitle: PropTypes.string,
     removeTooltip: PropTypes.any,
@@ -385,6 +387,7 @@ CrudItem.propTypes = {
     title: PropTypes.oneOfType([PropTypes.string, PropTypes.element]),
     titleClassName: PropTypes.string,
     titleTooltip: PropTypes.any,
+    titleTooltipClickTrigger: PropTypes.any,
     titleTooltipDisabled: PropTypes.any,
     titleTooltipPlacement: PropTypes.string,
     tooltipPlacement: PropTypes.string,

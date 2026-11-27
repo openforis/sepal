@@ -41,9 +41,9 @@ vi.mock('~/store', () => ({
     }
 }))
 
-const {buildMapDependencyGraph} = await import('../recipe/mapDependencyGraph')
-const {readRecipeOutput} = await import('../recipe/recipeOutput')
-const {readRetrieveOutput, retrieveDecision} = await import('../recipe/retrieveOutput')
+const {buildMapDependencyGraph} = await import('../recipe/outputs/mapDependencyGraph')
+const {readRecipeOutput} = await import('../recipe/outputs/recipeOutput')
+const {readRetrieveOutput, retrieveDecision} = await import('../recipe/retrieve/retrieveOutput')
 const {createReduxSourceEnvironment} = await import('./reduxSourceEnvironment')
 const {recordStalenessOfState} = await import('./recordCurrency')
 const {createSourceRuntime} = await import('./sourceRuntime')
@@ -227,6 +227,20 @@ describe('a cached record the listing has moved past', () => {
         expect(session.listingState().withdrawn).toEqual([])
         expect(session.read('stack-1').status).toBe('READY')
         expect(fake.loads).toHaveLength(1)
+    })
+
+    it('is read again once a read elsewhere reports a newer revision, though the listing does not list it', () => {
+        const session = sessionHolding([stack(), mosaic(7)], {listing: [listed(stack())]})
+        session.watch('stack-1')
+        expect(session.read('stack-1').status).toBe('READY')
+
+        store(mosaic(8))
+        session.dispatch(process => ({recipeListing: {...process.recipeListing, observed: {'mosaic-1': 8}}}))
+
+        expect(session.read('stack-1').status).toBe('NEEDS_EVIDENCE')
+        answerLoads()
+        expect(session.cached('mosaic-1').revision).toBe(8)
+        expect(session.read('stack-1').status).toBe('READY')
     })
 
     it('is never read again while it is open, whatever storage holds', () => {

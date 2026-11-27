@@ -1,27 +1,27 @@
 import moment from 'moment'
 
+import {dataSetPeriod} from '#sepal/recipe/type/timeSeries'
 import api from '~/apiRegistry'
 import {recipeActionBuilder} from '~/app/home/body/process/recipe'
 import {defaultModel as defaultOpticalModel} from '~/app/home/body/process/recipe/opticalMosaic/opticalMosaicRecipe'
 import {defaultModel as defaultPlanetModel} from '~/app/home/body/process/recipe/planetMosaic/planetMosaicRecipe'
 import {defaultModel as defaultRadarModel} from '~/app/home/body/process/recipe/radarMosaic/radarMosaicRecipe'
-import {getTaskInfo} from '~/app/home/body/process/recipe/recipeOutputPath'
-import {submitExportTask} from '~/app/home/body/process/recipe/recipeTaskSubmitter'
+import {getTaskInfo} from '~/app/home/body/process/recipe/retrieve/recipeOutputPath'
+import {submitExportTask} from '~/app/home/body/process/recipe/retrieve/recipeTaskSubmitter'
 import {publishEvent} from '~/eventPublisher'
 import {msg} from '~/translate'
 
 const DATE_FORMAT = 'YYYY-MM-DD'
+
+// The data sets a new recipe's Sources start with, as far as the years it reads let them contribute (initialSources.js).
+export const initialSources = {dataSets: ['LANDSAT_9', 'LANDSAT_8', 'LANDSAT_7', 'LANDSAT_TM'], period: dataSetPeriod}
 
 export const defaultModel = {
     dates: {
         startDate: '2000-01-01',
         endDate: moment().format(DATE_FORMAT)
     },
-    sources: {
-        dataSets: {
-            LANDSAT: ['LANDSAT_9', 'LANDSAT_8', 'LANDSAT_7', 'LANDSAT_TM']
-        }
-    },
+    sources: {},
     options: {
         ...defaultOpticalModel.compositeOptions,
         ...defaultRadarModel.options,
@@ -53,11 +53,6 @@ export const RecipeActions = id => {
                     'ui.retrieveOptions': retrieveOptions
                 })
                 .sideEffect(recipe => submitRetrieveRecipeTask(recipe))
-                .dispatch()
-        },
-        setClassification({classificationLegend, classifierType, classifier} = {}) {
-            actionBuilder('SET_CLASSIFICATION', {classificationLegend, classifierType})
-                .set('ui.classification', {classificationLegend, classifierType, classifier})
                 .dispatch()
         }
     }

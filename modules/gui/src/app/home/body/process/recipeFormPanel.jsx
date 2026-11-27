@@ -4,10 +4,14 @@ import React from 'react'
 
 import {actionBuilder} from '~/action-builder'
 import {initValues} from '~/app/home/body/process/recipe'
-import {feedbackContent, joinFeedbackContent} from '~/app/home/body/process/recipe/feedbackMessageContent'
-import {OutputCandidate} from '~/app/home/body/process/recipe/outputCandidate'
-import {SourceCandidate} from '~/app/home/body/process/recipe/sourceCandidate'
-import {sourceInputFeedback} from '~/app/home/body/process/recipe/sourceInputFeedback'
+import {initialSectionModel} from '~/app/home/body/process/recipe/collections/initialSources'
+import {CalculatedResult} from '~/app/home/body/process/recipe/editing/calculatedResult'
+import {commitRecipe, DerivedResult} from '~/app/home/body/process/recipe/editing/derivedResult'
+import {LocalCandidate} from '~/app/home/body/process/recipe/editing/localCandidate'
+import {OutputCandidate} from '~/app/home/body/process/recipe/editing/outputCandidate'
+import {SourceCandidate} from '~/app/home/body/process/recipe/editing/sourceCandidate'
+import {feedbackContent, joinFeedbackContent} from '~/app/home/body/process/recipe/requirements/feedbackMessageContent'
+import {sourceInputFeedback} from '~/app/home/body/process/recipe/requirements/sourceInputFeedback'
 import {withRecipe} from '~/app/home/body/process/recipeContext'
 import {getRecipeType} from '~/app/home/body/process/recipeTypeRegistry'
 import {withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
@@ -62,7 +66,7 @@ export const recipeFormPanel = (
     const valuesSpec = {
         getModel: props => props.model,
         getValues: props => props.values,
-        modelToValues,
+        modelToValues: (model, props) => modelToValues(initialSectionModel(select(['process.loadedRecipes', props.recipeId]), path(props), model), props),
         onInitialized: ({values, props}) => {
             const {recipeStatePath: statePath} = props
             const evaluatedPath = path(props)
@@ -74,8 +78,7 @@ export const recipeFormPanel = (
     // before they are applied (sourceCandidate.js). What it finds holds Apply back as an invalid field does, and is told
     // to the form input the section declares (`section.input`, sourceRequirements.js) as that input's feedback
     // (inputFeedback.js) - for a section configuring something depending on the source, the input of the setting its
-    // refusal asks to change. A section declaring none says what is wrong with its settings on its toolbar button alone. Requirements over the recipe's own configuration
-    // (`localFacts`) judge what was applied, not what is being edited: they bind no panel.
+    // refusal asks to change. A section declaring none says what is wrong with its settings on its toolbar button alone.
     const sourceSectionOf = props => {
         const declarations = getRecipeType(select(['process.loadedRecipes', props.recipeId, 'type']))?.sourceRequirements || []
         return declarations.find(({role, section}) => role && section.id === id)?.section || null
@@ -91,10 +94,42 @@ export const recipeFormPanel = (
         return declarations.filter(({outputDiagnostics, editor}) => outputDiagnostics && editor?.panel === id)
     }
 
-    const outputCandidateOf = (declaration, props, onChange) => {
+    // A panel a result its recipe's type declares calculated names (`calculatedResults`, calculatedResult.js) is given
+    // one binding for each, by its id (`calculatedResults`): while the panel is open it calculates what the edit requires
+    // through the source runtime, keeps the evidence of what the edit asks current, and holds Apply back while the edited
+    // result is not applicable.
+    const calculatedResultsOf = (props, onChange) => {
+        const {recipeId, sourceRuntime} = props
+        const declarations = getRecipeType(select(['process.loadedRecipes', recipeId, 'type']))?.calculatedResults || []
+        return Object.fromEntries(declarations
+            .filter(({panel}) => panel === id)
+            .map(declaration => [declaration.id, new CalculatedResult({sourceRuntime, recipeId, declaration, valuesToModel, onChange})]))
+    }
+
+    // A panel requirements over the recipe's own configuration (`localFacts`) name as their editor (`editor.panel`) judges
+    // its values by them, over the recipe as they would leave it (localCandidate.js): what they find is told to
+    // `editor.input`, and holds Apply back as the editor says. Requirements naming no editor judge what was applied alone.
+    const localCandidateOf = (props, submission) => {
+        const declarations = (getRecipeType(select(['process.loadedRecipes', props.recipeId, 'type']))?.sourceRequirements || [])
+            .filter(({localFacts, editor}) => localFacts && editor?.panel === id)
+        return declarations.length
+            ? new LocalCandidate({recipeId: props.recipeId, declarations, submission})
+            : null
+    }
+
+    // A panel a result its recipe's type declares derived names (`derivedResults`, derivedResult.js) keeps it derived in
+    // its draft from the recipe as the values would leave it, and refuses a submission it is not derived for.
+    const derivedResultsOf = (props, setValues) => {
+        const declarations = getRecipeType(select(['process.loadedRecipes', props.recipeId, 'type']))?.derivedResults || []
+        return declarations
+            .filter(({panel}) => panel === id)
+            .map(declaration => new DerivedResult({recipeId: props.recipeId, declaration, valuesToModel, setValues}))
+    }
+
+    const outputCandidateOf = (declaration, props, submission, onChange) => {
         const {recipeId, sourceRuntime} = props
         return declaration && sourceRuntime
-            ? new OutputCandidate({sourceRuntime, recipeId, declaration, valuesToModel, onChange})
+            ? new OutputCandidate({sourceRuntime, recipeId, declaration, submission, onChange})
             : null
     }
 
@@ -118,17 +153,26 @@ export const recipeFormPanel = (
                     super(props)
                     const {values, recipeStatePath: statePath, form} = props
                     this.prevValues = values
+                    this.additionalUpdates = NO_UPDATES
+                    const submission = values => this.submission(values)
                     this.sourceSection = sourceSectionOf(props)
                     this.sourceCandidate = sourceCandidateOf(this.sourceSection, props, () => this.mounted && this.setState(
                         ({sourceCandidateChanges = 0}) => ({sourceCandidateChanges: sourceCandidateChanges + 1})
                     ))
                     this.outputEditors = outputEditorsOf(props).map(declaration => ({
                         declaration,
-                        candidate: outputCandidateOf(declaration, props, () => this.mounted && this.setState(
+                        candidate: outputCandidateOf(declaration, props, submission, () => this.mounted && this.setState(
                             ({outputCandidateChanges = 0}) => ({outputCandidateChanges: outputCandidateChanges + 1})
                         ))
                     }))
     
+                    this.calculatedResults = calculatedResultsOf(props, () => this.mounted && this.setState(
+                        ({calculationChanges = 0}) => ({calculationChanges: calculationChanges + 1})
+                    ))
+                    this.localCandidate = localCandidateOf(props, submission)
+                    this.derivedResults = derivedResultsOf(props, values =>
+                        Object.entries(values).forEach(([name, value]) => this.props.inputs[name]?.set(value)))
+
                     form.onDirtyChanged(dirty => setDirty({evaluatedPath: path(props), statePath, dirty}))
                 }
     
@@ -142,15 +186,21 @@ export const recipeFormPanel = (
                             form,
                             sourceCandidate: this.sourceCandidate,
                             outputEditors: this.outputEditors,
+                            calculatedResults: Object.values(this.calculatedResults),
+                            localCandidate: this.localCandidate,
+                            derivedResults: this.derivedResults,
                             statePath,
                             // List panels deliberately have no serializer: their entries are already applied.
-                            valuesToModel: valuesToModel && this.props.modelToApply
-                                ? values => this.props.modelToApply(valuesToModel(values), this.props.model) : valuesToModel,
+                            submission: valuesToModel ? values => this.submission(values) : null,
+                            adoptAdditionalUpdates: additionalUpdates => {
+                                this.additionalUpdates = additionalUpdates || NO_UPDATES
+                            },
                             deactivate,
                             prevValues: this.prevValues
                         }}>
                             <FormContext form={form}>
                                 {React.createElement(WrappedComponent, {...this.props, form, sourceCandidate: this.sourceCandidate,
+                                    calculatedResults: this.calculatedResults,
                                     inputs: this.props.presentInputs ? this.props.presentInputs(this.props.inputs, modelToValues) : this.props.inputs})}
                             </FormContext>
                         </Context.Provider>
@@ -174,26 +224,50 @@ export const recipeFormPanel = (
 
                 componentDidMount() {
                     this.mounted = true
-                    this.sourceCandidate?.update(this.props.form.values())
-                    this.outputEditors.forEach(({candidate}) => candidate?.update(this.props.form.values()))
+                    this.updateCandidates()
+                }
+
+                // What submitting the values commits (setModelAndValues): the panel's model at its path - as the panel
+                // applies it over what the recipe holds there (`modelToApply`) - and the rest of the recipe they imply
+                // (RecipeFormPanel's additionalUpdates). Its candidates judge the recipe as this leaves it. A draft giving
+                // no model yet implies nothing else.
+                submission(values) {
+                    const {model, modelToApply} = this.props
+                    const panelModel = valuesToModel(values)
+                    return {
+                        path: path(this.props),
+                        model: modelToApply ? modelToApply(panelModel, model) : panelModel,
+                        updates: panelModel ? this.additionalUpdates(values) : []
+                    }
                 }
 
                 componentDidUpdate() {
-                    this.sourceCandidate?.update(this.props.form.values())
-                    this.outputEditors.forEach(({candidate}) => candidate?.update(this.props.form.values()))
+                    this.updateCandidates()
                 }
 
                 componentWillUnmount() {
                     this.mounted = false
                     this.sourceCandidate?.stop()
                     this.outputEditors.forEach(({candidate}) => candidate?.stop())
+                    Object.values(this.calculatedResults).forEach(result => result.stop())
+                }
+
+                updateCandidates() {
+                    const values = this.props.form.values()
+                    this.sourceCandidate?.update(values)
+                    this.outputEditors.forEach(({candidate}) => candidate?.update(values))
+                    Object.values(this.calculatedResults).forEach(result => result.update(values))
+                    this.localCandidate?.update(values)
+                    this.derivedResults.forEach(result => result.update(values))
                 }
 
                 form() {
                     const {form} = this.props
                     const sourceCandidate = this.sourceCandidate
                     const outputEditors = this.outputEditors
-                    if (!sourceCandidate && !outputEditors.length) {
+                    const calculatedResults = Object.values(this.calculatedResults)
+                    const localCandidate = this.localCandidate
+                    if (!sourceCandidate && !outputEditors.length && !calculatedResults.length && !localCandidate) {
                         return form
                     }
                     const sourceInput = sourceCandidate && this.sourceSection.input?.(form.values(), sourceCandidate.refusal())
@@ -204,11 +278,12 @@ export const recipeFormPanel = (
                             ? _.mergeWith(feedback, this.presented(declaration, outputFeedbackOf(declaration.editor, findings, form.values())), combineFeedback)
                             : feedback
                     }, {})
+                    const localFeedback = localCandidate?.feedback() || {}
                     return withInputFeedback(form, {
-                        feedbackOf: name => _.mergeWith({}, name === sourceInput ? sourceFeedback : null, outputFeedback[name], combineFeedback),
+                        feedbackOf: name => _.mergeWith({}, name === sourceInput ? sourceFeedback : null, outputFeedback[name], localFeedback[name], combineFeedback),
                         blocked: () => Boolean(sourceCandidate?.refused() || outputEditors.some(({declaration, candidate}) =>
                             declaration.editor.blocksApply !== false && candidate?.refused()
-                        ))
+                        ) || calculatedResults.some(result => result.refused()) || localCandidate?.refused())
                     })
                 }
             },
@@ -225,17 +300,15 @@ export const recipeFormPanel = (
 
 export const RecipeFormPanel = ({className, placement, isActionForm, additionalUpdates, accepts, onApply, onCancel, onClose, children}) =>
     <Context.Consumer>
-        {({id, evaluatedPath, form, sourceCandidate, outputEditors, statePath, valuesToModel, deactivate, prevValues}) => {
+        {({id, evaluatedPath, form, sourceCandidate, outputEditors, calculatedResults, localCandidate, derivedResults, statePath, submission, adoptAdditionalUpdates, deactivate, prevValues}) => {
+            adoptAdditionalUpdates(additionalUpdates)
             const wrappedOnApply = values => {
                 if (isActionForm) {
                     setValues({evaluatedPath, statePath, values})
                     onApply && onApply(values)
-                } else if (valuesToModel) {
-                    const model = valuesToModel(values)
-                    setModelAndValues({
-                        evaluatedPath, statePath, model, values,
-                        updates: additionalUpdates ? additionalUpdates(values) : []
-                    })
+                } else if (submission) {
+                    const {model, updates} = submission(values)
+                    setModelAndValues({evaluatedPath, statePath, model, values, updates})
                     onApply && onApply(values, model, prevValues)
                 }
             }
@@ -246,11 +319,18 @@ export const RecipeFormPanel = ({className, placement, isActionForm, additionalU
                     placement={placement}
                     form={form}
                     accepts={values => {
-                        // Recheck the submitted draft, including Enter/Next and changes since the last render.
+                        // Recheck the submitted draft, including Enter/Next and changes since the last render. Every derived
+                        // result is asked, so each one not derived for the draft is derived again.
                         sourceCandidate?.update(values)
                         outputEditors.forEach(({candidate}) => candidate?.update(values))
-                        return !sourceCandidate?.refused()
+                        calculatedResults.forEach(result => result.update(values))
+                        localCandidate?.update(values)
+                        const derived = derivedResults.map(result => result.accepts(values)).every(Boolean)
+                        return derived
+                            && !sourceCandidate?.refused()
                             && !outputEditors.some(({declaration, candidate}) => declaration.editor.blocksApply !== false && candidate?.refused())
+                            && !calculatedResults.some(result => result.refused())
+                            && !localCandidate?.refused()
                             && (!accepts || accepts(values))
                     }}
                     isActionForm={isActionForm}
@@ -277,7 +357,7 @@ RecipeFormPanel.propTypes = {
     // open (widget/form/panel.jsx).
     accepts: PropTypes.func,
     // The rest of the recipe this panel's values imply, as [{path, value, merge}] over recipe-relative
-    // paths, published in the same action as the panel's own model.
+    // paths, published in the same action as the panel's own model, and judged with it before Apply (formSubmission.js).
     additionalUpdates: PropTypes.func,
     className: PropTypes.string,
     isActionForm: PropTypes.any,
@@ -287,11 +367,14 @@ RecipeFormPanel.propTypes = {
     onClose: PropTypes.func
 }
 
-// One action, so no subscriber observes this panel's new model beside settings it was applied to replace.
+const NO_UPDATES = () => []
+
+// One action, so no subscriber observes this panel's new model beside settings it was applied to replace, or before what
+// the recipe's type derives from it (commitRecipe).
 const setModelAndValues = ({evaluatedPath, statePath, model, values, updates = []}) => {
     if (!evaluatedPath)
         return
-    return updates
+    return commitRecipe(statePath, updates
         .reduce(
             (builder, {path, value, merge}) => merge
                 ? builder.assign([statePath, path], value)
@@ -299,8 +382,7 @@ const setModelAndValues = ({evaluatedPath, statePath, model, values, updates = [
             actionBuilder('SET_MODEL_AND_VALUES', {evaluatedPath, model, values})
                 .setIfChanged([statePath, 'ui', evaluatedPath], values)
                 .setIfChanged([statePath, 'model', evaluatedPath], model)
-        )
-        .dispatch()
+        ))
 }
 
 const setValues = ({evaluatedPath, statePath, values}) => {
@@ -320,7 +402,8 @@ const setDirty = ({evaluatedPath, statePath, dirty}) => {
 }
 
 // What a candidate's findings tell each input of the panel: all of them to the editor's one input - as the editor says
-// them there (`editor.message(findings)`) or as the requirement does - or each to the input the editor names for it.
+// them there (`editor.message(findings)`) or as the requirement does - or each to the input the editor names for it, as
+// the editor says them given the candidate's item (`editor.describe(diagnostics, values, item)`).
 const outputFeedbackOf = (editor, findings, values) => {
     if (typeof editor.input !== 'function') {
         return {[editor.input]: {
@@ -333,7 +416,7 @@ const outputFeedbackOf = (editor, findings, values) => {
         }}
     }
     const byInput = _.groupBy(findings.diagnostics, diagnostic => editor.input(diagnostic, values))
-    return _.mapValues(byInput, diagnostics => ({error: editor.describe(diagnostics, values), diagnostics}))
+    return _.mapValues(byInput, diagnostics => ({error: editor.describe(diagnostics, values, findings.item), diagnostics}))
 }
 
 // Preserve all explanations when declarations address the same field.

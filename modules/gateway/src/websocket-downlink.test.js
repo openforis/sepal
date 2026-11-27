@@ -10,6 +10,30 @@ import {CLIENT_DOWN, CLIENT_UP, CLIENT_VERSION_MISMATCH, USER_DOWN, USER_UP} fro
 import {Clients} from './websocket-client.js'
 import {initializeDownlink} from './websocket-downlink.js'
 
+test('file commands use the logged-in user and client, ignoring forged routing identities', async () => {
+    const {connect, forwarded} = aDownlink()
+    const socket = connect('alice')
+    const {clientId} = socket.sent.find(message => message.clientId)
+    const commands = [{monitor: ['']}, {unmonitor: ['folder']}, {remove: 'folder'}]
+
+    for (const data of commands) {
+        socket.emit('message', JSON.stringify({
+            module: 'user-files',
+            user: {username: 'bob', admin: true},
+            username: 'bob',
+            clientId: 'bobs-client',
+            subscriptionId: 'files',
+            data
+        }))
+    }
+    await closed()
+
+    assert.deepEqual(forwarded, commands.map(data => ({
+        module: 'user-files',
+        message: {user: {username: 'alice'}, clientId, subscriptionId: 'files', data}
+    })))
+})
+
 describe('user presence', () => {
     test('a user stays online while another tab is open, after one tab\'s socket fails', async () => {
         const {connect, userEvents} = aDownlink()
@@ -84,10 +108,14 @@ const aDownlink = () => {
     const wss = new EventEmitter()
     const event$ = new Subject()
     const allEvents = []
+    const forwarded = []
     event$.subscribe(event => allEvents.push(event))
     const events = () => allEvents.map(({type}) => type)
     initializeDownlink({
-        servers: {list: () => []},
+        servers: {
+            list: () => [],
+            send: (module, message) => forwarded.push({module, message})
+        },
         clients: Clients(),
         wss,
         userStore: {getUser$: username => of({username})},
@@ -102,14 +130,15 @@ const aDownlink = () => {
     const userEvents = () => events().filter(type => [USER_UP, USER_DOWN].includes(type))
     const clientEvents = () => events().filter(type => [CLIENT_UP, CLIENT_DOWN].includes(type))
     const eventsOf = type => allEvents.filter(event => event.type === type)
-    return {connect, userEvents, clientEvents, eventsOf}
+    return {connect, userEvents, clientEvents, eventsOf, forwarded}
 }
 
 // Like ws: terminate() emits 'close' asynchronously.
 const aSocket = () => {
     const socket = new EventEmitter()
     socket.readyState = WebSocket.OPEN
-    socket.send = () => null
+    socket.sent = []
+    socket.send = message => socket.sent.push(JSON.parse(message))
     socket.terminate = () => setImmediate(() => socket.emit('close'))
     return socket
 }

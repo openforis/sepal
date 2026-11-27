@@ -24,14 +24,15 @@
         - "LANG=en_US.utf-8"
         - "LC_ALL=en_US.utf-8"
 
-    - name: Install epel
-      command: "amazon-linux-extras install epel -y"
-      args:
-        creates: /etc/yum.repos.d/epel.repo
+    # monit comes from SPAL
+    - name: Install spal-release
+      dnf:
+        name: spal-release
 
-    - name: Install monit
+    # One transaction: each yum task reloads the repository metadata
+    - name: Install packages
       yum:
-        name: 'monit'
+        name: [monit, rsyslog, python3-docker]
 
     - name: Stop monit
       systemd:
@@ -54,7 +55,7 @@
         dest: "/etc/monit.d/config"
         owner: "root"
         group: "root"
-        mode: "0644"
+        mode: "0600"
 
     - name: Configure monit/3
       copy:
@@ -70,14 +71,9 @@
         dest: "/usr/local/bin/pushover-notify"
         owner: "root"
         group: "root"
-        mode: "0755"
+        mode: "0700"
       vars:
         monit_instance: "SEPAL-apps"
-
-    - name: Remove unused aws.properties
-      file:
-        path: "/data/sepal/etc/aws.properties"
-        state: absent
 
     # rsyslog
     - name: Copy rsyslog.conf
@@ -88,6 +84,7 @@
       service:
         name: rsyslog
         state: "{{ 'restarted' if rsyslog_conf.changed else 'started' }}"
+        enabled: yes
 
     # docker
     - name: Create filesystem on Docker volume
@@ -112,14 +109,10 @@
         src: "{{ config_home }}/certificates/docker-registry.crt"
         dest: "/etc/docker/certs.d/{{ lookup('env', 'DOCKER_REGISTRY_HOST') }}/ca.crt"
 
-    - name: Enable the Docker extras topic
-      command: "amazon-linux-extras enable docker"
-      changed_when: false
-
-    # Only a DOCKER_VERSION change upgrades Docker (see deploy.sh)
+    # Docker upgrades with the Amazon Linux release (amazon-linux-release.yml)
     - name: Install docker
       yum:
-        name: "docker{{ '-' ~ lookup('env', 'DOCKER_VERSION') if lookup('env', 'DOCKER_VERSION') else '' }}"
+        name: docker
 
     - name: Create /etc/docker
       file:
@@ -128,38 +121,62 @@
 
     - name: Copy /etc/docker/daemon.json
       template: src=docker/apps-daemon.json dest=/etc/docker/daemon.json
-        
+      register: daemon_json
+
     - name: Add ec2-user to docker group
       user:
         name: ec2-user
         groups: docker
 
+    # The daemon reads daemon.json only as it starts
     - name: Enable docker
       systemd:
         name: docker
-        state: started
+        state: "{{ 'restarted' if daemon_json.changed else 'started' }}"
         enabled: yes
         masked: no
 
-    - name: pip install urllib3 and requests
-      pip:
-        name:
-          - urllib3==1.26.18
-          - requests
-        executable: pip3
+    - ec2_instance_info:
+        region: "{{ lookup('env', 'AWS_REGION') }}"
+        filters:
+          tag:Type: "Sepal"
+          tag:Environment: "{{ lookup('env', 'DEPLOY_ENVIRONMENT') }}"
+          instance-state-name: running
+      delegate_to: localhost
+      register: ec2_sepal
 
-    - docker_network:
-        name: sepal
+    - name: Join the swarm as a worker
+      docker_swarm:
+        state: join
+        join_token: "{{ swarm_token }}"
+        remote_addrs: ["{{ ec2_sepal.instances[0].private_ip_address }}:2377"]
+
+    # A fixed subnet: Docker picks free ones from the networks it knows, which may not yet include the swarm's sepal.
+    # The apps get addresses from the upper half, which the apps firewall filters; app-launcher is pinned below it.
+    - name: Create the sepal-apps network
+      docker_network:
+        name: sepal-apps
         ipam_config:
-          - subnet: 172.20.0.0/16
-            iprange: 172.20.0.0/24
+          - subnet: 172.30.0.0/16
+            iprange: 172.30.128.0/17
 
-    - name: Wait for overlay ready
-      command: docker network inspect sepal --format '{{ "{{" }} .Containers {{ "}}" }}'
-      register: network
-      retries: 15
-      delay: 2
-      until: network.stdout != "null"            
+    - name: Copy sepal-apps firewall script
+      copy:
+        src: docker/sepal-apps-firewall.sh
+        dest: /usr/local/sbin/sepal-apps-firewall.sh
+        mode: '0755'
+
+    - name: Copy sepal-apps firewall unit
+      copy:
+        src: docker/sepal-apps-firewall.service
+        dest: /etc/systemd/system/sepal-apps-firewall.service
+
+    - name: Enable sepal-apps firewall
+      systemd:
+        name: sepal-apps-firewall
+        state: restarted
+        enabled: yes
+        daemon_reload: yes
 
     - file:
         path: "/usr/local/lib/docker/cli-plugins"
@@ -171,17 +188,13 @@
         mode: +x
         status_code: [200, 304]
 
-    - uri:
-        url: https://github.com/docker/buildx/releases/download/v{{ lookup('env', 'DOCKER_BUILDX_VERSION') }}/buildx-v{{ lookup('env', 'DOCKER_BUILDX_VERSION') }}.linux-amd64
-        dest: /usr/libexec/docker/cli-plugins/docker-buildx
-        mode: +x
-        status_code: [200, 304]
-
-    - file: path="/etc/sepal/env.d" state=directory
+    # The env file holds the deployment's credentials: root only
+    - file: path="/etc/sepal/env.d" state=directory mode=0700
     - name: Copy env file to env-config
       copy:
         src: "{{ env_file }}"
         dest: "/etc/sepal/env.d/env-config"
+        mode: "0600"
 
     - name: Creating env-current file
       copy:
@@ -206,6 +219,7 @@
       ansible.builtin.assemble:
         src: /etc/sepal/env.d
         dest: /etc/sepal/env
+        mode: "0600"
 
     - name: Copy logger docker compose file
       copy:
@@ -224,5 +238,4 @@
     - { role: live-patching }
     - { role: btop }
     - { role: docker-login }
-    - { role: run-module, module: logger }
     - { role: run-module, module: app-launcher }

@@ -21,7 +21,7 @@ services:
       retries: 3
     networks:
       - sepal
-    restart: always
+    restart: unless-stopped
 
   storage:
     extends:
@@ -45,9 +45,9 @@ services:
       SEPAL_ADMIN_PASSWORD: "${SEPAL_ADMIN_PASSWORD}"
       GATEWAY_HOST: "gateway"
       RABBITMQ_HOST: "rabbitmq"
-      MYSQL_HOST: "mysql"
-      MYSQL_USER: "root"
-      MYSQL_PASSWORD: "${MYSQL_ROOT_PASSWORD}"
+      POSTGRES_HOST: "postgres"
+      POSTGRES_USER: "sepal"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"
       REDIS_HOST: "storage-redis"
       HOME_DIR: "/sepalUsers"
       SCAN_MIN_DELAY_SECONDS: "300"
@@ -73,7 +73,7 @@ services:
       retries: 3
     networks:
       - sepal
-    restart: always
+    restart: unless-stopped
     ulimits:
       core: 0
     platform: linux/amd64 # Required for macOS builds

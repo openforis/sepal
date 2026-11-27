@@ -13,8 +13,7 @@
       - {module: backup}
       - {module: rabbitmq}
       - {module: email}
-      - {module: mysql}
-      - {module: mysql-backup}
+      - {module: postgres}
       - {module: gee}
       - {module: user}
       - {module: budget}
@@ -23,7 +22,7 @@
       - {module: message}
       - {module: recipe}
       - {module: task-manager}
-      - {module: scene-metadata}
+      - {module: scene}
       - {module: user-assets}
       - {module: user-files}
       - {module: gui}
@@ -33,15 +32,22 @@
       - {module: gateway}
       - {module: caddy}
 
-    # Images modules start containers from themselves, outside compose. bin/deploy verifies them as "image: <name>".
+    # Images that are not a module's own: those modules start containers from outside compose (task), and those a
+    # compose file runs next to its module's image (pgadmin). bin/deploy verifies them as "image: <name>".
     images:
       - {image: task}
+      - {image: pgadmin}
 
   pre_tasks:
     - set_fact:
         sepal_ip: "{{ ec2_private_ip_address }}"
-        sepal_ssh_ip: "{{ hostvars[inventory_hostname].ansible_eth0.ipv4_secondaries[0].address }}"
+        # The interface's other address
+        sepal_ssh_ip: >-
+          {{ ([main_interface.ipv4] + main_interface.ipv4_secondaries | default([])) | map(attribute='address')
+             | reject('equalto', ansible_facts.default_ipv4.address) | first }}
         syslog_address: "udp://{{ ec2_private_ip_address }}"
+      vars:
+        main_interface: "{{ ansible_facts[ansible_facts.default_ipv4.interface] }}"
 
     # syslog address
     - name: Write syslog_address to /tmp/syslog-address
@@ -78,20 +84,22 @@
         - {name: vm.max_map_count, value: 1048576}
         - {name: vm.overcommit_memory, value: 1}
 
+    # monit and multitail come from SPAL
+    - name: Install spal-release
+      dnf:
+        name: spal-release
+
     # One transaction: each yum task reloads the repository metadata
     - name: Install packages
       yum:
-        name:
-          - monit
-          - multitail
-          - htop
-          - "@Development Tools"
+        name: [monit, multitail, htop, rsyslog, python3-docker, '@Development Tools']
 
+    # A subset deploy leaves monit disabled too, so a reboot doesn't start it alerting on the modules left out
     - name: Stop monit
       systemd:
         name: monit
         state: stopped
-        enabled: yes
+        enabled: "{{ start_monit | default(true) | bool }}"
         masked: no
 
     - name: Configure monit/1
@@ -108,7 +116,7 @@
         dest: "/etc/monit.d/config"
         owner: "root"
         group: "root"
-        mode: "0644"
+        mode: "0600"
 
     - name: Configure monit/3
       copy:
@@ -118,20 +126,30 @@
         group: "root"
         mode: "0755"
 
+    - name: Remove the checks of retired containers
+      file:
+        path: "/usr/local/bin/{{ item }}"
+        state: absent
+      loop:
+        - dockercheck-postgres-backup
+        - dockercheck-mysql
+        - dockercheck-mysql-admin
+        - dockercheck-mysql-backup
+        - dockercheck-scene-metadata
+        - dockercheck-scene-metadata-redis
+        - redismemcheck-scene-metadata-redis
+        - dockercheck-scene-redis
+        - redismemcheck-scene-redis
+
     - name: Configure monit/4
       template:
         src: "monit/pushover-notify.template"
         dest: "/usr/local/bin/pushover-notify"
         owner: "root"
         group: "root"
-        mode: "0755"
+        mode: "0700"
       vars:
         monit_instance: "SEPAL"
-
-    - name: Remove unused aws.properties
-      file:
-        path: "/data/sepal/etc/aws.properties"
-        state: absent
 
     # sshd
     - name: Bind sshd to primary private IP
@@ -147,9 +165,16 @@
         state: restarted
       when: sshd_config.changed
 
-    # # rsyslog
+    # rsyslog
     - name: Copy rsyslog.conf
       template: src="rsyslog.conf" dest=/etc/rsyslog.conf
+      register: rsyslog_conf
+
+    - name: Start rsyslog
+      service:
+        name: rsyslog
+        state: "{{ 'restarted' if rsyslog_conf.changed else 'started' }}"
+        enabled: yes
 
     # profile.d
     - name: Copy profile.d
@@ -161,9 +186,6 @@
         mode: "0644"
 
     # docker
-    - file: path="/data/docker/storage/devicemapper/metadata" state=directory
-    - file: path="/data/docker/storage/tmp" state=directory
-
     - name: Create docker-registry certificate dir
       file:
         path: "/etc/docker/certs.d/{{ lookup('env', 'DOCKER_REGISTRY_HOST') }}"
@@ -179,14 +201,10 @@
         src: "{{ config_home }}/certificates/docker-registry.crt"
         dest: "/etc/docker/certs.d/{{ lookup('env', 'DOCKER_REGISTRY_HOST') }}/ca.crt"
 
-    - name: Enable the Docker extras topic
-      command: "amazon-linux-extras enable docker"
-      changed_when: false
-
-    # Only a DOCKER_VERSION change upgrades Docker (see deploy.sh)
+    # Docker upgrades with the Amazon Linux release (amazon-linux-release.yml)
     - name: Install docker
       yum:
-        name: "docker{{ '-' ~ lookup('env', 'DOCKER_VERSION') if lookup('env', 'DOCKER_VERSION') else '' }}"
+        name: docker
 
     - name: Create /etc/docker
       file:
@@ -226,21 +244,10 @@
         enabled: yes
         daemon_reload: yes
 
-    - name: pip install Docker SDK
-      pip:
-        name:
-          - urllib3==1.26.18
-          - requests
-          - docker
-        executable: pip3
-
     - name: Init a new swarm with default parameters
       docker_swarm:
         advertise_addr: "{{ sepal_ip }}"
       register: swarm_init
-
-    - debug:
-        msg: "swarm worker join token: {{ swarm_init.swarm_facts.JoinTokens.Worker }}"
 
     - name: Wait for swarm leader
       command: docker node ls
@@ -287,17 +294,13 @@
         mode: +x
         status_code: [200, 304]
 
-    - uri:
-        url: https://github.com/docker/buildx/releases/download/v{{ lookup('env', 'DOCKER_BUILDX_VERSION') }}/buildx-v{{ lookup('env', 'DOCKER_BUILDX_VERSION') }}.linux-amd64
-        dest: /usr/libexec/docker/cli-plugins/docker-buildx
-        mode: +x
-        status_code: [200, 304]
-
-    - file: path="/etc/sepal/env.d" state=directory
+    # The env file holds the deployment's credentials: root only
+    - file: path="/etc/sepal/env.d" state=directory mode=0700
     - name: Copy env file to env-config
       copy:
         src: "{{ env_file }}"
         dest: "/etc/sepal/env.d/env-config"
+        mode: "0600"
 
     - name: Creating env-current file
       copy:
@@ -325,6 +328,7 @@
       ansible.builtin.assemble:
         src: /etc/sepal/env.d
         dest: /etc/sepal/env
+        mode: "0600"
 
     - name: Copy logger docker compose file
       copy:
@@ -358,6 +362,24 @@
         {{ lookup('env', 'DOCKER_REGISTRY_HOST') }}/openforis/MODULE:{{ version }}
       changed_when: false
 
+    # Their data stays under /data as an archive: /data/mysql holds the last MySQL state
+    - name: Remove the retired MySQL and scene-metadata containers
+      command: docker rm --force mysql mysql-admin mysql-backup scene-metadata scene-metadata-redis
+      changed_when: false
+      failed_when: false
+
+    # scene keeps its ingestion state in Postgres. /data/scene-redis is left behind
+    - name: Remove the retired scene-redis container
+      command: docker rm --force scene-redis
+      changed_when: false
+      failed_when: false
+
+    # backup took over its Postgres dumps
+    - name: Remove the retired postgres-backup container
+      command: docker rm --force postgres-backup
+      changed_when: false
+      failed_when: false
+
     - name: Run modules
       include_role:
         name: run-module
@@ -375,3 +397,4 @@
         state: started
         enabled: yes
         masked: no
+      when: start_monit | default(true) | bool

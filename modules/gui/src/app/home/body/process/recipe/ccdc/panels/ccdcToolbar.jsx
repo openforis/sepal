@@ -5,7 +5,7 @@ import {setInitialized} from '~/app/home/body/process/recipe'
 import {Dates} from '~/app/home/body/process/recipe/ccdc/panels/dates/dates'
 import {Retrieve} from '~/app/home/body/process/recipe/ccdc/panels/retrieve/retrieve'
 import {Sources} from '~/app/home/body/process/recipe/ccdc/panels/sources/sources'
-import {ChartPixelButton} from '~/app/home/body/process/recipe/chartPixelButton'
+import {ChartPixelButton} from '~/app/home/body/process/recipe/charts/chartPixelButton'
 import {Aoi} from '~/app/home/body/process/recipe/mosaic/panels/aoi/aoi'
 import {Options as RadarOptions} from '~/app/home/body/process/recipe/mosaic/panels/radarMosaicOptions/options'
 import {createCompositeOptions} from '~/app/home/body/process/recipe/opticalMosaic/panels/compositeOptions/compositeOptions'
@@ -17,8 +17,8 @@ import {msg} from '~/translate'
 import {PanelWizard} from '~/widget/panelWizard'
 import {Toolbar} from '~/widget/toolbar/toolbar'
 
-import {RetrieveButton} from '../../retrieveButton'
-import {SectionButton} from '../../sectionButton'
+import {SectionButton} from '../../requirements/sectionButton'
+import {RetrieveButton} from '../../retrieve/retrieveButton'
 import {RecipeActions} from '../ccdcRecipe'
 import styles from './ccdcToolbar.module.css'
 import {CHART_OPERATIONS, ChartPixel} from './chartPixel'
@@ -38,7 +38,7 @@ class _CcdcToolbar extends React.Component {
 
     render() {
         const {recipeId, initialized, sources} = this.props
-        const dataSets = Object.keys(sources.dataSets)
+        const dataSets = Object.keys(sources.dataSets || {})
         return (
             <PanelWizard
                 panels={['aoi', 'dates', 'sources']}
@@ -101,7 +101,7 @@ class _CcdcToolbar extends React.Component {
                         label={msg('process.ccdc.panel.preprocess.button')}
                         tooltip={msg('process.ccdc.panel.preprocess.tooltip')}
                         panel/>
-                    <Toolbar.ActivationButton
+                    <SectionButton
                         id='ccdcOptions'
                         label={msg('process.ccdc.panel.options.button')}
                         tooltip={msg('process.ccdc.panel.options.tooltip')}

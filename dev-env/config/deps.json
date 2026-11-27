@@ -21,7 +21,10 @@
     },
     "backup": {
         "build": {},
-        "run": []
+        "run": [
+            "logger",
+            "postgres"
+        ]
     },
     "budget": {
         "lib": [
@@ -30,7 +33,7 @@
         "build": {},
         "run": [
             "logger",
-            "mysql",
+            "postgres",
             "rabbitmq",
             "user"
         ]
@@ -97,13 +100,7 @@
         "build": {},
         "run": []
     },
-    "mysql": {
-        "build": {},
-        "run": [
-            "logger"
-        ]
-    },
-    "mysql-backup": {
+    "postgres": {
         "build": {},
         "run": [
             "logger"
@@ -116,7 +113,7 @@
         "build": {},
         "run": [
             "logger",
-            "mysql"
+            "postgres"
         ]
     },
     "prometheus": {
@@ -149,7 +146,7 @@
         "build": {},
         "run": [
             "logger",
-            "mysql"
+            "postgres"
         ]
     },
     "sandbox": {
@@ -163,14 +160,14 @@
         "build": {},
         "run": false
     },
-    "scene-metadata": {
+    "scene": {
         "lib": [
             "shared"
         ],
         "build": {},
         "run": [
             "logger",
-            "mysql"
+            "postgres"
         ]
     },
     "ssh-gateway": {
@@ -192,7 +189,7 @@
         "run": [
             "logger",
             "email",
-            "mysql",
+            "postgres",
             "rabbitmq"
         ]
     },
@@ -212,7 +209,7 @@
         },
         "run": [
             "logger",
-            "mysql"
+            "postgres"
         ]
     },
     "terminal": {
@@ -231,7 +228,7 @@
         "build": {},
         "run": [
             "logger",
-            "mysql",
+            "postgres",
             "rabbitmq"
         ]
     },
@@ -255,10 +252,6 @@
             "rabbitmq"
         ]
     },
-    "user-storage-backup": {
-        "build": {},
-        "run": []
-    },
     "worker": {
         "lib": [
             "shared"
@@ -266,7 +259,7 @@
         "build": {},
         "run": [
             "logger",
-            "mysql",
+            "postgres",
             "rabbitmq",
             "email",
             "budget",

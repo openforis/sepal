@@ -10,9 +10,6 @@ services:
     image: "${CEO_GATEWAY_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/ceo-gateway:${SEPAL_VERSION:-latest}}"
     container_name: ceo-gateway
     init: true
-    volumes:
-      - "${SEPAL_DATA_DIR}:/data"
-      - "${SEPAL_BACKUP_DIR}:/ceo-gateway"
     environment:
       DEPLOY_ENVIRONMENT: "${DEPLOY_ENVIRONMENT}"
       CEO_URL: "${CEO_URL}"
@@ -25,7 +22,7 @@ services:
       interval: 20s
       timeout: 5s
       retries: 3
-    restart: always
+    restart: unless-stopped
 
 networks:
   sepal:

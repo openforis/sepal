@@ -11,7 +11,6 @@ import {withSubscriptions} from '~/subscription'
 import {ElementResizeDetector} from '~/widget/elementResizeDetector'
 import {Scrollable} from '~/widget/scrollable'
 import {Tooltip} from '~/widget/tooltip'
-import {isMobile} from '~/widget/userAgent'
 
 import {withCursorValue} from './cursorValue'
 import styles from './legendLayer.module.css'
@@ -72,8 +71,7 @@ class _LegendLayer extends React.Component {
             <div className={styles.container}>
                 <Tooltip
                     msg={this.renderFullLegend()}
-                    placement='top'
-                    clickTrigger={isMobile()}>
+                    placement='top'>
                     <ElementResizeDetector targetRef={this.ref} onResize={this.onResize}>
                         <div ref={this.ref} className={styles.legend}>
                             {this.renderPalette({values, palette})}

@@ -4,8 +4,9 @@ import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
+import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {selectFrom} from '~/stateUtils'
-import {initStore} from '~/store'
 import errorIndicatorStyles from '~/widget/errorIndicator.module.css'
 import listItemStyles from '~/widget/listItem.module.css'
 import toolbarButtonStyles from '~/widget/toolbar/toolbarButton.module.css'
@@ -16,10 +17,11 @@ import toolbarButtonStyles from '~/widget/toolbar/toolbarButton.module.css'
 // whatever another still awaits; one input is repaired in its editor, judged alone, while another stays wrong.
 
 const fake = vi.hoisted(() => ({requests: []}))
+const io = vi.hoisted(() => ({storage: null}))
 vi.mock('~/apiRegistry', async () => {
     const {NEVER, of, Subject} = await import('rxjs')
     return {default: {
-        recipe: {save$: () => NEVER, load$: () => NEVER, loadAll$: () => of([{id: 'classification-1', name: 'Land cover', type: 'CLASSIFICATION', revision: 1}])},
+        recipe: {save$: request => io.storage.save$(request), load$: () => NEVER, loadAll$: () => of([{id: 'classification-1', name: 'Land cover', type: 'CLASSIFICATION', revision: 1}])},
         gee: {
             // An asset's bands, answered when a test answers; its picker's metadata, at once.
             bands$: ({asset}) => {
@@ -40,7 +42,6 @@ vi.mock('~/translate', () => ({msg: (key, values) => {
 vi.mock('~/user', () => ({isServiceAccount: () => false}))
 vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
 vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/app/home/user/userDetails', () => ({userDetailsHint: () => {}}))
 // A tooltip's text is rendered where it is attached, to be read without hovering.
 vi.mock('~/widget/tooltip', () => ({
     Tooltip: ({msg, disabled, children}) => msg && !disabled && typeof msg !== 'function'
@@ -81,8 +82,8 @@ const {default: classification} = await import('./classification')
 const {Recipe} = await import('~/app/home/body/process/recipeContext')
 const {SourceRuntimeProvider, withSourceRuntime} = await import('~/app/home/body/process/sourceRuntime/sourceRuntimeContext')
 const {InputImagery} = await import('~/app/home/body/process/panels/inputImageryWithDerived/inputImagery')
-const {SectionButton} = await import('../sectionButton')
-const {retrieveAvailability} = await import('../operationAvailability')
+const {SectionButton} = await import('../requirements/sectionButton')
+const {retrieveAvailability} = await import('../requirements/operationAvailability')
 const {EventShield} = await import('~/widget/eventShield')
 const {PortalContainer, PortalContext} = await import('~/widget/portal')
 const {Toolbar} = await import('~/widget/toolbar/toolbar')
@@ -96,6 +97,8 @@ let root, container, store, runtime
 beforeEach(() => {
     fake.requests = []
 })
+
+afterEach(disposeInstalledSessions)
 
 afterEach(async () => {
     await act(async () => root?.unmount())
@@ -183,14 +186,15 @@ describe('a Classification without training data', () => {
 
 // Running it needs one input image at least: without one, Input imagery says to add one, and Retrieve is held.
 describe('a Classification whose last input is removed', () => {
-    it('is marked on Input imagery, saying to add an image, and holds Retrieve, until an input is added and applied', async () => {
+    it('is marked unfinished on Input imagery, saying to add an image, and holds Retrieve, until an input is added and applied', async () => {
         await open([image('image-a', ASSET_A, ['red', 'nir'])])
         await answer(ASSET_A, ['red', 'nir', 'swir1'])
         expect(retrieveAvailable()).toBe(true)
 
         await removeInput()
         expect(savedImages()).toEqual([])
-        expect(sectionMark()).toEqual([NO_IMAGERY])
+        expect(sectionUnfinished()).toEqual([NO_IMAGERY])
+        expect(sectionMark()).toEqual([])
         expect(retrieveAvailable()).toBe(false)
 
         await click(button('button.add'))
@@ -200,26 +204,27 @@ describe('a Classification whose last input is removed', () => {
         await answer(ASSET_B, ['red', 'swir1'])
 
         expect(savedImages().map(({id}) => id)).toEqual([ASSET_B])
+        expect(sectionUnfinished()).toEqual([])
         expect(sectionMark()).toEqual([])
         expect(retrieveAvailable()).toBe(true)
     })
 })
 
 describe('a Classification without input imagery, an input being added', () => {
-    it('stays marked and held while the input is only in its editor, and once it is cancelled', async () => {
+    it('stays marked unfinished and held while the input is only in its editor, and once it is cancelled', async () => {
         await open([])
-        expect(sectionMark()).toEqual([NO_IMAGERY])
+        expect(sectionUnfinished()).toEqual([NO_IMAGERY])
 
         await click(button('button.add'))
         await chooseAsset(ASSET_B)
         await addBand('red', 0)
         expect(applyEnabled()).toBe(true)
-        expect(sectionMark()).toEqual([NO_IMAGERY])
+        expect(sectionUnfinished()).toEqual([NO_IMAGERY])
         expect(retrieveAvailable()).toBe(false)
         await click(button('button.cancel'))
 
         expect(savedImages()).toEqual([])
-        expect(sectionMark()).toEqual([NO_IMAGERY])
+        expect(sectionUnfinished()).toEqual([NO_IMAGERY])
         expect(retrieveAvailable()).toBe(false)
     })
 })
@@ -241,7 +246,8 @@ describe('a band combination given its first band in its editor', () => {
     })
 })
 
-const TRAINED = {dataSets: [{dataSetId: 'collected', type: 'COLLECTED', referenceData: [{x: 0.5, y: 0.5, class: 1}]}]}
+// Points of both classes, collected on the map.
+const TRAINED = {dataSets: [{dataSetId: 'collected', type: 'COLLECTED', referenceData: [{x: 0.5, y: 0.5, class: 1}, {x: 1.5, y: 0.5, class: 2}]}]}
 
 const ID = 'classification-1'
 const ASSET_A = 'users/x/covariates-a'
@@ -276,7 +282,7 @@ const open = async (images, recipes = [], {trainingData = TRAINED} = {}) => {
                     id: ID, type: 'CLASSIFICATION', revision: 1, ui: {initialized: true},
                     model: {
                         inputImagery: {images},
-                        legend: {entries: [{id: 'entry-1', value: 1, label: 'Forest', color: '#000000'}]},
+                        legend: {entries: [{id: 'entry-1', value: 1, label: 'Forest', color: '#000000'}, {id: 'entry-2', value: 2, label: 'Water', color: '#0000ff'}]},
                         trainingData,
                         classifier: {type: 'RANDOM_FOREST'}
                     }
@@ -292,8 +298,11 @@ const open = async (images, recipes = [], {trainingData = TRAINED} = {}) => {
         assets: {user: [ASSET_A, ASSET_B].map(id => ({id, type: 'Image', updateTime: 'T1'})), other: []},
         dimensions: {width: 1024, height: 768}
     }
-    store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)
-    initStore(store)
+    io.storage = recipeStorage()
+    const opening = storedOpenRecipes(initialState, io.storage)
+    store = createStore((state = opening.state, action) => action.reduce ? action.reduce(state) : state)
+    installStore(store)
+    opening.openIn(store)
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -413,9 +422,14 @@ const inputRows = () => [...document.querySelectorAll(`.${listItemStyles.vertica
 const assetOf = row => [ASSET_A, ASSET_B, 'Covariates'].find(asset => row.textContent.includes(asset) && !row.textContent.includes('bandSetSpec'))
 
 // What the Input imagery button says, while it is in its error state.
-const sectionMark = () => {
+const sectionMark = () => markedAs(toolbarButtonStyles.error)
+
+// The same, while it is marked as unfinished.
+const sectionUnfinished = () => markedAs(toolbarButtonStyles.warning)
+
+const markedAs = className => {
     const sectionButton = button('process.classification.panel.inputImagery.button')
-    return sectionButton.classList.contains(toolbarButtonStyles.error)
+    return sectionButton.classList.contains(className)
         ? JSON.parse(sectionButton.closest('[data-tooltip]').dataset.tooltip)
         : []
 }

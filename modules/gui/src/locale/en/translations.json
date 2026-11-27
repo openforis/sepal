@@ -43,7 +43,9 @@
         "ignore.label": "All"
       }
     },
-    "googleAccountRequired": "Some apps are unavailable. To enable them, connect your SEPAL account to your Google account.",
+    "googleAccount": {
+      "label": "Google account"
+    },
     "info": "Show information about this app",
     "landingTab": "Apps",
     "launch": {
@@ -55,18 +57,28 @@
       "error": "Failed to load apps. Please reload page to try again.",
       "progress": "Loading..."
     },
-    "notRunning": "App is not running",
+    "releasedOn": "Released {date}",
+    "retired": {
+      "label": "Retired",
+      "notice": "This app was retired on {date} and can no longer be started. It will be removed from the list on {removalDate}."
+    },
+    "unavailable": {
+      "disabled": "This app is currently unavailable.",
+      "googleAccountRequired": "This app needs a Google account. To use it, connect your SEPAL account to your Google account."
+    },
     "run": {
       "error": "Failed to run {label}"
     },
-    "running": "App is running",
+    "running": {
+      "label": "Running"
+    },
     "noInstanceRequired": "Instant",
-    "noInstanceRequiredTooltip": "This app doesn't require a dedicated instance to run.",
-    "gpuRequiredTooltip": "This app recommends an instance with at least {count, plural, one {# GPU} other {# GPUs}}.",
+    "noInstanceRequiredTooltip": "This app doesn't require a dedicated instance to run",
+    "gpuRequiredTooltip": "This app recommends an instance with at least {count, plural, one {# GPU} other {# GPUs}}",
     "sessionTakenOver": "{app} was closed in this window because it was opened in another browser window",
     "confirmReopen": {
       "title": "App already open",
-      "instance": "instance {number} ({type})",
+      "instance": "instance {instance}",
       "unknownInstance": "another instance",
       "otherBrowser": "{app} is already open in another browser window.|Opening it here will close the other one.",
       "otherInstance": "{app} is already open on {instance}.|Opening it on the selected instance will close the other one.",
@@ -141,13 +153,6 @@
       "timestamp": {
         "never": "Never"
       },
-      "update": {
-        "available": "Update available",
-        "checkForUpdates": "Check for updates",
-        "error": "Failed to update",
-        "success": "Updated successfully",
-        "noChanges": "No updates available"
-      },
       "tooltip": "Manage app"
     }
   },
@@ -169,11 +174,11 @@
     "datasets": {
       "community": {
         "label": "Awesome GEE Community Datasets ({matchingResults} matches)",
-        "tooltip": "The awesome-gee-community-datasets are community-sourced geospatial datasets made available for use by the larger Google Earth Engine community and shared publicly as Earth Engine assets."
+        "tooltip": "The awesome-gee-community-datasets are community-sourced geospatial datasets made available for use by the larger Google Earth Engine community and shared publicly as Earth Engine assets"
       },
       "gee": {
         "label": "GEE Catalog ({matchingResults} matches)",
-        "tooltip": "Earth Engine's public data archive includes more than forty years of historical imagery and scientific datasets, updated and expanded daily."
+        "tooltip": "Earth Engine's public data archive includes more than forty years of historical imagery and scientific datasets, updated and expanded daily"
       },
       "failedToLoad": "Failed to load Awesome GEE Community Datasets"
     },
@@ -409,6 +414,10 @@
       "earthEngineException": "Google Earth Engine: {earthEngineMessage}",
       "failedToLoadRecipe": "Failed to load recipe",
       "title": "Google Earth Engine error"
+    },
+    "dependencyEvidence": {
+      "assetUnreadable": "Cannot read {assetIds}",
+      "superseded": "{assetIds} changed while this was calculated. Recalculate."
     },
     "geoId": {
       "error": {
@@ -690,11 +699,11 @@
           "label": "Match",
           "all": {
             "label": "All",
-            "tooltip": "Show features that meet every filter."
+            "tooltip": "Show features that meet every filter"
           },
           "any": {
             "label": "Any",
-            "tooltip": "Show features that meet at least one filter."
+            "tooltip": "Show features that meet at least one filter"
           }
         },
         "noFilters": "No filters added. All features are shown.",
@@ -717,7 +726,7 @@
         "water": "Water"
       },
       "opacity": {
-        "fixed": "Label opacity is fixed at 100%."
+        "fixed": "Label opacity is fixed at 100%"
       }
     },
     "legendBuilder": {
@@ -758,7 +767,7 @@
         },
         "colorColumnType": {
           "label": "Color column format",
-          "tooltip": "Specify if the color is in a single column, or if red, green, blue are in separate column.",
+          "tooltip": "Specify if the color is in a single column, or if red, green, blue are in separate column",
           "single": "Single column",
           "multiple": "Multiple columns"
         },
@@ -881,7 +890,7 @@
           "edit": "Edit source",
           "rename": "Rename source",
           "delete": "Delete source",
-          "deleteOwned": "Remove this source from the recipe’s inputs."
+          "deleteOwned": "Remove this source from the recipe’s inputs"
         },
         "delete": {
           "confirmation": "Delete {description} from Layers? Any map area showing it stops showing it."
@@ -914,7 +923,7 @@
       "draft": {
         "copy": {
           "label": "Copy settings",
-          "tooltip": "Copy these settings as they are, unapplied changes included, to paste into another visualization."
+          "tooltip": "Copy these settings as they are, unapplied changes included, to paste into another visualization"
         },
         "paste": {
           "label": "Paste settings",
@@ -951,14 +960,14 @@
           "tooltip": "Load a preset palette or create a new one. Use drag and drop for changing the order or removing colors. Warning: loading a palette will overwrite the current one.",
           "empty": "Empty palette, using gray scale.",
           "add": {
-            "tooltip": "Add a color to the palette."
+            "tooltip": "Add a color to the palette"
           },
           "preset": {
             "placeholder": "Load a preset palette...",
-            "attribution": "Presets from {url}."
+            "attribution": "Presets from {url}"
           },
           "text": {
-            "tooltip": "Show and edit palette as text.",
+            "tooltip": "Show and edit palette as text",
             "placeholder": "Enter comma-separated list of colors...",
             "invalid": "Not a color: {colors}"
           }
@@ -1078,7 +1087,7 @@
       "label": "Planet",
       "nicfiDescription": "NICFI Planet composites",
       "bands": {
-        "tooltip": "Description of false-color indices."
+        "tooltip": "Description of false-color indices"
       }
     },
     "GoogleSatellite": {
@@ -1187,6 +1196,10 @@
         "tooltip": "Enter coordinates",
         "withinBounds": "Within recipe bounds"
       },
+      "exportCsv": {
+        "label": "Export CSV",
+        "tooltip": "Download the observations and model charted for this pixel, over the whole chart period, as a CSV file"
+      },
       "start.tooltip": "Chart time-series for pixel"
     },
     "ccdc": {
@@ -1236,14 +1249,14 @@
               "label": "End date",
               "malformed": "Invalid date",
               "required": "Date is required",
-              "tooltip": "The last date of the time-series, exclusive."
+              "tooltip": "The last date of the time-series, exclusive"
             },
             "startDate": {
               "beforeEnd": "Must be before end",
               "label": "Start date",
               "malformed": "Invalid date",
               "required": "Date is required",
-              "tooltip": "The first date of the time-series, inclusive."
+              "tooltip": "The first date of the time-series, inclusive"
             }
           },
           "title": "Dates",
@@ -1264,7 +1277,7 @@
               "label": "Break detection",
               "moderate": {
                 "label": "Moderate",
-                "tooltip": "Be moderate in detecting breaks in the time-series."
+                "tooltip": "Be moderate in detecting breaks in the time-series"
               }
             },
             "chiSquareProbability": "Chi square probability",
@@ -1274,7 +1287,8 @@
             "minObservations": "Min observations",
             "tmaskBands": {
               "label": "TMask bands",
-              "noneOrTwo": "Exactly two bands must be selected or none"
+              "noneOrTwo": "Exactly two bands must be selected or none",
+              "notBreakpointBands": "{count, plural, one {TMask band {bands} is not a breakpoint band} other {TMask bands {bands} are not breakpoint bands}}. Restore {count, plural, one {it} other {them}} as breakpoint bands in Sources, choose another pair, or clear TMask."
             }
           },
           "title": "CCDC options",
@@ -1298,7 +1312,7 @@
             "classification": {
               "label": "Classification",
               "placeholder": "Select a classification...",
-              "tooltip": "(Optional) Select a classification recipe and apply the classifier to every acquisition in the time-series."
+              "tooltip": "(Optional) Select a classification recipe and apply the classifier to every acquisition in the time-series"
             },
             "cloudPercentageThreshold": {
               "label": "Max cloud cover %",
@@ -1367,47 +1381,47 @@
             "breakAnalysisBand": {
               "label": "Break analysis band",
               "placeholder": "Select band...",
-              "tooltip": "The band to use when analyzing which breakpoint to provide data for."
+              "tooltip": "The band to use when analyzing which breakpoint to provide data for"
             },
             "breakMagnitudeDirection": {
               "options": {
                 "ANY": {
                   "label": "Any",
-                  "tooltip": "Include all breakpoints independent on their change magnitude direction."
+                  "tooltip": "Include all breakpoints independent on their change magnitude direction"
                 },
                 "DECREASE": {
                   "label": "Decrease",
-                  "tooltip": "Only include breakpoints with a negative break magnitude in the break analysis band."
+                  "tooltip": "Only include breakpoints with a negative break magnitude in the break analysis band"
                 },
                 "INCREASE": {
                   "label": "Increase",
-                  "tooltip": "Only include breakpoints with an positive break magnitude in the break analysis band."
+                  "tooltip": "Only include breakpoints with an positive break magnitude in the break analysis band"
                 }
               },
               "label": "Break magnitude direction",
-              "tooltip": "Specify which breakpoints to filter out, based on weather the break magnitude for the break analysis band decrease or increase."
+              "tooltip": "Specify which breakpoints to filter out, based on weather the break magnitude for the break analysis band decrease or increase"
             },
             "breakSelection": {
               "options": {
                 "CONFIDENCE": {
                   "label": "Confidence",
-                  "tooltip": "Select the breakpoint with the highest confidence."
+                  "tooltip": "Select the breakpoint with the highest confidence"
                 },
                 "FIRST": {
                   "label": "First",
-                  "tooltip": "Select the first breakpoint in the date range."
+                  "tooltip": "Select the first breakpoint in the date range"
                 },
                 "LAST": {
                   "label": "Last",
-                  "tooltip": "Select the last breakpoint in the date range."
+                  "tooltip": "Select the last breakpoint in the date range"
                 },
                 "MAGNITUDE": {
                   "label": "Magnitude",
-                  "tooltip": "Select the breakpoint with the highest break magnitude."
+                  "tooltip": "Select the breakpoint with the highest break magnitude"
                 }
               },
               "label": "Break selection",
-              "tooltip": "Specify which of the break points to provide data for."
+              "tooltip": "Specify which of the break points to provide data for"
             },
             "extrapolateMaxDays": {
               "label": "Max days to extrapolate",
@@ -1416,22 +1430,22 @@
             "extrapolateSegment": {
               "closest": {
                 "label": "Closest",
-                "tooltip": "Extrapolate the segment closest to the date."
+                "tooltip": "Extrapolate the segment closest to the date"
               },
               "label": "Segment to extrapolate",
               "next": {
                 "label": "Next",
-                "tooltip": "Back-extrapolate the segment after the date."
+                "tooltip": "Back-extrapolate the segment after the date"
               },
               "previous": {
                 "label": "Previous",
-                "tooltip": "Extrapolate the segment before the date."
+                "tooltip": "Extrapolate the segment before the date"
               }
             },
             "gapStrategy": {
               "extrapolate": {
                 "label": "Extrapolate",
-                "tooltip": "Generate a new model based on the segment before or after the gap."
+                "tooltip": "Generate a new model based on the segment before or after the gap"
               },
               "interpolate": {
                 "label": "Interpolate",
@@ -1440,13 +1454,13 @@
               "label": "Gap strategy",
               "mask": {
                 "label": "Mask",
-                "tooltip": "Mask all pixels that fall on a gap."
+                "tooltip": "Mask all pixels that fall on a gap"
               },
               "tooltip": "Decide which strategy to use for pixels where there is no CCDC segment. There will be gaps during detected breaks or for dates before and after the CCDC date range."
             },
             "harmonics": {
               "label": "Harmonics",
-              "tooltip": "Specify how many harmonics from the CCDC regression model to use when creating the slice."
+              "tooltip": "Specify how many harmonics from the CCDC regression model to use when creating the slice"
             },
             "minBreakConfidence": {
               "label": "Min break confidence",
@@ -1621,7 +1635,7 @@
         "dates": {
           "title": "Date ranges",
           "button": "DAT",
-          "tooltip": "Pick the baseline window (used to build the reference composite) and the monitoring window (whose individual acquisitions are compared to the baseline).",
+          "tooltip": "Pick the baseline window (used to build the reference composite) and the monitoring window (whose individual acquisitions are compared to the baseline)",
           "form": {
             "baseline": {
               "label": "Baseline window"
@@ -1657,17 +1671,17 @@
         "sources": {
           "title": "Sources",
           "button": "SRC",
-          "tooltip": "Pick the classification recipe and optical datasets, and choose which From→To class transitions count as change.",
+          "tooltip": "Pick the classification recipe and optical datasets, and choose which From→To class transitions count as change",
           "form": {
             "dataSets": {
               "label": "Optical datasets",
               "tooltip": "One or more Sentinel-2 / Landsat collections. Bands are harmonised across the selection.",
               "required": "Pick at least one optical dataset",
-              "unsuppliedInputs": "The selected datasets don't provide the bands this classification reads: {missing}. Choose datasets that do."
+              "unsuppliedInputs": "The selected datasets don't provide the bands this classification reads: {missing}. Choose only datasets from {alternatives}, or another classification."
             },
             "cloudPercentageThreshold": {
               "label": "Maximum scene cloud cover",
-              "tooltip": "Drop scenes whose CLOUDY_PIXEL_PERCENTAGE exceeds this value before classification.",
+              "tooltip": "Drop scenes whose CLOUDY_PIXEL_PERCENTAGE exceeds this value before classification",
               "value": "{value}%"
             },
             "classification": {
@@ -1675,7 +1689,16 @@
               "tooltip": "Only Classification recipes appear here. Class IDs and labels are pulled from the selected recipe.",
               "placeholder": "Select a Classification recipe",
               "required": "Pick a Classification recipe",
-              "unsuppliedInputs": "No supported monitoring data provides the bands this classification reads: {missing}. Choose another classification.",
+              "unsuppliedInputs": "The selected datasets don't provide the bands this classification reads: {missing}. No datasets you can currently choose provide all these bands with the current processing. Choose another classification.",
+              "unsuppliedInputsReflectance": {
+                "SR": "Without SR, the selected datasets don't provide the bands this classification reads: {missing}. Turn on SR in PRC, or choose another classification.",
+                "TOA": "With SR, the selected datasets don't provide the bands this classification reads: {missing}. Turn off SR in PRC, or choose another classification."
+              },
+              "unsuppliedInputsReflectanceDataSets": {
+                "SR": "The selected datasets don't provide the bands this classification reads: {missing}. Turn on SR in PRC and choose only datasets from {alternatives}, or choose another classification.",
+                "TOA": "The selected datasets don't provide the bands this classification reads: {missing}. Turn off SR in PRC and choose only datasets from {alternatives}, or choose another classification."
+              },
+              "unsuppliedInputsUnavailable": "The selected datasets don't provide the bands this classification reads: {missing}. Those that do ({unavailable}) have no imagery in the monitoring period, {period}. Choose another classification.",
               "multipleInputs": "This classification uses {count} input images; PyEO Alerts needs exactly one. Remove the others from the classification, or choose another classification."
             },
             "changeFromClasses": {
@@ -1698,7 +1721,7 @@
         "options": {
           "title": "Detection rules",
           "button": "OPT",
-          "tooltip": "Optional spectral-index confirmation and the temporal-consistency threshold.",
+          "tooltip": "Optional spectral-index confirmation and the temporal-consistency threshold",
           "form": {
             "useIndexGate": {
               "label": "Require drop",
@@ -1732,22 +1755,22 @@
             },
             "minRepeatability": {
               "label": "Minimum repeatability",
-              "tooltip": "A pixel only flags as an alert if this percentage of classified images verifies an initial change detection.",
+              "tooltip": "A pixel only flags as an alert if this percentage of classified images verifies an initial change detection",
               "value": "{value}%"
             },
             "minCumulativeDetections": {
               "label": "Minimum cumulative detections",
-              "tooltip": "A pixel only flags as an alert after this many cumulative monitoring acquisitions show the same change.",
+              "tooltip": "A pixel only flags as an alert after this many cumulative monitoring acquisitions show the same change",
               "value": "{value} images"
             },
             "minFromDetections": {
               "label": "Minimum From detections",
-              "tooltip": "A pixel can only flag in the 'Binary from-to decision' layer after this many occurrences of any of the FROM classes.",
+              "tooltip": "A pixel can only flag in the 'Binary from-to decision' layer after this many occurrences of any of the FROM classes",
               "value": "{value} images"
             },
             "minToDetections": {
               "label": "Minimum To detections",
-              "tooltip": "A pixel can only flag in the 'Binary from-to decision' layer after this many occurrences of any of the TO classes.",
+              "tooltip": "A pixel can only flag in the 'Binary from-to decision' layer after this many occurrences of any of the TO classes",
               "value": "{value} images"
             }
           }
@@ -1807,7 +1830,8 @@
             "calibration": {
               "duration": {
                 "label": "Calibration duration",
-                "placeholder": "Duration..."
+                "placeholder": "Duration...",
+                "positive": "The calibration period must last at least one day, week or month."
               }
             },
             "durationUnit": {
@@ -1819,7 +1843,8 @@
             "monitoring": {
               "duration": {
                 "label": "Monitoring duration",
-                "placeholder": "Duration..."
+                "placeholder": "Duration...",
+                "positive": "The monitoring period must last at least one day, week or month."
               }
             },
             "monitoringEnd": {
@@ -1837,7 +1862,7 @@
           "form": {
             "minConfidence": {
               "label": "Min confidence",
-              "tooltip": "Minimum number of errors from reference model to consider observation a change.",
+              "tooltip": "Minimum number of errors from reference model to consider observation a change",
               "value": "{value} (difference/rmse)"
             },
             "numberOfObservations": {
@@ -2054,6 +2079,10 @@
               },
               "radar": {
                 "label": "Radar"
+              },
+              "window": {
+                "calibration": "the calibration period ({period})",
+                "monitoring": "the monitoring period ({period})"
               }
             },
             "dataSetType": {
@@ -2099,10 +2128,168 @@
         "dateFormatRequired": "The asset does not record its date format. Select the format used by its segments."
       }
     },
+    "dias": {
+      "create": "DIAS",
+      "description": "Generate multi-sensor deforestation alerts using the Disturbance Index Z-score method.",
+      "tabPlaceholder": "DIAS",
+      "bands": {
+        "first_sensor": "First detection sensor",
+        "first_date": "First detection date",
+        "confirming_sensor": "Confirming sensor",
+        "confirming_date": "Confirmation date",
+        "forest_mask": "Forest mask"
+      },
+      "chartPixel": {
+        "start.tooltip": "Chart the Disturbance Index of a pixel",
+        "cancel.tooltip": "Cancel Disturbance Index charting",
+        "loadObservations.error": "Failed to load the Disturbance Index observations.",
+        "noData": "No Disturbance Index observations for this pixel.",
+        "notForest": "This pixel is outside the forest mask: no alerts are raised here.",
+        "date": "Date",
+        "sensor": "Sensor",
+        "di": "Disturbance Index",
+        "threshold": "Threshold"
+      },
+      "layers": {
+        "imageLayer": {
+          "sensors": "Sensors",
+          "dates": "Dates",
+          "forestMask": "Forest mask"
+        }
+      },
+      "panel": {
+        "aoi": {
+          "button": "AOI",
+          "tooltip": "Specify the area of interest"
+        },
+        "dates": {
+          "button": "DAT",
+          "title": "Date range",
+          "tooltip": "Dates of the imagery to search for alerts",
+          "form": {
+            "startDate": {
+              "label": "Start date",
+              "tooltip": "First day of imagery to read",
+              "required": "Start date is required",
+              "malformed": "Malformed start date",
+              "beforeEnd": "Start date must be before end date"
+            },
+            "endDate": {
+              "label": "End date",
+              "tooltip": "Imagery is read up to, but not including, this day",
+              "required": "End date is required",
+              "malformed": "Malformed end date"
+            }
+          }
+        },
+        "sources": {
+          "button": "SRC",
+          "title": "Sensors",
+          "tooltip": "Data sets to search for alerts",
+          "form": {
+            "dataSets": {
+              "label": "Data sets",
+              "required": "Select at least one data set",
+              "PLANET": {
+                "label": "Planet",
+                "tooltip": "Daily PlanetScope scenes from an ImageCollection asset"
+              }
+            },
+            "planetAsset": {
+              "label": "Daily PlanetScope collection",
+              "tooltip": "An ImageCollection of daily PlanetScope scenes, with bands B1–B4 and udm1, B1–B4 and Q1–Q8, or B1–B8 and Q1–Q8",
+              "placeholder": "Select an ImageCollection asset",
+              "required": "A PlanetScope collection must be specified",
+              "notDaily": "Not daily PlanetScope scenes. Expected bands: B1–B4 and udm1, B1–B4 and Q1–Q8, or B1–B8 and Q1–Q8"
+            }
+          }
+        },
+        "preprocess": {
+          "button": "PRC",
+          "title": "Pre-process",
+          "tooltip": "Sentinel-1 orbits and cloud masking",
+          "form": {
+            "orbits": {
+              "label": "Sentinel-1 orbits",
+              "required": "At least one orbit must be selected",
+              "ASCENDING": "Ascending",
+              "DESCENDING": "Descending"
+            },
+            "cloudMasking": {
+              "label": "Cloud masking",
+              "tooltip": "How strictly clouds are removed from Landsat and Sentinel-2 images before the Disturbance Index is computed",
+              "OFF": "Off",
+              "LIGHT": "Light",
+              "LIGHT.tooltip": "Landsat QA and Sentinel-2 Cloud Score+ masks only. Fastest",
+              "MODERATE": "Moderate",
+              "MODERATE.tooltip": "Adds SEPAL's cloud score and masks snow",
+              "AGGRESSIVE": "Aggressive",
+              "AGGRESSIVE.tooltip": "As Moderate, with stricter thresholds"
+            }
+          }
+        },
+        "options": {
+          "button": "OPT",
+          "title": "Alert options",
+          "tooltip": "Alert threshold, consecutive observations and forest mask",
+          "form": {
+            "threshold": {
+              "label": "Disturbance Index threshold",
+              "tooltip": "Minimum Disturbance Index for an observation to count towards an alert: how many standard deviations the pixel lies below the forest mean of its image",
+              "value": "{value} SD"
+            },
+            "consecutiveObservations": {
+              "label": "Consecutive observations",
+              "tooltip": "Number of consecutive observations, from any sensor, at or above the threshold that confirm an alert"
+            },
+            "forestMask": {
+              "label": "Forest mask",
+              "tooltip": "Pixels where alerts can be raised. The Disturbance Index compares each pixel with the forest in its image",
+              "type": {
+                "NONE": {
+                  "label": "No mask",
+                  "tooltip": "Every pixel counts as forest"
+                },
+                "HANSEN": {
+                  "label": "Hansen",
+                  "tooltip": "Hansen Global Forest Change: tree cover in 2000, without loss recorded before the start year"
+                },
+                "SOURCE": {
+                  "label": "Custom",
+                  "tooltip": "An image from an asset or a recipe"
+                }
+              },
+              "source": {
+                "label": "Mask image",
+                "tooltip": "Pixels where the first band is not 0 count as forest"
+              },
+              "asset": {
+                "placeholder": "Select an Image or ImageCollection asset",
+                "required": "An asset must be specified"
+              },
+              "recipe": {
+                "placeholder": "Select a recipe...",
+                "required": "A recipe must be specified"
+              },
+              "threshold": {
+                "label": "Tree cover",
+                "tooltip": "Minimum tree cover in 2000 for a pixel to count as forest",
+                "value": "{value}%",
+                "required": "A forest threshold must be specified"
+              }
+            }
+          }
+        },
+        "retrieve": {
+          "tooltip": "Retrieve confirmed alerts"
+        }
+      }
+    },
     "classification": {
       "bands": {
         "class": "Class",
         "classProbability": "Class probability",
+        "classValueProbability": "Class {value} probability",
         "probability": "{class} %",
         "regression": "Regression"
       },
@@ -2135,15 +2322,15 @@
               "label": "Sources",
               "latitude": {
                 "label": "Latitude",
-                "tooltip": "Include the latitude of each pixel."
+                "tooltip": "Include the latitude of each pixel"
               },
               "terrain": {
                 "label": "Terrain",
-                "tooltip": "Include SRTM data."
+                "tooltip": "Include SRTM data"
               },
               "water": {
                 "label": "Water",
-                "tooltip": "Include JRC Global Surface Water Mapping Layers."
+                "tooltip": "Include JRC Global Surface Water Mapping Layers"
               }
             }
           },
@@ -2447,11 +2634,11 @@
                 },
                 "SIMPLE": {
                   "label": "Simple",
-                  "tooltip": "Include red, nir, swir1, swir2 and ratios between them."
+                  "tooltip": "Include red, nir, swir1, swir2 and ratios between them"
                 }
               }
             },
-            "tooltip": "Add additional derived bands to use in the classification."
+            "tooltip": "Add additional derived bands to use in the classification"
           },
           "form": {
             "asset": {
@@ -2694,6 +2881,11 @@
             }
           },
           "missing": "Collect points on the map or add a training data set.",
+          "insufficient": {
+            "MINIMUM_CLASSES": "This classifier needs training points of {minimum} classes or more, but all are of {classes}. Collect some of another class on the map or add a training data set holding them.",
+            "TRAINED_CLASS": "A one-class SVM trains on points of {classes}, and no training point is of it. Collect some on the map or add a training data set holding them, or choose the class to train on in the Classifier panel.",
+            "MINIMUM_CLASS_SAMPLES": "Mahalanobis minimum distance needs {minimum} training points or more of a class, but none of {classes} has as many. Collect more on the map or add a training data set holding them."
+          },
           "missingFeatures": "No input image of {recipe} supplies {features}, which this recipe trains on.",
           "derivedFeature": "{feature} is built of {bands}, which one input image of it must hold.",
           "ambiguousFeatures": "In {recipe}, more than one band matches {conflicts}. Give the bands distinct names in a Stack's Band names panel, and use that Stack in both recipes.",
@@ -2717,22 +2909,22 @@
             "CSV_UPLOAD": {
               "label": "CSV file",
               "title": "CSV UPLOAD",
-              "tooltip": "Upload a CSV file."
+              "tooltip": "Upload a CSV file"
             },
             "EE_TABLE": {
               "label": "Earth Engine Table",
               "title": "EE TABLE",
-              "tooltip": "Load reference data from an EE table."
+              "tooltip": "Load reference data from an EE table"
             },
             "RECIPE": {
               "label": "Saved SEPAL recipe",
               "title": "SEPAL RECIPE",
-              "tooltip": "Use training data from a saved SEPAL recipe."
+              "tooltip": "Use training data from a saved SEPAL recipe"
             },
             "SAMPLE_CLASSIFICATION": {
               "label": "Sample classification",
               "title": "SAMPLE CLASSIFICATION",
-              "tooltip": "Sample a pre-existing classification."
+              "tooltip": "Sample a pre-existing classification"
             },
             "CEO": {
               "label": "Collect Earth Online",
@@ -2769,7 +2961,7 @@
               "valueColumn": {
                 "label": "Value column",
                 "placeholder": "Select value column...",
-                "tooltip": "Select column containing the values to train the regression classifier with."
+                "tooltip": "Select column containing the values to train the regression classifier with"
               }
             },
             "sampleImage": {
@@ -2783,7 +2975,7 @@
               "valueBand": {
                 "label": "Value band",
                 "placeholder": "Select band with value to sample...",
-                "tooltip": "The band to sample and use to train the regression classifier."
+                "tooltip": "The band to sample and use to train the regression classifier"
               },
               "noIntersection": "The image to sample does not intersect the recipe",
               "unableToSampleAllPixels": "Unable to sample {numPixels} from the image. It's either too few pixels or too large areas of the image is masked."
@@ -2825,7 +3017,7 @@
             "numberOfSamples": {
               "label": "Number of samples",
               "placeholder": "Count...",
-              "tooltip": "The number of samples to use to train the clusterer.",
+              "tooltip": "The number of samples to use to train the clusterer",
               "suffix": "samples"
             },
             "sampleScale": {
@@ -2846,19 +3038,19 @@
             },
             "kmeans": {
               "label": "KMeans",
-              "tooltip": "Cluster data using the k-means algorithm."
+              "tooltip": "Cluster data using the k-means algorithm"
             },
             "cascadeKMeans": {
               "label": "Cascade KMeans",
-              "tooltip": "Cascade simple k-means selects the best k according to the Calinski-Harabasz criterion."
+              "tooltip": "Cascade simple k-means selects the best k according to the Calinski-Harabasz criterion"
             },
             "xmeans": {
               "label": "XMeans",
-              "tooltip": "X-Means is K-Means with an efficient estimation of the number of clusters."
+              "tooltip": "X-Means is K-Means with an efficient estimation of the number of clusters"
             },
             "lvq": {
               "label": "LVQ",
-              "tooltip": "A Clusterer that implements the Learning Vector Quantization algorithm."
+              "tooltip": "A Clusterer that implements the Learning Vector Quantization algorithm"
             },
             "config": {
               "numberOfClusters": {
@@ -2879,7 +3071,7 @@
               "restarts": {
                 "label": "Restarts",
                 "placeholder": "Restarts...",
-                "tooltip": "Number of restarts."
+                "tooltip": "Number of restarts"
               },
               "init": {
                 "label": "Initialization method",
@@ -2901,11 +3093,11 @@
               "maxIterations": {
                 "label": "Max iterations",
                 "placeholder": "Max iterations...",
-                "tooltip": "Maximum number of iterations."
+                "tooltip": "Maximum number of iterations"
               },
               "canopies": {
                 "label": "Canopies",
-                "tooltip": "Specify whether to use canopies to reduce the number of distance calculations or not.",
+                "tooltip": "Specify whether to use canopies to reduce the number of distance calculations or not",
                 "options": {
                   "true.label": "Canopies",
                   "false.label": "No Canopies"
@@ -2919,12 +3111,12 @@
               "periodicPruning": {
                 "label": "Periodic pruning",
                 "placeholder": "Periodic pruning...",
-                "tooltip": "How often to prune low density canopies when using canopy clustering."
+                "tooltip": "How often to prune low density canopies when using canopy clustering"
               },
               "minDensity": {
                 "label": "Min density",
                 "placeholder": "Min density...",
-                "tooltip": "Minimum canopy density, when using canopy clustering, below which a canopy will be pruned during periodic pruning."
+                "tooltip": "Minimum canopy density, when using canopy clustering, below which a canopy will be pruned during periodic pruning"
               },
               "t1": {
                 "label": "T1",
@@ -2938,7 +3130,7 @@
               },
               "preserveOrder": {
                 "label": "Preserve order",
-                "tooltip": "Specify whether order of instances should be preserved or not.",
+                "tooltip": "Specify whether order of instances should be preserved or not",
                 "options": {
                   "true.label": "Preserve",
                   "false.label": "Don't preserve"
@@ -2955,7 +3147,7 @@
               "seed": {
                 "label": "Seed",
                 "placeholder": "Seed...",
-                "tooltip": "The randomization seed."
+                "tooltip": "The randomization seed"
               },
               "learningRate": {
                 "label": "Learning rate",
@@ -2970,21 +3162,21 @@
               "maxIterationsOverall": {
                 "label": "Max iterations",
                 "placeholder": "Max iterations...",
-                "tooltip": "Maximum number of overall iterations."
+                "tooltip": "Maximum number of overall iterations"
               },
               "maxKMeans": {
                 "label": "Max K-means",
                 "placeholder": "Max K-means...",
-                "tooltip": "The maximum number of iterations to perform in K-means."
+                "tooltip": "The maximum number of iterations to perform in K-means"
               },
               "maxForChildren": {
                 "label": "Max for children",
                 "placeholder": "Max for children...",
-                "tooltip": "The maximum number of iterations in KMeans that is performed on the child centers."
+                "tooltip": "The maximum number of iterations in KMeans that is performed on the child centers"
               },
               "useKD": {
                 "label": "Use K-D tree",
-                "tooltip": "Specifies whether a K-D tree should be used or not.",
+                "tooltip": "Specifies whether a K-D tree should be used or not",
                 "options": {
                   "true.label": "Use",
                   "false.label": "Don't use"
@@ -2993,11 +3185,11 @@
               "cutoffFactor": {
                 "label": "Cut-off factor",
                 "placeholder": "Cut-off factor...",
-                "tooltip": "Takes the given percentage of the split centroids if none of the children win."
+                "tooltip": "Takes the given percentage of the split centroids if none of the children win"
               },
               "normalizeInput": {
                 "label": "Normalize input",
-                "tooltip": "Specifies whether attributes should be normalized or not.",
+                "tooltip": "Specifies whether attributes should be normalized or not",
                 "options": {
                   "true.label": "Normalize",
                   "false.label": "Don't normalize"
@@ -3016,8 +3208,11 @@
         "bandNames": {
           "button": "NAM",
           "title": "Band names",
-          "tooltip": "Set the band names of the stack.",
+          "tooltip": "Set the band names of the stack",
           "duplicateBand": "Duplicate band name",
+          "displaced": "Named {name}: another band now takes {previousName}. This Stack's visualizations of this band follow it, but other recipes reading {previousName} will read that other band.",
+          "takesName": "{name} named another band before. Other recipes reading {name} will read this band instead.",
+          "unresolved": "Its saved name cannot be told apart from another band's of this input. Name it to keep it.",
           "invalidFormat": "Must start with a letter or underscore and then be followed by only numbers, letters and underscores. Cannot be longer than 30 characters",
           "problem": {
             "duplicate": "\"{outputName}\" is the name of more than one band.",
@@ -3041,7 +3236,7 @@
         "invalidBandCount": "\"{imageName}\" has {bandCount} bands, while another image read whole has {expectedBandCount}.",
         "missingInputBands": "Its source no longer has {bands}.",
         "noOutputBands": "\"{variable}\" outputs no bands.",
-        "noOutputImages": "No image or calculation is output.",
+        "noOutputImages": "Select the input bands or calculations to output.",
         "invalidOutputName": "\"{outputName}\" is not a valid band name.",
         "duplicateOutputName": "\"{outputName}\" is the name of more than one output band."
       },
@@ -3053,13 +3248,13 @@
         "inputImagery": {
           "name": {
             "label": "Image name",
-            "tooltip": "The name of this image to use when referring to it within expressions."
+            "tooltip": "The name of this image to use when referring to it within expressions"
           }
         },
         "calculations": {
           "button": "CAL",
           "title": "Calculations",
-          "tooltip": "Generate calculated bands.",
+          "tooltip": "Generate calculated bands",
           "form": {
             "noCalculations": "No calculations provided",
             "usedBands": {
@@ -3069,22 +3264,22 @@
             "function": {
               "label": "Function",
               "placeholder": "Select Function...",
-              "tooltip": "Reduce the selected bands to a single band value using the selected function."
+              "tooltip": "Reduce the selected bands to a single band value using the selected function"
             },
             "bandName": {
               "label": "Band name",
               "placeholder": "Band name...",
-              "tooltip": "The name of the resulting band after applying the function."
+              "tooltip": "The name of the resulting band after applying the function"
             },
             "calculationName": {
               "label": "Calculation name",
               "placeholder": "Calculation name...",
-              "tooltip": "The name of this calculation to use when referring to it within expressions."
+              "tooltip": "The name of this calculation to use when referring to it within expressions"
             },
             "dataType": {
               "label": "Data type",
               "placeholder": "Data type...",
-              "tooltip": "The data type to cast the output band(s) to.",
+              "tooltip": "The data type to cast the output band(s) to",
               "auto": "[auto]",
               "int8": "int8",
               "int16": "int16",
@@ -3103,7 +3298,7 @@
             "expression": {
               "label": "Expression",
               "placeholder": "Expression...",
-              "tooltip": "The expression to evaluate."
+              "tooltip": "The expression to evaluate"
             },
             "type": {
               "FUNCTION": "Function",
@@ -3120,7 +3315,7 @@
               },
               "REGEX": {
                 "label": "Regular expression",
-                "tooltip": "Renames the bands outputted by the calculation by applying a regular expression replacement."
+                "tooltip": "Renames the bands outputted by the calculation by applying a regular expression replacement"
               }
             },
             "regex": {
@@ -3159,14 +3354,14 @@
         "outputBands": {
           "button": "OUT",
           "title": "Output band names",
-          "tooltip": "Select bands to output and their corresponding names.",
+          "tooltip": "Select bands to output and their corresponding names",
           "duplicateBand": "Duplicate band name",
           "invalidFormat": "Must start with a letter or underscore and then be followed by only numbers, letters and underscores. Cannot be longer than 30 characters",
           "noImages": "Choose the bands to output: press Add to pick an input image or a calculation, then its bands. Input bands can be output directly; a calculation is optional.",
           "noBands": "No bands added to output",
           "missingBands": "An image or calculation outputs no bands.",
           "resetName": {
-            "tooltip": "Clear to use an available default name."
+            "tooltip": "Clear to use an available default name"
           },
           "addImage": {
             "label": "Add",
@@ -3176,7 +3371,7 @@
           },
           "addBands": {
             "placeholder": "Add band...",
-            "tooltip": "Add band to include in recipe output.",
+            "tooltip": "Add band to include in recipe output",
             "all": {
               "label": "[All bands]"
             }
@@ -3246,7 +3441,7 @@
           },
           "minConfidence": {
             "label": "Min confidence",
-            "tooltip": "The minimum change in classification probability required to consider a change.",
+            "tooltip": "The minimum change in classification probability required to consider a change",
             "value": "{value}%"
           },
           "title": "Options"
@@ -3362,15 +3557,15 @@
               "label": "Type",
               "ALL_DATES": {
                 "label": "All dates",
-                "tooltip": "Include images from all dates."
+                "tooltip": "Include images from all dates"
               },
               "CUSTOM_DATE_RANGE": {
                 "label": "Date range",
-                "tooltip": "Include images from a custom date range."
+                "tooltip": "Include images from a custom date range"
               },
               "YEAR": {
                 "label": "Year",
-                "tooltip": "Include images from a specified calendar year."
+                "tooltip": "Include images from a specified calendar year"
               }
             },
             "year": {
@@ -3389,7 +3584,7 @@
           "noFilters": "No filters added.",
           "emptyFilters": "Empty",
           "remove": {
-            "tooltip": "Remove filters."
+            "tooltip": "Remove filters"
           },
           "title": "Collection Filter",
           "tooltip": "Filter down collection to images of interest"
@@ -3402,7 +3597,7 @@
           "noConstraints": "No constraints added.",
           "emptyConstraints": "Empty",
           "remove": {
-            "tooltip": "Remove masking constraints."
+            "tooltip": "Remove masking constraints"
           },
           "title": "Mask imagery",
           "tooltip": "Mask out unwanted areas of imagery"
@@ -3495,7 +3690,7 @@
     "menu": {
       "duplicateRecipe": {
         "label": "Duplicate recipe",
-        "tooltip": "Duplicate this recipe."
+        "tooltip": "Duplicate this recipe"
       },
       "exportRecipe": "Export recipe",
       "removeRecipe.tooltip": "Remove recipe",
@@ -3561,7 +3756,7 @@
             "buffer": {
               "info": "{buffer} km buffer",
               "label": "Buffer",
-              "tooltip": "Area of interest and preview will take longer to show up when buffering is enabled."
+              "tooltip": "Area of interest and preview will take longer to show up when buffering is enabled"
             },
             "assetBounds": {
               "description": "Use bounds of selected EE asset.",
@@ -3731,7 +3926,7 @@
         },
         "clearSelectedScenes": {
           "apply": "Clear scenes",
-          "message": "You are about to clear all selected scenes.",
+          "message": "You are about to clear all selected scenes",
           "title": "Clear selected scenes",
           "tooltip": "Clear selected scenes"
         },
@@ -3852,22 +4047,22 @@
               },
               "medoid": {
                 "label": "Medoid",
-                "tooltip": "Use the medoid of remaining pixels."
+                "tooltip": "Use the medoid of remaining pixels"
               }
             },
             "corrections": {
               "brdf": {
                 "label": "BRDF",
-                "tooltip": "Correct for bidirectional reflectance distribution function (BRDF) effects."
+                "tooltip": "Correct for bidirectional reflectance distribution function (BRDF) effects"
               },
               "calibrate": {
                 "label": "Calibrate",
-                "tooltip": "Calibrate bands to improve cross-sensor mosaic."
+                "tooltip": "Calibrate bands to improve cross-sensor mosaic"
               },
               "label": "Corrections",
               "surfaceReflectance": {
                 "label": "SR",
-                "tooltip": "Use scenes atmospherically corrected surface reflectance."
+                "tooltip": "Use scenes atmospherically corrected surface reflectance"
               }
             },
             "brdfMultiplier": {
@@ -3906,14 +4101,14 @@
             },
             "holes": {
               "label": "Masked out pixels",
-              "tooltips": "Control if some pixels can be completely masked out due to cloud and/or snow masking or not.",
+              "tooltips": "Control if some pixels can be completely masked out due to cloud and/or snow masking or not",
               "prevent": {
                 "label": "Prevent",
                 "tooltip": "Prevent pixels from being completely masked out due to cloud and/or snow masking. Pixels that would be completely masked out will retrain cloudy and/or snowy pixels."
               },
               "allow": {
                 "label": "ALLOW",
-                "tooltip": "Allow pixels to be completely masked out if every acquisition are cloudy and/or snowy."
+                "tooltip": "Allow pixels to be completely masked out if every acquisition are cloudy and/or snowy"
               }
             },
             "orbitOverlap": {
@@ -3979,17 +4174,17 @@
               "malformed": "Invalid date",
               "tooEarly": "Must not be before {min}",
               "tooLate": "Must not be after {max}",
-              "tooltip": "Restrict the time of year to include imagery for."
+              "tooltip": "Restrict the time of year to include imagery for"
             },
             "targetDate": {
               "label": "Target date",
               "malformed": "Invalid date",
-              "tooltip": "The date in which pixels in the mosaic should ideally come from."
+              "tooltip": "The date in which pixels in the mosaic should ideally come from"
             },
             "targetYear": {
               "label": "Year",
               "malformed": "Not a year",
-              "tooltip": "The year which pixels in the mosaic should come from."
+              "tooltip": "The year which pixels in the mosaic should come from"
             }
           },
           "title": "Dates",
@@ -4238,16 +4433,16 @@
             "type": {
               "CUSTOM_TIME_SCAN": {
                 "label": "Date range",
-                "tooltip": "Build a time-scan with data from a custom date range."
+                "tooltip": "Build a time-scan with data from a custom date range"
               },
               "label": "Type",
               "POINT_IN_TIME_MOSAIC": {
                 "label": "Date",
-                "tooltip": "Build a mosaic with data coming as close to a specified date as possible."
+                "tooltip": "Build a mosaic with data coming as close to a specified date as possible"
               },
               "YEARLY_TIME_SCAN": {
                 "label": "Year",
-                "tooltip": "Build a time-scan with data from a specified calendar year."
+                "tooltip": "Build a time-scan with data from a specified calendar year"
               }
             },
             "year": {
@@ -4264,68 +4459,68 @@
             "geometricCorrection": {
               "ellipsoid": {
                 "label": "Ellipsoid",
-                "tooltip": "Ellipsoid correction (gamma0 correction) is applied."
+                "tooltip": "Ellipsoid correction (gamma0 correction) is applied"
               },
               "label": "Geometric correction",
               "none": {
                 "label": "None",
-                "tooltip": "No geometric correction is applied."
+                "tooltip": "No geometric correction is applied"
               },
               "terrain": {
                 "label": "Terrain",
-                "tooltip": "Terrain correction is applied."
+                "tooltip": "Terrain correction is applied"
               }
             },
             "orbits": {
               "ascending": {
                 "label": "Ascending",
-                "tooltip": "Include scenes from ascending orbits."
+                "tooltip": "Include scenes from ascending orbits"
               },
               "descending": {
                 "label": "Descending",
-                "tooltip": "Include scenes from descending orbits."
+                "tooltip": "Include scenes from descending orbits"
               },
               "label": "Orbits"
             },
             "orbitNumbers": {
               "all": {
                 "label": "All",
-                "tooltip": "Include values from all orbit numbers for a pixel."
+                "tooltip": "Include values from all orbit numbers for a pixel"
               },
               "dominant": {
                 "label": "Dominant",
-                "tooltip": "Only include values from the dominant orbit number for a pixel."
+                "tooltip": "Only include values from the dominant orbit number for a pixel"
               },
               "adjacent": {
                 "label": "Adjacent",
-                "tooltip": "Include values from the dominant orbit of both ascending and descending orbits."
+                "tooltip": "Include values from the dominant orbit of both ascending and descending orbits"
               },
               "label": "Orbit overlap"
             },
             "outlierRemoval": {
               "aggressive": {
                 "label": "Aggressive",
-                "tooltip": "Remove more outliers."
+                "tooltip": "Remove more outliers"
               },
               "label": "Outlier removal",
               "moderate": {
                 "label": "Moderate",
-                "tooltip": "Remove outliers."
+                "tooltip": "Remove outliers"
               },
               "none": {
                 "label": "None",
-                "tooltip": "Don't remove outliers."
+                "tooltip": "Don't remove outliers"
               }
             },
             "mask": {
               "label": "Border noise correction",
               "sides": {
                 "label": "Sides",
-                "tooltip": "Mask sides of slices."
+                "tooltip": "Mask sides of slices"
               },
               "firstLast": {
                 "label": "First/Last",
-                "tooltip": "Mask the beginning of the first slice and the end of the last slice."
+                "tooltip": "Mask the beginning of the first slice and the end of the last slice"
               }
             },
             "maskOptions": {
@@ -4342,19 +4537,19 @@
               "label": "Spatial speckle filter",
               "none": {
                 "label": "None",
-                "tooltip": "Don't apply any speckle filter."
+                "tooltip": "Don't apply any speckle filter"
               },
               "boxcar": {
                 "label": "Boxcar",
-                "tooltip": "Boxcar filtering is applied."
+                "tooltip": "Boxcar filtering is applied"
               },
               "gammaMap": {
                 "label": "Gamma Map",
-                "tooltip": "Gamma Map filtering is applied."
+                "tooltip": "Gamma Map filtering is applied"
               },
               "lee": {
                 "label": "Lee",
-                "tooltip": "Lee filtering is applied."
+                "tooltip": "Lee filtering is applied"
               },
               "refinedLee": {
                 "label": "Refined Lee",
@@ -4362,11 +4557,11 @@
               },
               "leeSigma": {
                 "label": "Lee Sigma",
-                "tooltip": "Lee Sigma filtering is applied."
+                "tooltip": "Lee Sigma filtering is applied"
               },
               "snic": {
                 "label": "SNIC",
-                "tooltip": "Simple Non-Iterative Clustering is used to filter out speckle."
+                "tooltip": "Simple Non-Iterative Clustering is used to filter out speckle"
               }
             },
             "spatialSpeckleFilterOptions": {
@@ -4389,11 +4584,11 @@
               },
               "strongScattererValue1": {
                 "label": "VV threshold",
-                "tooltip": "The threshold to consider VV a strong scatterer when performing Lee-Sigma spatial speckle filtering."
+                "tooltip": "The threshold to consider VV a strong scatterer when performing Lee-Sigma spatial speckle filtering"
               },
               "strongScattererValue2": {
                 "label": "VH threshold",
-                "tooltip": "The threshold to consider VH a strong scatterer when performing Lee-Sigma spatial speckle filtering."
+                "tooltip": "The threshold to consider VH a strong scatterer when performing Lee-Sigma spatial speckle filtering"
               },
               "snicSize": {
                 "label": "Seed spacing",
@@ -4417,15 +4612,15 @@
               "label": "Multitemporal speckle filter",
               "none": {
                 "label": "None",
-                "tooltip": "Don't apply any multitemporal speckle filter."
+                "tooltip": "Don't apply any multitemporal speckle filter"
               },
               "quegan": {
                 "label": "Quegan",
-                "tooltip": "Apply Quegan multi-temporal filter."
+                "tooltip": "Apply Quegan multi-temporal filter"
               },
               "rabasar": {
                 "label": "RABASAR",
-                "tooltip": "Apply RABASAR multi-temporal filter."
+                "tooltip": "Apply RABASAR multi-temporal filter"
               }
             },
             "minObservations": {
@@ -4600,7 +4795,7 @@
             }
           },
           "title": "BAYTS alert options",
-          "tooltip": "Configure algorithm parameters."
+          "tooltip": "Configure algorithm parameters"
         },
         "preprocess": {
           "button": "PRC",
@@ -4669,26 +4864,26 @@
             "geometricCorrection": {
               "ellipsoid": {
                 "label": "Ellipsoid",
-                "tooltip": "Ellipsoid correction (gamma0 correction) is applied."
+                "tooltip": "Ellipsoid correction (gamma0 correction) is applied"
               },
               "label": "Geometric correction",
               "none": {
                 "label": "None",
-                "tooltip": "No geometric correction is applied."
+                "tooltip": "No geometric correction is applied"
               },
               "terrain": {
                 "label": "Terrain",
-                "tooltip": "Terrain correction is applied."
+                "tooltip": "Terrain correction is applied"
               }
             },
             "orbits": {
               "ascending": {
                 "label": "Ascending",
-                "tooltip": "Include scenes from ascending orbits."
+                "tooltip": "Include scenes from ascending orbits"
               },
               "descending": {
                 "label": "Descending",
-                "tooltip": "Include scenes from descending orbits."
+                "tooltip": "Include scenes from descending orbits"
               },
               "label": "Orbits",
               "required": "Select at least one orbit."
@@ -4696,27 +4891,27 @@
             "outlierRemoval": {
               "aggressive": {
                 "label": "Aggressive",
-                "tooltip": "Remove more outliers."
+                "tooltip": "Remove more outliers"
               },
               "label": "Outlier removal",
               "moderate": {
                 "label": "Moderate",
-                "tooltip": "Remove outliers."
+                "tooltip": "Remove outliers"
               },
               "none": {
                 "label": "None",
-                "tooltip": "Don't remove outliers."
+                "tooltip": "Don't remove outliers"
               }
             },
             "mask": {
               "label": "Border noise correction",
               "sides": {
                 "label": "Sides",
-                "tooltip": "Mask sides of slices."
+                "tooltip": "Mask sides of slices"
               },
               "firstLast": {
                 "label": "First/Last",
-                "tooltip": "Mask the beginning of the first slice and the end of the last slice."
+                "tooltip": "Mask the beginning of the first slice and the end of the last slice"
               }
             },
             "maskOptions": {
@@ -4732,19 +4927,19 @@
               "label": "Spatial speckle filter",
               "none": {
                 "label": "None",
-                "tooltip": "Don't apply any speckle filter."
+                "tooltip": "Don't apply any speckle filter"
               },
               "boxcar": {
                 "label": "Boxcar",
-                "tooltip": "Boxcar filtering is applied."
+                "tooltip": "Boxcar filtering is applied"
               },
               "gammaMap": {
                 "label": "Gamma Map",
-                "tooltip": "Gamma Map filtering is applied."
+                "tooltip": "Gamma Map filtering is applied"
               },
               "lee": {
                 "label": "Lee",
-                "tooltip": "Lee filtering is applied."
+                "tooltip": "Lee filtering is applied"
               },
               "refinedLee": {
                 "label": "Refined Lee",
@@ -4752,11 +4947,11 @@
               },
               "leeSigma": {
                 "label": "Lee Sigma",
-                "tooltip": "Lee Sigma filtering is applied."
+                "tooltip": "Lee Sigma filtering is applied"
               },
               "snic": {
                 "label": "SNIC",
-                "tooltip": "Simple Non-Iterative Clustering is used to filter out speckle."
+                "tooltip": "Simple Non-Iterative Clustering is used to filter out speckle"
               }
             },
             "spatialSpeckleFilterOptions": {
@@ -4779,11 +4974,11 @@
               },
               "strongScattererValue1": {
                 "label": "VV threshold",
-                "tooltip": "The threshold to consider VV a strong scatterer when performing Lee-Sigma spatial speckle filtering."
+                "tooltip": "The threshold to consider VV a strong scatterer when performing Lee-Sigma spatial speckle filtering"
               },
               "strongScattererValue2": {
                 "label": "VH threshold",
-                "tooltip": "The threshold to consider VH a strong scatterer when performing Lee-Sigma spatial speckle filtering."
+                "tooltip": "The threshold to consider VH a strong scatterer when performing Lee-Sigma spatial speckle filtering"
               },
               "snicSize": {
                 "label": "Seed spacing",
@@ -4807,15 +5002,15 @@
               "label": "Multitemporal speckle filter",
               "none": {
                 "label": "None",
-                "tooltip": "Don't apply any multitemporal speckle filter."
+                "tooltip": "Don't apply any multitemporal speckle filter"
               },
               "quegan": {
                 "label": "Quegan",
-                "tooltip": "Apply Quegan multi-temporal filter."
+                "tooltip": "Apply Quegan multi-temporal filter"
               },
               "rabasar": {
                 "label": "RABASAR",
-                "tooltip": "Apply RABASAR multi-temporal filter."
+                "tooltip": "Apply RABASAR multi-temporal filter"
               }
             },
             "minObservations": {
@@ -4865,7 +5060,7 @@
             "classification": {
               "label": "Classification",
               "placeholder": "Select a classification...",
-              "tooltip": "(Optional) Select a classification recipe and apply the classifier to every acquisition in the time-series."
+              "tooltip": "(Optional) Select a classification recipe and apply the classifier to every acquisition in the time-series"
             },
             "band": {
               "label": "Analysis band"
@@ -4970,7 +5165,7 @@
       "remove": {
         "tooltip": "Remove project",
         "title": "Remove project",
-        "confirm": "All recipes belonging to this project will be removed as well.",
+        "confirm": "All recipes belonging to this project will be removed as well",
         "error": "Cannot remove project"
       },
       "update": {
@@ -5063,13 +5258,13 @@
         "assetId": {
           "label": "Asset ID",
           "placeholder": "Enter Asset ID...",
-          "tooltip": "Asset ID to export to."
+          "tooltip": "Asset ID to export to"
         },
         "assetType": {
           "label": "Asset type",
           "Image": {
             "label": "Image",
-            "tooltip": "Export recipe as a single image asset."
+            "tooltip": "Export recipe as a single image asset"
           },
           "ImageCollection": {
             "label": "Image collection",
@@ -5111,7 +5306,7 @@
           "label": "Additional outputs",
           "SITS": {
             "label": "SITS files",
-            "tooltip": "Adds per-date VRT files for the SITS R package."
+            "tooltip": "Adds per-date VRT files for the SITS R package"
           }
         },
         "scale": {
@@ -5150,7 +5345,7 @@
         "workspacePath": {
           "label": "Workspace path",
           "placeholder": "Enter workspace path...",
-          "tooltip": "Relative path in your workspace home directory where the image should be retrieved to."
+          "tooltip": "Relative path in your workspace home directory where the image should be retrieved to"
         },
         "filenamePrefix": {
           "label": "Filename prefix",
@@ -5208,14 +5403,14 @@
               "label": "End date",
               "malformed": "Invalid date",
               "required": "Date is required",
-              "tooltip": "The last date of the time-series, exclusive."
+              "tooltip": "The last date of the time-series, exclusive"
             },
             "startDate": {
               "beforeEnd": "Must be before end",
               "label": "Start date",
               "malformed": "Invalid date",
               "required": "Date is required",
-              "tooltip": "The first date of the time-series, inclusive."
+              "tooltip": "The first date of the time-series, inclusive"
             }
           },
           "title": "Dates",
@@ -5233,7 +5428,7 @@
             "classification": {
               "label": "Classification",
               "placeholder": "Select a classification...",
-              "tooltip": "(Optional) Select a classification recipe and apply the classifier to every acquisition in the time-series."
+              "tooltip": "(Optional) Select a classification recipe and apply the classifier to every acquisition in the time-series"
             },
             "dataSets": {
               "optical": {
@@ -5333,7 +5528,8 @@
           "tooltip": "Select image source and index",
           "form": {
             "dataSets": {
-              "label": "Data sets"
+              "label": "Data sets",
+              "required": "Select at least one data set"
             },
             "cloudPercentageThreshold": {
               "label": "Max cloud cover %",
@@ -5342,7 +5538,11 @@
             },
             "index": {
               "label": "Index",
-              "tooltip": "The spectral index to fit segments to. Vegetation/disturbance indexes (e.g. NBR, NDVI) are typical choices."
+              "tooltip": "The spectral index to fit segments to. Vegetation/disturbance indexes (e.g. NBR, NDVI) are typical choices.",
+              "required": "Select an index",
+              "missingInputs": "{index} requires the {bands} {count, plural, one {band} other {bands}}, which {dataSets} {dataSetCount, plural, one {does} other {do}} not provide. Choose another index or data sets that provide {count, plural, one {it} other {them}}.",
+              "removeDataSets": "{index} requires the {bands} {count, plural, one {band} other {bands}}, which {dataSets} {dataSetCount, plural, one {does} other {do}} not provide. Remove {removable}, or choose another index.",
+              "unsupported": "The selected data sets don't provide {index}. Choose another index."
             }
           }
         },
@@ -5439,6 +5639,30 @@
       }
     },
     "samplingDesign": {
+      "sectionStatus": {
+        "stratification": {
+          "UNCONFIGURED": "Select the stratification source and band, or skip stratification.",
+          "STALE": "The stratum areas were calculated from inputs that have since changed. Open Stratification to update them.",
+          "UNKNOWN": "These stratum areas were saved without calculation evidence. Open Stratification to calculate them once.",
+          "UNVERSIONED": "A source the stratification reads cannot report replacement, so these areas cannot be confirmed current. Select a source with supported replacement evidence."
+        },
+        "proportions": {
+          "UNCONFIGURED": "Anticipate a proportion for every stratum, or skip proportions.",
+          "REQUIRES_UPDATE": "The strata changed since these proportions were anticipated. Open Proportions to update them.",
+          "STALE": "The anticipated proportions were calculated over a stratification, AOI or probability source that has since changed. Open Proportions to update them.",
+          "UNKNOWN": "These anticipated proportions were saved without evidence of what they were calculated from. Open Proportions to calculate them once.",
+          "UNVERSIONED": "A source of the stratification, AOI or probability image cannot report replacement, so these proportions cannot be confirmed current. Select a source with supported replacement evidence."
+        },
+        "sampleAllocation": {
+          "UNCONFIGURED": "Allocate the samples to the strata.",
+          "REQUIRES_UPDATE": "What this allocation was calculated from has changed. Open Sample allocation to update it.",
+          "UNREVIEWED": "This allocation was saved before allocations recorded what they were reviewed for. Open Sample allocation, check it and apply it once.",
+          "UNTRUSTED": "This allocation was last applied by an earlier version of SEPAL. Open Sample allocation, check it and apply it once."
+        },
+        "sampleArrangement": {
+          "REQUIRES_UPDATE": "This arrangement needs to be updated. Open Sample arrangement and apply it."
+        }
+      },
       "bands": {},
       "create": "Sampling design",
       "description": "Plan and export random or systematic sample locations, with optional stratification.",
@@ -5449,7 +5673,13 @@
       },
       "retrieve": {
         "invalid": "The sampling design is incomplete and cannot be retrieved.",
+        "freshness.title": "The sampling design is not current",
+        "evidence.SOURCE_PENDING": "Checking that the stratification and AOI are unchanged…",
+        "evidence.SOURCE_UNAVAILABLE": "Could not check that the stratification and AOI are unchanged. Try again later.",
+        "evidence.SOURCE_UNCHECKED": "The stratification and AOI have not been checked yet.",
+        "evidence.SOURCE_EXPIRED": "The check of the stratification and AOI is out of date.",
         "invalid.requiresUpdate": "One or more sampling design sections need to be updated. Open the highlighted section and apply or recompute it before retrieving.",
+        "invalid.reviewRequired": "The sample allocation has not been reviewed for this design as it is now. Open Sample allocation, check it and apply it before retrieving.",
         "invalid.noStrata": "No strata have been computed. Open Stratification and compute the strata.",
         "invalid.strataAreaMissing": "A stratum is missing its area. Recompute the strata in Stratification.",
         "invalid.proportionsRequired": "The chosen allocation needs anticipated proportions. Provide them, or use a fixed sample size with Equal, Proportional, or Balanced allocation.",
@@ -5478,7 +5708,7 @@
             },
             "skip": {
               "label": "Unstratified",
-              "tooltip": "Use an unstratified sampling design.",
+              "tooltip": "Use an unstratified sampling design",
               "message": "An unstratified design treats the eligible area within the area of interest as one stratum. It is simpler, but it cannot assign samples separately among map classes. A useful stratification may reduce sampling error, although the gain is not guaranteed."
             },
             "type": {
@@ -5523,6 +5753,13 @@
               "label": "CRS",
               "tooltip": "Coordinate system the stratification classes are interpreted in, and used to calculate stratum areas and anticipated proportions. Leave it empty to use the selected band's own CRS, shown as the placeholder. Sample placement uses the Sample Arrangement CRS."
             },
+            "result": {
+              "checking": "Checking the stratification and AOI…",
+              "superseded": "The inputs changed while the areas were calculated.",
+              "STALE": "These areas no longer match their inputs.",
+              "UNKNOWN": "These areas were saved without evidence of what they were calculated from.",
+              "UNVERSIONED": "A source the stratification reads cannot report replacement, so these areas cannot be confirmed current. Select a source with supported replacement evidence."
+            },
             "hexButton": {
               "label": "HEX",
               "tooltip": "Toggle display of stratum color hex codes"
@@ -5532,6 +5769,13 @@
               "required": "Strata must be computed before continuing.",
               "select": "Select stratification and band.",
               "loading": "Calculating strata weights...",
+              "updating": {
+                "STALE": "Recalculating after input changes…",
+                "UNKNOWN": "Updating strata weights…"
+              },
+              "updatingReason": {
+                "UNKNOWN": "They were saved without a record of what they were calculated from."
+              },
               "noData": "No strata found in your AOI.",
               "error": {
                 "eeOnline": "The strata calculation failed in Earth Engine: {error} You can retry directly, or use Queued for larger calculations.",
@@ -5559,35 +5803,42 @@
           },
           "unstratified": "Area of interest",
           "title": "Stratification",
-          "tooltip": "Choose whether to stratify the design and, if so, select the map that defines the strata."
+          "tooltip": "Choose whether to stratify the design and, if so, select the map that defines the strata"
         },
         "proportions": {
           "button": "PRO",
           "form": {
             "skip": {
               "label": "No proportions",
-              "tooltip": "Do not use anticipated proportions.",
+              "tooltip": "Do not use anticipated proportions",
               "message": "Creating a sampling design without anticipated proportions. Optimal and Power allocation will not be available, and SEPAL cannot estimate precision for a target reporting category."
             },
             "manual": {
               "label": "Manual",
-              "tooltip": "Manually enter the anticipated target-category proportion in each stratum."
+              "tooltip": "Manually enter the anticipated target-category proportion in each stratum"
             },
             "percentage": {
               "label": "%",
               "tooltip": "Off: probability values are fractions from 0 to 1. On: values are percentages from 0 to 100."
             },
             "calculating": "Calculating anticipated proportions…",
+            "updating": {
+              "STALE": "Recalculating after input changes…",
+              "UNKNOWN": "Updating anticipated proportions…"
+            },
+            "updatingReason": {
+              "UNKNOWN": "They were saved without a record of what they were calculated from."
+            },
             "selectImageAndBand": "Select an image and band to calculate anticipated proportions.",
             "anticipationStrategy": {
               "label": "How to anticipate proportions",
               "MANUAL": {
                 "label": "Manual",
-                "tooltip": "Manually enter the anticipated proportion of the one target reporting category used to plan the design."
+                "tooltip": "Manually enter the anticipated proportion of the one target reporting category used to plan the design"
               },
               "PROBABILITY": {
                 "label": "Probability image",
-                "tooltip": "Use a probability band for the target reporting category, such as a Tree % band from a SEPAL classification."
+                "tooltip": "Use a probability band for the target reporting category, such as a Tree % band from a SEPAL classification"
               },
               "CATEGORICAL": {
                 "label": "Categorical image",
@@ -5597,17 +5848,17 @@
             "image": {
               "label": "Image",
               "placeholder": "Select an image...",
-              "tooltip": "Select the image used to anticipate the target reporting category."
+              "tooltip": "Select the image used to anticipate the target reporting category"
             },
             "type": {
               "label": "Type",
               "ASSET": {
                 "label": "Asset",
-                "tooltip": "Use an Earth Engine asset to anticipate the target reporting category."
+                "tooltip": "Use an Earth Engine asset to anticipate the target reporting category"
               },
               "RECIPE": {
                 "label": "Recipe",
-                "tooltip": "Use a SEPAL recipe output to anticipate the target reporting category."
+                "tooltip": "Use a SEPAL recipe output to anticipate the target reporting category"
               },
               "required": "You must select an image type"
             },
@@ -5624,7 +5875,7 @@
             "band": {
               "label": "Band",
               "placeholder": "Select a band...",
-              "tooltip": "Select the probability or categorical band used to anticipate the target reporting category.",
+              "tooltip": "Select the probability or categorical band used to anticipate the target reporting category",
               "required": "You must select a band"
             },
             "targetClass": {
@@ -5647,6 +5898,14 @@
               "placeholder": "Using value calculated from image",
               "tooltip": "Manually override the calculated overall proportion with a custom target value. Individual stratum proportions will be adjusted to match this target, but no single stratum can exceed 100%.",
               "suffix": "%"
+            },
+            "result": {
+              "checking": "Checking the stratification, AOI and probability source…",
+              "superseded": "The stratification, AOI or probability source changed while the proportions were calculated.",
+              "held": "Proportions are calculated once the stratum areas are current.",
+              "STALE": "These proportions were calculated over a stratification, AOI or probability source that has since changed.",
+              "UNKNOWN": "These proportions were saved without evidence of what they were calculated from.",
+              "UNVERSIONED": "A source of the stratification, AOI or probability image cannot report replacement, so these proportions cannot be confirmed current. Select a source with supported replacement evidence."
             },
             "strataProportion": {
               "label": "Anticipated proportion per stratum",
@@ -5693,11 +5952,11 @@
             "estimateSampleSize": {
               "false": {
                 "label": "Samples",
-                "tooltip": "Enter a fixed total sample size and calculate the resulting margin of error."
+                "tooltip": "Enter a fixed total sample size and calculate the resulting margin of error"
               },
               "true": {
                 "label": "Error",
-                "tooltip": "Enter a target margin of error and calculate the total sample size needed."
+                "tooltip": "Enter a target margin of error and calculate the total sample size needed"
               }
             },
             "confidenceLevel": {
@@ -5712,13 +5971,13 @@
               "label": "Total sample size",
               "placeholder": "Sample size",
               "required": "You must specify the sample size",
-              "tooltip": "Total number of sample locations requested.",
+              "tooltip": "Total number of sample locations requested",
               "notEnough": "The total sample size is too small to give every stratum its required minimum. Increase the total or lower Min samples/stratum."
             },
             "marginOfError": {
               "label": "Target margin of error",
               "placeholder": "Margin of error...",
-              "tooltip": "The target margin of error used to calculate the sample size, relative to the anticipated overall target-category proportion."
+              "tooltip": "The target margin of error used to calculate the sample size, relative to the anticipated overall target-category proportion"
             },
             "minSamplesPerStratum": {
               "label": "Min samples/stratum",
@@ -5742,7 +6001,7 @@
               },
               "OPTIMAL": {
                 "label": "Optimal",
-                "tooltip": "Allocate using mapped stratum area and anticipated target-category variability, aiming to minimize planned uncertainty for a fixed total sample size."
+                "tooltip": "Allocate using mapped stratum area and anticipated target-category variability, aiming to minimize planned uncertainty for a fixed total sample size"
               },
               "POWER": {
                 "label": "Power",
@@ -5750,7 +6009,7 @@
               },
               "BALANCED": {
                 "label": "Balanced",
-                "tooltip": "Use the midpoint between Equal and Proportional allocation."
+                "tooltip": "Use the midpoint between Equal and Proportional allocation"
               }
             },
             "powerTuningConstant": {
@@ -5765,27 +6024,27 @@
               "table": {
                 "relativeMarginOfError": "Relative margin of error",
                 "samples": "Sample size",
-                "samplesTooltip": "Number of samples allocated to this stratum.",
+                "samplesTooltip": "Number of samples allocated to this stratum",
                 "overall": "Overall"
               }
             }
           },
           "title": "Sample Allocation",
-          "tooltip": "Set a fixed total sample size or a target margin of error and, when stratified, choose how samples are allocated."
+          "tooltip": "Set a fixed total sample size or a target margin of error and, when stratified, choose how samples are allocated"
         },
         "sampleArrangement": {
           "button": "ARR",
           "form": {
             "arrangementStrategy": {
               "label": "Arrangement strategy",
-              "tooltip": "Choose how sample locations are placed.",
+              "tooltip": "Choose how sample locations are placed",
               "RANDOM": {
                 "label": "Random",
                 "tooltip": "Select locations randomly. With stratification, select usable pixels within each stratum; without stratification, draw points directly within the area of interest."
               },
               "SYSTEMATIC": {
                 "label": "Systematic",
-                "tooltip": "Place sample locations on a regularly spaced grid for broad spatial coverage."
+                "tooltip": "Place sample locations on a regularly spaced grid for broad spatial coverage"
               }
             },
             "sampleSizeStrategy": {
@@ -5797,7 +6056,7 @@
               },
               "CLOSEST": {
                 "label": "Closest",
-                "tooltip": "Choose the available grid level nearest the requested count, which may be below it, while still meeting the minimum per stratum."
+                "tooltip": "Choose the available grid level nearest the requested count, which may be below it, while still meeting the minimum per stratum"
               },
               "EXACT": {
                 "label": "Exact",
@@ -5831,12 +6090,12 @@
             "seed": {
               "label": "Seed",
               "placeholder": "Seed...",
-              "tooltip": "Use the same seed and settings to reproduce the same random choice or randomized grid start.",
+              "tooltip": "Use the same seed and settings to reproduce the same random choice or randomized grid start",
               "invalid": "Enter a whole number from 1 to 9007199254740991."
             }
           },
           "title": "Sample Arrangement",
-          "tooltip": "Choose how sample locations are placed."
+          "tooltip": "Choose how sample locations are placed"
         },
         "retrieve": {
           "form": {
@@ -5925,12 +6184,33 @@
         "passAbsentNoAlternative": "The reference has no usable statistics for the {absent} orbit {count, plural, one {pass} other {passes}} monitored."
       },
       "classifierInputs": {
-        "classification": "No collection this recipe can use provides the bands this classification reads: {missing}. Choose another classification, or none.",
-        "dataSets": "The selected data sets don't provide the bands this classification reads: {missing}. Choose data sets that do, or another classification."
+        "classification": "The selected data sets don't provide the bands this classification reads: {missing}. No data sets you can currently choose provide all these bands with the current processing. Choose another classification, or none.",
+        "dataSets": "The selected data sets don't provide the bands this classification reads: {missing}. Choose only data sets from {alternatives}, or another classification, or none.",
+        "reflectance": {
+          "SR": "Without SR, the selected data sets don't provide the bands this classification reads: {missing}. Turn on SR in PRC, or choose another classification, or none.",
+          "TOA": "With SR, the selected data sets don't provide the bands this classification reads: {missing}. Turn off SR in PRC, or choose another classification, or none."
+        },
+        "reflectanceDataSets": {
+          "SR": "The selected data sets don't provide the bands this classification reads: {missing}. Turn on SR in PRC and choose only data sets from {alternatives}, or choose another classification, or none.",
+          "TOA": "The selected data sets don't provide the bands this classification reads: {missing}. Turn off SR in PRC and choose only data sets from {alternatives}, or choose another classification, or none."
+        },
+        "unavailable": "The selected data sets don't provide the bands this classification reads: {missing}. Those that do ({unavailable}) have no imagery for {period}. Choose another classification, or none."
+      },
+      "dataSets": {
+        "noPeriodOverlap": "None of the selected data sets covers any part of {period}. Select one that does, or change the dates.",
+        "noWindowOverlap": "None of the selected data sets covers any part of {windows}. Select one that does, or change the dates.",
+        "imagery": {
+          "from": "Imagery from {from}.",
+          "range": "Imagery for {period}."
+        }
+      },
+      "collectionBands": {
+        "band": "The selected data sets, as PRC processes them, don't provide {bands}. Choose another band, or change the data sets or PRC.",
+        "breakpointBands": "The selected data sets, as PRC processes them, don't provide {count, plural, one {breakpoint band {bands}} other {breakpoint bands {bands}}}. Choose other breakpoint bands, or change the data sets or PRC."
       },
       "classifiedOutputs": {
-        "band": "The selected classification's classifier can't provide {unsupported}. Choose another band, or another classification.",
-        "breakpointBands": "The selected classification's classifier can't provide {unsupported}. Choose other breakpoint bands, or another classification."
+        "band": "The selected classification does not provide {unsupported}. Choose another band, or another classification.",
+        "breakpointBands": "The selected classification does not provide {unsupported}. Choose other breakpoint bands, or another classification."
       },
       "segments": {
         "incompatible": "Asset {asset} does not have the CCDC segment layout alert detection reads: {problems}.",
@@ -5964,35 +6244,43 @@
     "dataSets": {
       "LANDSAT_7": {
         "label": "L7",
-        "tooltip": "Landsat 7"
+        "tooltip": "Landsat 7",
+        "name": "Landsat 7"
       },
       "LANDSAT_7_T2": {
         "label": "L7 T2",
-        "tooltip": "Landsat 7 Tier 2"
+        "tooltip": "Landsat 7 Tier 2",
+        "name": "Landsat 7 Tier 2"
       },
       "LANDSAT_8": {
         "label": "L8",
-        "tooltip": "Landsat 8"
+        "tooltip": "Landsat 8",
+        "name": "Landsat 8"
       },
       "LANDSAT_8_T2": {
         "label": "L8 T2",
-        "tooltip": "Landsat 8 Tier 2"
+        "tooltip": "Landsat 8 Tier 2",
+        "name": "Landsat 8 Tier 2"
       },
       "LANDSAT_9": {
         "label": "L9",
-        "tooltip": "Landsat 9"
+        "tooltip": "Landsat 9",
+        "name": "Landsat 9"
       },
       "LANDSAT_9_T2": {
         "label": "L9 T2",
-        "tooltip": "Landsat 9 Tier 2"
+        "tooltip": "Landsat 9 Tier 2",
+        "name": "Landsat 9 Tier 2"
       },
       "LANDSAT_TM": {
         "label": "L4-5",
-        "tooltip": "Landsat 4-5"
+        "tooltip": "Landsat 4-5",
+        "name": "Landsat 4-5"
       },
       "LANDSAT_TM_T2": {
         "label": "L4-5 T2",
-        "tooltip": "Landsat 4-5 Tier 2"
+        "tooltip": "Landsat 4-5 Tier 2",
+        "name": "Landsat 4-5 Tier 2"
       },
       "SENTINEL_1": {
         "label": "S1",
@@ -6000,7 +6288,8 @@
       },
       "SENTINEL_2": {
         "label": "S2",
-        "tooltip": "Sentinel 2 A+B"
+        "tooltip": "Sentinel 2 A+B",
+        "name": "Sentinel-2"
       }
     },
     "optical": {
@@ -6104,6 +6393,7 @@
         "BAYTS_HISTORICAL": "BAYTS Historical",
         "BAYTS_ALERTS": "BAYTS Alerts",
         "PYEO_ALERTS": "PyEO Alerts",
+        "DIAS": "DIAS",
         "CLASSIFICATION": "Classification",
         "UNSUPERVISED_CLASSIFICATION": "Unsupervised Classification",
         "REGRESSION": "Regression",
@@ -6150,6 +6440,18 @@
       }
     },
     "samplingDesign": {
+      "freshness": {
+        "stratification": {
+          "STALE": "The stratum areas no longer match their inputs. Open the design, recalculate them and retrieve again.",
+          "UNKNOWN": "The stratum areas were saved without calculation evidence. Reload the page, recalculate them and retrieve again.",
+          "UNVERSIONED": "A stratification source cannot report replacement. Select a source with supported replacement evidence."
+        },
+        "proportions": {
+          "STALE": "The anticipated proportions no longer match their stratification, AOI or probability source. Open the design, recalculate them and retrieve again.",
+          "UNKNOWN": "The anticipated proportions were saved without evidence of what they were calculated from. Reload the page, recalculate them and retrieve again.",
+          "UNVERSIONED": "A source of the stratification, AOI or probability image cannot report replacement. Select a source with supported replacement evidence."
+        }
+      },
       "progress": {
         "prepare": "Preparing samples"
       },
@@ -6178,6 +6480,11 @@
           "minDistanceBelowGrid": "Minimum distance is {value} m, but the current stratification grid uses {pixelSize} m pixels and requires at least {minimum} m. Enter {minimum} m or more, or leave the field empty to use {minimum} m automatically.",
           "invalidMinDistance": "The minimum distance is not a number. Provide a distance in metres, or leave it unset to use the smallest distance the sampling grid allows."
         }
+      },
+      "allocationReview": {
+        "UNREVIEWED": "The sample allocation was saved without a record of what it was reviewed for. Open the design, review Sample Allocation, apply it and retrieve again.",
+        "UNTRUSTED": "The sample allocation was last applied by an earlier version of SEPAL. Open the design, review Sample Allocation, apply it and retrieve again.",
+        "INPUTS_CHANGED": "The strata, proportions or settings the sample allocation reads changed since it was reviewed. Open the design, review Sample Allocation, apply it and retrieve again."
       },
       "preflight": {
         "invalidMinimum": "Minimum samples per stratum is {value}. It must be a whole number of at least {floor}.",
@@ -6318,6 +6625,10 @@
       "title": "Google account"
     },
     "report": {
+      "costsCovered1": "Please note all costs shown as spending are covered by SEPAL.",
+      "costsCovered2": "Users are never charged.",
+      "globalSessions": "Global sessions",
+      "globalUsage": "Global usage",
       "resources": {
         "info": "Shows your monthly instance and storage budgets, and the storage space in use.",
         "max": "Max",
@@ -6335,6 +6646,7 @@
         "hourlyCost": "Hourly cost",
         "instanceDescription": "Instance description",
         "instanceType": "Instance type",
+        "loadError": "Could not load the sessions.",
         "noSessions": "No active sessions",
         "time": "Date/time started",
         "title": "Sessions"
@@ -6488,7 +6800,7 @@
         },
         "monthlyLimits": {
           "label": "Limits",
-          "tooltip": "Maximum monthly spending (US$/month) for instances and storage, and maximum disk space (GB) allocated for storage."
+          "tooltip": "Maximum monthly spending (US$/month) for instances and storage, and maximum disk space (GB) allocated for storage"
         },
         "budgetUpdateRequest": {
           "label": "Budget update request"
@@ -6507,13 +6819,16 @@
         },
         "usage": {
           "label": "Computing resource usage",
-          "avgMax": "{metric} (avg/max)",
+          "avgMaxValue": "avg {avg}%, max {max}%",
           "cost": "Cost",
           "hours": "Hours",
           "instanceType": "Instance type",
+          "meterExample": "CPU, RAM and GPU show the average using a solid bar, and the maximum with a tick.",
+          "meterExampleValues": "Example, {avg}% average, {max}% max:",
           "month": "Month",
           "network": "Network",
           "noData": "No usage recorded",
+          "notAvailable": "Not available",
           "error": "Could not load usage data"
         },
         "username": {
@@ -6529,7 +6844,7 @@
       },
       "resetPassword": {
         "label": "Reset",
-        "tooltip": "Send a password reset email to the user.",
+        "tooltip": "Send a password reset email to the user",
         "message": "The user will receive an email for setting a new password. Until that, the current password will still be valid."
       },
       "lock": {
@@ -6574,10 +6889,10 @@
       "stop": {
         "error": "Could not stop session.",
         "label": "Stop",
-        "message": "You are stopping session {name}.",
+        "message": "You are stopping session {name}",
         "messageWithRunning": "You are stopping session {name}.|The following are running on it and will be closed.",
         "success": "Session stopped.",
-        "tooltip": "Stop session (cannot be resumed)."
+        "tooltip": "Stop session (cannot be resumed)"
       },
       "expiry": {
         "currentlyRunning": "Currently running:",
@@ -6586,7 +6901,7 @@
         "extendUnknown": "Keep it running",
         "idle": "{instance} has not been used for a while and will be stopped to avoid unnecessary cost.",
         "idleClosed": "{instance} had not been used for a while and was stopped to avoid unnecessary cost.",
-        "instance": "Session {name} ({type})",
+        "instance": "Session {name}",
         "instanceUnnamed": "One of your sessions",
         "runningClosed": "{instance} had not been used for a while and was stopped to avoid unnecessary cost, closing:",
         "terminate": "Terminate now"
@@ -6605,7 +6920,7 @@
       "update": {
         "error": "Could not update session.",
         "success": "Session has been updated.",
-        "tooltip": "Edit session."
+        "tooltip": "Edit session"
       },
       "sshLogin": {
         "tooltip": "Copy SSH login: {login}"
@@ -6742,11 +7057,11 @@
       "validating": "Validating asset destination...",
       "replace": {
         "label": "Replace",
-        "tooltip": "Replace previous asset with this one."
+        "tooltip": "Replace previous asset with this one"
       },
       "resume": {
         "label": "Resume",
-        "tooltip": "Keep existing images in the collection and only export missing ones."
+        "tooltip": "Keep existing images in the collection and only export missing ones"
       },
       "strategy": {
         "label": "Strategy"
@@ -6806,6 +7121,10 @@
     "confirm": {
       "title": "Confirmation required",
       "label": "Confirm"
+    },
+    "datePicker": {
+      "yearStart": "Year start",
+      "rangeInfo": "Please note that the start date is inclusive, but the end date is exclusive"
     },
     "error": "Error",
     "fileSelect": {

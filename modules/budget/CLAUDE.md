@@ -1,11 +1,16 @@
 # CLAUDE.md - modules/budget
 
 Event-driven budget service. Tracks
-instance + storage spending and enforces monthly budgets; owns the `budget` MySQL schema (Postgrator).
+instance + storage spending and enforces monthly budgets; owns the `budget` Postgres schema (Postgrator).
+
+Instance spending is elapsed hours × hourly rate, without rounding durations or individual costs.
+The interval runs from session creation to closure, including startup. Existing usage is recalculated
+from its saved timestamps; no billing migration is needed. Cached spending reports refresh through
+the normal event/hourly rebuild, while live budget checks calculate from usage directly.
 
 ## Database migrations
 
-`migrations/` holds the portable schema stream. `migrations/legacy-import/` holds the one-off copy from `sdms`. Startup and import cleanup are described in [docs/database-migrations.md](../../docs/database-migrations.md).
+`migrations/` holds the Postgres schema stream; see [docs/database-migrations.md](../../docs/database-migrations.md).
 
 ## Commands
 - `npm test` — Node test runner (TZ=UTC)

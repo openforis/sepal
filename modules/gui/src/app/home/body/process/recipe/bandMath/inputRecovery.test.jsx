@@ -2,18 +2,19 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {asapScheduler, NEVER, observeOn, of, Subject} from 'rxjs'
+import {asapScheduler, observeOn, of, Subject} from 'rxjs'
 import {afterEach, describe, expect, it, vi} from 'vitest'
 
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {disposeInstalledSessions, installStore, savedDraft, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
-import {deserialize, serialize} from '~/serialize'
-import {initStore} from '~/store'
 import lookStyles from '~/style/look.module.css'
 import {ActivationContext} from '~/widget/activation/activationContext'
 
-// Real input add/remove/apply and Sync over saved-model-shaped references. Source observations are synthetic;
-// readiness, section feedback and the downstream gates are the real shared reads.
+// Real input add/remove/apply, and what their commits derive, over saved-model-shaped references. Source observations
+// are synthetic; readiness, section feedback and the downstream gates are the real shared reads.
+const io = vi.hoisted(() => ({storage: null}))
 vi.mock('~/apiRegistry', () => ({default: {
     gee: {
         bands$: ({asset, recipe, includeDataTypes}) => of((asset || recipe?.id === SOURCE ? ['red', 'nir'] : ['expr', 'mean'])
@@ -24,10 +25,9 @@ vi.mock('~/apiRegistry', () => ({default: {
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))}),
         datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}})
     },
-    recipe: {save$: () => NEVER, load$: () => of(sourceRecipe()), loadAll$: () => of([])}
+    recipe: {save$: request => io.storage.save$(request), load$: id => io.storage.load$(id), loadAll$: () => of([])}
 }}))
 vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-vi.mock('~/app/home/user/userDetails', () => ({userDetailsHint: () => {}}))
 vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
 const preview = vi.hoisted(() => ({shown: null}))
 vi.mock('~/app/home/map/layer/earthEngineImageLayer', () => ({EarthEngineImageLayer: class {
@@ -43,16 +43,15 @@ const {default: bandMath} = await import('./bandMath')
 const {default: remapping} = await import('../remapping/remapping')
 const {default: stack} = await import('../stack/stack')
 const {BandMathToolbar} = await import('./panels/bandMathToolbar')
-const {Sync} = await import('./sync/sync')
 const {EventShield} = await import('~/widget/eventShield')
 const {PortalContainer, PortalContext} = await import('~/widget/portal')
 const {readImageOutput} = await import('#sepal/recipe/output/readImageOutput')
 const {recipeType} = await import('#sepal/recipe/recipeTypeRegistry')
-const {buildMapDependencyGraph} = await import('../mapDependencyGraph')
-const {requestGate} = await import('../sourceRequirements')
-const {sourceProblemsOfState} = await import('../selectedSourceStatus')
-const {retrieveAvailability} = await import('../operationAvailability')
-const {RecipeImageLayer} = await import('../recipeImageLayer')
+const {buildMapDependencyGraph} = await import('../outputs/mapDependencyGraph')
+const {requestGate} = await import('../requirements/sourceRequirements')
+const {sourceProblemsOfState} = await import('../requirements/selectedSourceStatus')
+const {retrieveAvailability} = await import('../requirements/operationAvailability')
+const {RecipeImageLayer} = await import('../map/recipeImageLayer')
 const {addRecipeImageLayer} = await import('../../recipeImageLayerRegistry')
 const {getPreSetVisualizations} = await import('../remapping/visualizations')
 const {TabContext} = await import('~/widget/tabs/tabContext')
@@ -70,6 +69,8 @@ const SOURCE = 'users/x/source'
 const OTHER = 'users/x/other'
 const IMG = 'process.panels.inputImagery.button'
 let root, container, store
+afterEach(disposeInstalledSessions)
+
 afterEach(async () => close())
 
 describe.each(['ASSET', 'RECIPE_REF'])('restoring a %s input', type => {
@@ -88,7 +89,7 @@ describe.each(['ASSET', 'RECIPE_REF'])('restoring a %s input', type => {
         await draftInput(type, SOURCE, ['red'])
         expect(calculations()).toEqual(before)
         expectAvailable(false)
-        // Observe the apply action itself, before mounted Sync can publish anything else.
+        // Observe the apply action itself.
         const applied = []
         const unsubscribe = store.subscribe(() => {
             if (images().some(image => image.id === SOURCE && image.type === type)) applied.push(model())
@@ -197,7 +198,7 @@ it('refreshes retained identity on an applied source change', async () => {
 it.each(['input', 'calculation'])('does not steal a name occupied by another %s or reconnect around it', async owner => {
     await open(fixture())
     await removeInput()
-    const saved = savedRecipe()
+    const saved = await savedRecipe()
     if (owner === 'input') saved.model.inputImagery.images[0].name = 'i1'
     else saved.model.calculations.calculations[1].name = 'i1'
     const occupied = saved.model.inputImagery.images[0]
@@ -284,7 +285,7 @@ it('retains references added by whole-image derivation before removing the input
     await click(innermost(SOURCE))
     await addBand('nir')
     await press('button.apply')
-    // Sync derived another output, but the editor's original usedBands snapshot still held only red.
+    // The commit derived another band, but the editor's original usedBands snapshot still held only red.
     expect(calculations()[0].includedBands.map(({name}) => name)).toEqual(['s_red', 's_nir'])
     const outputs = model().outputBands
     await removeInput()
@@ -329,7 +330,7 @@ const recipe = () => store.getState().process.loadedRecipes[ID]
 const model = () => recipe().model
 const images = () => model().inputImagery.images
 const calculations = () => model().calculations.calculations
-const savedRecipe = () => deserialize(serialize(recipe()))
+const savedRecipe = () => savedDraft(store, io.storage, ID)
 const shared = (target = recipe()) => readImageOutput({
     graph: buildMapDependencyGraph({recipe: target, loadedRecipes: store.getState().process.loadedRecipes}),
     declarationFor: ({type}) => recipeType(type)?.imageOutput,
@@ -363,13 +364,16 @@ async function open(saved) {
         assets: {user: [SOURCE, OTHER, 'users/x/remaining'].map(id => ({id, type: 'Image', updateTime: 'T1'})), other: []},
         dimensions: {width: 1024, height: 768}
     }
-    store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)
-    initStore(store)
+    io.storage = recipeStorage()
+    const opening = storedOpenRecipes(initialState, io.storage)
+    store = createStore((state = opening.state, action) => action.reduce ? action.reduce(state) : state)
+    installStore(store)
+    opening.openIn(store)
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
     await act(async () => root.render(<Provider store={store}><ActivationContext id='root'><SourceRuntimeProvider>
-        <Recipe id={ID}><Sync/>
+        <Recipe id={ID}>
             <TabContext id={ID} busyIn$={new Subject()}>
                 <RecipeImageLayer source={{id: 'over-layer', sourceConfig: {recipeId: 'over'}}}
                     layerConfig={{visParams: getPreSetVisualizations(downstream)[0]}} map={{}}/>
@@ -387,7 +391,7 @@ async function close() {
     container?.remove()
 }
 async function reopenSaved() {
-    const saved = savedRecipe()
+    const saved = await savedRecipe()
     await close()
     await open(saved)
 }

@@ -45,7 +45,8 @@
           state: "absent"
 
     - name: Install Lustre
-      command: amazon-linux-extras install lustre2.10 -y
+      dnf:
+        name: lustre-client
 
     - name: Create /fsx mount dir
       file:
