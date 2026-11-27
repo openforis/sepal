@@ -97,7 +97,8 @@ class _UsageStatistics extends React.Component {
                 msg={this.renderMonthBreeakdown(byInstanceType)}
                 placement='bottom'
                 delay={250}
-                styles={{root: {pointerEvents: 'none'}, body: {maxWidth: 'none'}}}>
+                allowFullWidth
+                pointerPassThrough>
                 {this.renderRow(moment.utc(month, 'YYYY-MM').format('MMM YYYY'), overall, {className: styles.month})}
             </Tooltip>
         )
