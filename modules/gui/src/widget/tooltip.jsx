@@ -37,11 +37,13 @@ class _Tooltip extends React.Component {
     }
 
     render() {
-        const {enabled = true, interactionEnabled = true, modalScope: _modalScope, tabDialogs: _tabDialogs, placement, disabled, delay, clickTrigger, hoverTrigger, focusTrigger, destroyTooltipOnHide, onVisibleChange, afterVisibleChange: _afterVisibleChange, onPopupAlign: _onPopupAlign, blurDetector: _blurDetector, children, ...otherProps} = this.props
+        const {enabled = true, interactionEnabled = true, modalScope: _modalScope, tabDialogs: _tabDialogs, placement, disabled, delay, clickTrigger, hoverTrigger, focusTrigger, allowFullWidth, pointerPassThrough, destroyTooltipOnHide, onVisibleChange, afterVisibleChange: _afterVisibleChange, onPopupAlign: _onPopupAlign, blurDetector: _blurDetector, children, ...otherProps} = this.props
         const {visible} = this.state
+        // A touch screen has no hover, so a tooltip opens on a tap there, unless its target acts on taps itself.
+        const click = clickTrigger ?? isMobile()
         const trigger = _.compact([
             focusTrigger ? 'focus' : '',
-            clickTrigger ? 'click' : '',
+            click ? 'click' : '',
             hoverTrigger && !isMobile() ? 'hover' : ''
         ])
         const msg = this.getMsg()
@@ -50,12 +52,18 @@ class _Tooltip extends React.Component {
                 <RcTooltip
                     overlay={msg}
                     placement={placement}
-                    mouseEnterDelay={clickTrigger ? 0 : delay / 1000}
+                    mouseEnterDelay={click ? 0 : delay / 1000}
                     trigger={trigger}
                     destroyTooltipOnHide={destroyTooltipOnHide}
                     onVisibleChange={onVisibleChange}
                     afterVisibleChange={this.afterVisibleChange}
                     onPopupAlign={this.onPopupAlign}
+                    styles={{
+                        // Lets the pointer reach what a hovered tooltip covers; a tapped one takes it, to be scrolled.
+                        root: pointerPassThrough && !click ? {pointerEvents: 'none'} : undefined,
+                        // The screen's edges still bound it (tooltip.css).
+                        body: allowFullWidth ? {maxWidth: 'none'} : undefined
+                    }}
                     getTooltipContainer={() => document.getElementById(DEFAULT_PORTAL_CONTAINER_ID)}
                     // Above everything, notifications (z-index 2, rendered after the portal) included.
                     zIndex={3}
@@ -135,7 +143,6 @@ export const Tooltip = compose(
     withBlurDetector(),
     withModalInteraction(),
     asFunctionalComponent({
-        clickTrigger: false,
         hoverTrigger: true,
         focusTrigger: false,
         delay: 750,
@@ -147,6 +154,7 @@ export const Tooltip = compose(
 
 Tooltip.propTypes = {
     afterVisibleChange: PropTypes.func,
+    allowFullWidth: PropTypes.any,
     bottom: PropTypes.bool,
     bottomLeft: PropTypes.bool,
     bottomRight: PropTypes.bool,
@@ -160,6 +168,7 @@ Tooltip.propTypes = {
     left: PropTypes.bool,
     msg: PropTypes.any,
     onPopupAlign: PropTypes.func,
+    pointerPassThrough: PropTypes.any,
     placement: PropTypes.oneOf(['top', 'topRight', 'right', 'bottomRight', 'bottom', 'bottomLeft', 'left', 'topLeft']),
     right: PropTypes.bool,
     top: PropTypes.bool,
