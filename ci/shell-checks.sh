@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 # pre-existing warnings in code this change does not touch.
 shellcheck -S warning modules/app-manager/sepal-app-kernel modules/app-manager/test/*.sh
 shellcheck -S error modules/app-manager/update-app.sh
-shellcheck -S warning modules/ops/script/sepal-build.sh modules/ops/script/build-and-push-images.sh modules/ops/script/module-images.sh \
+shellcheck -S warning modules/ops/script/sepal-build.sh modules/ops/script/build-and-push-images.sh \
     modules/ops/test/*.sh ci/*.sh ci/test/*.sh
 bash modules/ops/test/sepal-build.test.sh
 python3 -m unittest discover -s modules/ops/test -p '*_test.py'

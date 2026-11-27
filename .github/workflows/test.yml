@@ -142,11 +142,10 @@ jobs:
       # New code is held to warnings; update-app.sh only to errors, because it carries
       # pre-existing warnings in code this change does not touch.
       - run: shellcheck -S warning modules/app-manager/sepal-app-kernel modules/app-manager/test/*.sh
-      - run: shellcheck -S warning modules/ops/script/module-images.sh
       - run: shellcheck -S error modules/app-manager/update-app.sh
       - run: shellcheck -S warning modules/ops/script/sepal-build.sh modules/ops/test/*.sh
       - run: bash modules/ops/test/sepal-build.test.sh
       - run: python3 -m unittest discover -s modules/ops/test -p '*_test.py'
       - run: python3 -m unittest discover -s ci/test -p '*_test.py'
       - run: modules/app-manager/test/run-all.sh
-      - run: bash modules/ops/test/module-images.test.sh
+      - run: bash modules/ops/test/image-pinning.test.sh

@@ -104,27 +104,20 @@ function workspace {
     WORKSPACE=$WORK/workspace-$WORKSPACES; export WORKSPACE
     mkdir -p "$WORKSPACE/ci" "$WORKSPACE/modules/ops/script"
     cp "$REPO/ci/test-images.sh" "$REPO/ci/console.sh" "$REPO/ci/console.py" "$WORKSPACE/ci/"
-    cp "$REPO/$BUILD_SCRIPT" "$REPO/modules/ops/script/module-images.sh" "$WORKSPACE/modules/ops/script/"
-    # The shared paths module images hash
-    for path in .dockerignore lib/js/shared/content lib/js/ee/content lib/python/content; do
-        mkdir -p "$(dirname "$WORKSPACE/$path")"; echo "$path" > "$WORKSPACE/$path"
-    done
-    echo build-logs > "$WORKSPACE/.gitignore"
-    git -C "$WORKSPACE" init --quiet
+    cp "$REPO/$BUILD_SCRIPT" "$WORKSPACE/$BUILD_SCRIPT"
     for module in $(awk '$1 ~ /^(build|push|start|restart)$/ && NF == 2 {print $2}' "$REPO/$BUILD_SCRIPT" | sort -u); do
         mkdir -p "$WORKSPACE/modules/$module"
         echo "$module" > "$WORKSPACE/modules/$module/content"
         suite "$module" 'exit 0'
         printf '%s\n' "FROM $BASE AS production" "COPY modules/$module/content /content" \
             'FROM production AS test' "COPY modules/$module/test /test" 'CMD ["sh", "/test"]' \
-            'FROM production' 'ARG BUILD_NUMBER' 'ENV BUILD_NUMBER=$BUILD_NUMBER' > "$WORKSPACE/modules/$module/Dockerfile"
+            'FROM production' > "$WORKSPACE/modules/$module/Dockerfile"
         cat > "$WORKSPACE/modules/$module/docker-compose.yml" <<EOF
 services:
   $module:
     build:
       context: ../..
       dockerfile: ./modules/$module/Dockerfile
-      args: {BUILD_NUMBER: "\${BUILD_NUMBER:-}"}
     image: "\${DOCKER_REGISTRY_HOST:-localhost}/openforis/$module:\${SEPAL_VERSION:-latest}"
     command: ["sleep", "3600"]
 EOF
@@ -215,12 +208,6 @@ function suite {
 function build_postgres { docker compose --file "$WORKSPACE/modules/postgres/docker-compose.yml" build --quiet; }
 
 function helper { "$WORKSPACE/ci/test-images.sh" "$@"; }
-
-# Commits the workspace, as Jenkins builds a commit; module images hash the sources committed at HEAD
-function commit_workspace {
-    git -C "$WORKSPACE" add --all
-    git -C "$WORKSPACE" -c user.name=test -c user.email=test@example.com commit --quiet --allow-empty --message build
-}
 
 # The tests of a build of the fixture workspace: those needing no Postgres, then budget, then the record
 function run_tests {
@@ -335,7 +322,6 @@ JENKINS=(JENKINS_HOME="$WORK/jenkins" JOB_NAME=Sepal-test JOB_URL=https://jenkin
     DOCKER_REGISTRY_USERNAME=user DOCKER_REGISTRY_PASSWORD=password GIT_COMMIT=0123abc)
 # In a process group of its own, as Jenkins runs a build; $build is its ID
 function jenkins_build {
-    commit_workspace
     env "${JENKINS[@]}" setsid "$WORKSPACE/$BUILD_SCRIPT" "$@" > "$WORK/out" 2>&1 & build=$!
     wait "$build"
 }
@@ -372,21 +358,6 @@ function pushed {  # version → the pushed modules the registry serves under it
 }
 
 function built { grep -qx "$1: build\.\.\." "$WORK/out"; }
-
-function digest {  # image version → the digest the registry serves for it
-    curl --fail --silent --head --header "Accept: application/vnd.oci.image.index.v1+json" \
-        --header "Accept: application/vnd.docker.distribution.manifest.list.v2+json" \
-        --header "Accept: application/vnd.oci.image.manifest.v1+json" \
-        --header "Accept: application/vnd.docker.distribution.manifest.v2+json" \
-        "http://localhost:5000/v2/openforis/$1/manifests/$2" | tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" {print $2}'
-}
-
-function same_digests {  # version version → the pushed images both serve with one digest
-    local image
-    for image in $(awk '$1 == "push" {print $2}' "$WORKSPACE/$BUILD_SCRIPT"); do
-        [[ -n $(digest "$image" "$1") && $(digest "$image" "$1") == "$(digest "$image" "$2")" ]] && echo "$image"
-    done
-}
 
 # A docker that keeps the arguments of image builds in $WORK/builds
 mkdir "$WORK/spy"
@@ -490,11 +461,11 @@ status=0; BUILD_NUMBER=2 jenkins_build 2-test || status=$?
 check "a build with unchanged images runs no suite, pushes every image and records every suite" \
     '[[ $status == 0 && -z $(ran) && $(pushed 2-test | wc -l) == "$PUSH_COUNT" && $(recorded "$RECORD") == "$SUITES" ]]' \
     "status $status, ran: $(ran), recorded: $(recorded "$RECORD"): $(tail -3 "$WORK/out")"
-check "a build with unchanged sources builds no pushed image and pushes the same digests" \
-    '! built email && ! built postgres && ! built sandbox && built r-proxy && [[ $(same_digests 1-test 2-test | wc -l) == "$PUSH_COUNT" ]]' \
-    "same: $(same_digests 1-test 2-test | xargs)"
+check "a build from unchanged sources reports every image identical to the previous build's" \
+    'grep -qx "Identical to build 1-test: $(awk '"'"'$1 == "push" {print $2}'"'"' "$WORKSPACE/$BUILD_SCRIPT" | xargs)" "$WORK/out" \
+        && grep -qx "Changed: none" "$WORK/out"' "$(grep -E "^(Identical|Changed)" "$WORK/out")"
 check "the next build has a new live log path and removes the old path instead of reusing it" \
-    'grep -q "ws/build-logs/2/" "$WORK/out" && [[ ! -e $WORKSPACE/build-logs/1 && -f $WORKSPACE/build-logs/2/r-proxy.build.log ]]'
+    'grep -q "ws/build-logs/2/" "$WORK/out" && [[ ! -e $WORKSPACE/build-logs/1 && -f $WORKSPACE/build-logs/2/email.build.log ]]'
 
 cp "$RECORD" "$WORK/record-before"
 suite email 'echo "email assertion failed"; exit 1'
@@ -508,12 +479,12 @@ check "a failed suite shows the end of its log, after the sections, and where it
     'grep -q "^email: tests FAILED" "$WORK/out" && grep -qx "email assertion failed" "$WORK/out" \
         && grep -qx "Full log: https://jenkins.example/job/Sepal-test/ws/build-logs/1/email.tests.log" "$WORK/out" && sections_closed' "$(grep -A3 -B1 "email: tests" "$WORK/out")"
 
+echo changed >> "$WORKSPACE/modules/gateway/content"
 status=0; (unset SKIP_TESTS; jenkins_build 4-test) || status=$?
+check "a build reports the images whose sources changed since the previous build" \
+    'grep -qx "Changed: gateway" "$WORK/out"' "$(grep -E "^(Identical|Changed)" "$WORK/out")"
 check "a build skips tests by default and pushes every image" \
     '[[ $status == 0 && -z $(ran) && $(pushed 4-test | wc -l) == "$PUSH_COUNT" ]]' "status $status, ran: $(ran)"
-check "a build rebuilds only the modules whose committed sources changed since an image was pushed" \
-    'built email && ! built gateway && [[ $(same_digests 1-test 4-test | wc -l) == "$PUSH_COUNT" ]]' \
-    "same: $(same_digests 1-test 4-test | xargs)"
 check "skipping tests by default leaves the record alone" 'cmp -s "$RECORD" "$WORK/record-before"'
 
 suite email 'exit 0'
@@ -521,7 +492,6 @@ docker run --detach --publish 127.0.0.1:5001:5000 registry:3 > /dev/null
 for _ in $(seq 50); do curl --fail --silent http://localhost:5001/v2/ > /dev/null && break; sleep 0.2; done
 docker tag alpine:3 localhost:5001/openforis/logger:5-test
 docker push --quiet localhost:5001/openforis/logger:5-test > /dev/null
-commit_workspace
 status=0; env "${JENKINS[@]}" REGISTRY_API_URL=http://localhost:5001 "$WORKSPACE/$BUILD_SCRIPT" 5-test > "$WORK/out" 2>&1 \
     || status=$?
 check "a build fails when the registry serves another image under a pushed tag, and keeps the record" \
@@ -541,7 +511,6 @@ check "a build whose suites cannot be listed builds and pushes nothing and keeps
 # Once the services are up, and with progress every second
 suite budget 'sleep 300'
 # Jenkins signals the process group of a build as a whole when it aborts it
-commit_workspace
 env "${JENKINS[@]}" PROGRESS_SECONDS=1 setsid "$WORKSPACE/$BUILD_SCRIPT" 7-test > "$WORK/out" 2>&1 & build=$!
 for _ in $(seq 1500); do
     [[ -n $(docker ps --quiet --filter label=com.docker.compose.service=budget) ]] && break; sleep 0.2
@@ -596,7 +565,6 @@ check "a clean build whose r-proxy does not get ready stops and pushes nothing" 
         && cmp -s "$RECORD" "$WORK/record-before"' "status $status, pushed: $(pushed 10-weekly | xargs): $(tail -3 "$WORK/out")"
 
 # Cancelled while r-proxy gets ready
-commit_workspace
 env "${JENKINS[@]}" FIXTURE_R_PROXY_HEALTH='sleep 60' setsid "$WORKSPACE/$BUILD_SCRIPT" 11-weekly --clean > "$WORK/out" 2>&1 &
 build=$!
 for _ in $(seq 1500); do

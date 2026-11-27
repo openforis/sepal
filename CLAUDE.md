@@ -223,15 +223,15 @@ deployment resolves to before deleting old AMIs.
 When adding a new deployable module (or renaming an existing one), you MUST update
 `modules/ops/script/build-and-push-images.sh` to include `build <module>` and `push <module>`
 entries for it. This script builds and pushes all production Docker images; a module missing
-from it will not be deployed. If its Dockerfile reads anything outside `modules/<module>`, add that to
-`module_inputs` in `modules/ops/script/module-images.sh`: a build whose inputs are unchanged reuses the
-image tagged `src-<hash>` of them instead of rebuilding it, so deploys leave the module running.
+from it will not be deployed.
 
 A deployed module's compose `image:` line must use
 `${<M>_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/<m>:${SEPAL_VERSION:-latest}}` so the deploy can pin
-it by digest. Modules run by `deploy-sepal-apps.yml` or `deploy-sepal-storage.yml` must also be listed in that
-playbook's `images.py env {{ version }} …` arguments, and `deploy.yml` lists every other image its modules run
-in `images`; `modules/ops/test/module-images.test.sh` checks these.
+it by digest, and deploys leave a module whose image is unchanged running. Images must therefore build
+identically from unchanged sources: keep build numbers, commits and timestamps out of them. Modules run by
+`deploy-sepal-apps.yml` or `deploy-sepal-storage.yml` must also be listed in that playbook's
+`images.py env {{ version }} …` arguments, and `deploy.yml` lists every other image its modules run in `images`;
+`modules/ops/test/image-pinning.test.sh` checks these.
 
 Jenkins tests are temporarily skipped by default while their runtime and reliability are improved. Set
 `SKIP_TESTS=false` (clear the job's checkbox) to enable them; skipped builds leave the saved test record unchanged.

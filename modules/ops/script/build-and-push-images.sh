@@ -42,41 +42,15 @@ R_CACHES=(
 # Each operation's complete output, which Jenkins archives with the build
 export BUILD_LOGS=${WORKSPACE:?}/build-logs/${BUILD_NUMBER:-$SEPAL_VERSION}
 source "${WORKSPACE}/ci/console.sh"
-source "${WORKSPACE}/modules/ops/script/module-images.sh"
-
-# The pushed images whose sources an image in the registry was built from, by its src-<hash> tag. They are tagged
-# with this build's version in the registry instead of being rebuilt, so their digests, and the containers deploys run
-# from them, stay the same.
-declare -A REUSED=()
-# The src-<hash> tags of the images this build makes, which name them once they are pushed
-declare -A SOURCE_TAGS=()
-ACCEPT_MANIFESTS=(
-  --header 'Accept: application/vnd.oci.image.index.v1+json'
-  --header 'Accept: application/vnd.docker.distribution.manifest.list.v2+json'
-  --header 'Accept: application/vnd.oci.image.manifest.v1+json'
-  --header 'Accept: application/vnd.docker.distribution.manifest.v2+json'
-)
 
 function build {
-  local images image tag
-  mapfile -t images < <(module_images "$1")
-  if (( ${#images[@]} )); then
-    tag=src-$(cd "${WORKSPACE}" && source_hash "$1") || exit 1
-    for image in "${images[@]}"; do SOURCE_TAGS[${image}]=${tag}; done
-    if reusable "${tag}" "${images[@]}"; then
-      reuse "${tag}" "${images[@]}"
-      tests run "$1"
-      return
-    fi
-  fi
   local options=()
   if [[ -n ${CLEAN} ]]; then
     options=(--no-cache)
     [[ " ${LOCAL_BASE} " == *" $1 "* ]] || options+=(--pull)
   fi
   if [[ -n ${CLEAN} && ${SKIP_TESTS:-true} != true ]]; then
-    logged "$1" build env BUILD_NUMBER="${SEPAL_VERSION}" GIT_COMMIT="${GIT_COMMIT}" \
-      "${TESTS}" build-module "$1" "${options[@]}"
+    logged "$1" build "${TESTS}" build-module "$1" "${options[@]}"
   else
     logged "$1" build compose "$1" build "${options[@]}"
   fi
@@ -90,12 +64,14 @@ function tests {
   fi
 }
 
+# The images this build pushed, in order
+PUSHED=()
+
 function push {
-  logged "$1" push publish "$1"
+  logged "$1" push publish "$1" && PUSHED+=("$1")
 }
 
 function start {
-  [[ -z ${REUSED[$1]:-} ]] || logged "$1" pull localize "$1" || return
   logged "$1" start compose "$1" up -d
 }
 
@@ -105,8 +81,7 @@ function restart {
 
 # module arguments... → Compose for the module, from its directory
 function compose {
-  cd "${WORKSPACE}/modules/$1" && BUILD_NUMBER=${SEPAL_VERSION} GIT_COMMIT=${GIT_COMMIT} \
-    docker compose --file "${WORKSPACE}/modules/$1/docker-compose.yml" "${@:2}"
+  cd "${WORKSPACE}/modules/$1" && docker compose --file "${WORKSPACE}/modules/$1/docker-compose.yml" "${@:2}"
 }
 
 function recompose {
@@ -141,98 +116,61 @@ function empty_r_caches {
     --entrypoint find "${DOCKER_REGISTRY_HOST}/openforis/r-proxy:${SEPAL_VERSION}" "${targets[@]}" -xdev -mindepth 1 -delete
 }
 
-# A clean build rebuilds every image on the latest base images, and the next builds reuse those
-function reusable {
-  local tag=$1 image
-  [[ -z ${CLEAN} ]] || return 1
-  for image in "${@:2}"; do
-    manifest_exists "${image}" "${tag}" || return 1
-  done
-}
-
-# The images the test suites run as services are fetched, since they are no build's
-function reuse {
-  local tag=$1 image
-  for image in "${@:2}"; do
-    REUSED[${image}]=${tag}
-    echo "${image}: unchanged sources, reusing ${tag}"
-    if [[ ${SKIP_TESTS:-true} != true ]] && grep -qF "openforis/${image}:" "${WORKSPACE}/ci/tests.yml"; then
-      logged "${image}" pull localize "${image}" || exit 1
-    fi
-  done
-}
-
-# Fetches a reused image under this build's version, as a build would have left it
-function localize {
-  local image=${DOCKER_REGISTRY_HOST}/openforis/$1
-  docker pull --quiet "${image}:${REUSED[$1]}" && docker tag "${image}:${REUSED[$1]}" "${image}:${SEPAL_VERSION}" \
-    && docker image rm "${image}:${REUSED[$1]}"
-}
-
 function publish {
-  if [[ -n ${REUSED[$1]:-} ]]; then
-    copy_manifest "$1" "${REUSED[$1]}" "${SEPAL_VERSION}"
-    return
-  fi
-  docker push "${DOCKER_REGISTRY_HOST}/openforis/$1:${SEPAL_VERSION}" && verify "$1" || return
-  # Tagged last, so a source tag only ever names a completely pushed image
-  [[ -z ${SOURCE_TAGS[$1]:-} ]] || copy_manifest "$1" "${SEPAL_VERSION}" "${SOURCE_TAGS[$1]}"
-}
-
-function manifest_exists {
-  local status
-  status=$(registry "openforis/$1/manifests/$2" --head --output /dev/null --write-out '%{http_code}' \
-    "${ACCEPT_MANIFESTS[@]}") || true
-  case ${status} in
-    200) return 0 ;;
-    404) return 1 ;;
-    *) echo "The registry answered HTTP ${status:-none} for openforis/$1:$2" >&2; exit 1 ;;
-  esac
-}
-
-# Puts the manifest of one tag, byte for byte, under another, so both tags share a digest
-function copy_manifest {
-  local image=$1 from=$2 to=$3 dir digest copied
-  dir=$(mktemp -d)
-  registry "openforis/${image}/manifests/${from}" --fail "${ACCEPT_MANIFESTS[@]}" \
-    --dump-header "${dir}/get-headers" --output "${dir}/manifest" \
-    && digest=$(header Docker-Content-Digest "${dir}/get-headers") \
-    && registry "openforis/${image}/manifests/${to}" --fail --request PUT \
-      --header "Content-Type: $(header Content-Type "${dir}/get-headers")" \
-      --data-binary "@${dir}/manifest" --dump-header "${dir}/put-headers" --output /dev/null \
-    && copied=$(header Docker-Content-Digest "${dir}/put-headers")
-  rm -rf "${dir}"
-  if [[ -z ${digest:-} || ${copied:-} != "${digest}" ]]; then
-    echo "openforis/${image}:${to} got digest '${copied:-}', not the '${digest:-}' of openforis/${image}:${from}" >&2
-    return 1
-  fi
-}
-
-function registry {
-  curl --silent --show-error "${@:2}" "${REGISTRY_API_URL}/v2/$1"
-}
-
-function header {
-  awk -v name="$1" 'tolower($1) == tolower(name ":") {value = $2} END {sub(/\r$/, "", value); print value}' "$2"
+  docker push "${DOCKER_REGISTRY_HOST}/openforis/$1:${SEPAL_VERSION}" && verify "$1"
 }
 
 # The registry must serve the very image this build made under its tag
 function verify {
   local MODULE=$1
   local IMAGE="${DOCKER_REGISTRY_HOST}/openforis/${MODULE}"
-  local HEADERS DIGESTS SERVED
-  HEADERS=$(curl --fail --silent --show-error --head \
-    --header "Accept: application/vnd.docker.distribution.manifest.v2+json" \
-    --header "Accept: application/vnd.docker.distribution.manifest.list.v2+json" \
-    --header "Accept: application/vnd.oci.image.manifest.v1+json" \
-    --header "Accept: application/vnd.oci.image.index.v1+json" \
-    "${REGISTRY_API_URL}/v2/openforis/${MODULE}/manifests/${SEPAL_VERSION}") || return
-  SERVED=$(tr -d '\r' <<< "${HEADERS}" | awk 'tolower($1) == "docker-content-digest:" {print $2}')
+  local DIGESTS SERVED
+  SERVED=$(digest "${MODULE}" "${SEPAL_VERSION}")
   DIGESTS=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "${IMAGE}:${SEPAL_VERSION}")
   if ! grep -qxF "${IMAGE}@${SERVED}" <<< "${DIGESTS}"; then
     echo "The registry does not serve ${IMAGE}:${SEPAL_VERSION} as built (registry digest: ${SERVED:-none})"
     return 1
   fi
+}
+
+# Lists the pushed images identical to those of this job's previous build, which deploys of this build after that one
+# leave running. Images build identically from unchanged sources: they carry no release metadata.
+function report_unchanged {
+  local number=${SEPAL_VERSION%%-*} suffix='' image previous served
+  local -A unchanged=()
+  local changed=()
+  [[ ${SEPAL_VERSION} != *-* ]] || suffix=-${SEPAL_VERSION#*-}
+  for image in "${PUSHED[@]}"; do
+    previous=$(previous_tag "${image}" "${number}" "${suffix}")
+    served=$(digest "${image}" "${SEPAL_VERSION}")
+    if [[ -n ${previous} && -n ${served} && $(digest "${image}" "${previous}") == "${served}" ]]; then
+      unchanged[${previous}]+=" ${image}"
+    else
+      changed+=("${image}")
+    fi
+  done
+  for previous in "${!unchanged[@]}"; do
+    echo "Identical to build ${previous}:${unchanged[${previous}]}"
+  done
+  echo "Changed: ${changed[*]:-none}"
+}
+
+# image number suffix → the image's latest tag of this job before the build number
+function previous_tag {
+  curl --fail --silent --show-error "${REGISTRY_API_URL}/v2/openforis/$1/tags/list" | grep -oE '"[0-9]+(-[a-z]+)?"' \
+    | tr -d '"' | awk -v number="$2" -v suffix="$3" '
+      { tag_number = $0; sub(/-.*/, "", tag_number); tag_suffix = substr($0, length(tag_number) + 1) }
+      tag_suffix == suffix && tag_number + 0 < number + 0 && tag_number + 0 > latest + 0 { latest = tag_number; tag = $0 }
+      END { print tag }'
+}
+
+function digest {
+  curl --fail --silent --show-error --head \
+    --header "Accept: application/vnd.docker.distribution.manifest.v2+json" \
+    --header "Accept: application/vnd.docker.distribution.manifest.list.v2+json" \
+    --header "Accept: application/vnd.oci.image.manifest.v1+json" \
+    --header "Accept: application/vnd.oci.image.index.v1+json" \
+    "${REGISTRY_API_URL}/v2/openforis/$1/manifests/$2" | tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" {print $2}'
 }
 
 function registry_login {
@@ -260,8 +198,6 @@ fi
 tests begin
 # The checks that need no image of this build
 tests run lib-python-shared deploy-scripts shell
-
-logged registry login registry_login
 
 build logger
 start logger
@@ -307,6 +243,8 @@ build sandbox
 
 tests complete
 
+logged registry login registry_login
+
 push logger
 push email
 push backup
@@ -334,6 +272,8 @@ push task-manager
 push terminal
 push caddy
 push scene
+
+report_unchanged || warn "cannot compare the images with the previous build's"
 
 logged registry logout docker logout "${DOCKER_REGISTRY_HOST}"
 

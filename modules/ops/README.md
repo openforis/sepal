@@ -39,13 +39,11 @@ their marker without creating a deployment record. Run these operations through 
 
 ## Unchanged module images
 
-A build hashes each pushed module's sources as committed (`modules/ops/script/module-images.sh`: the module,
-the libraries and base module its Dockerfile reads, `.dockerignore`). When the registry already has
-`openforis/<image>:src-<hash>`, the build copies that manifest to the build's tag instead of rebuilding, and
-otherwise pushes the new image under both tags. Unchanged images therefore keep their digest, and deployments,
-which run each image by the digest of its build tag, leave their containers running. Clean builds rebuild
-everything and replace the source tags. Cleanup deleting an image also deletes its source tags, so the next
-build with those sources rebuilds it.
+Every build builds and pushes every image. Images carry no build number, commit or timestamp, so a module whose
+sources are unchanged builds, from the cache, an image identical to the previous one. Deployments run each image by
+the digest of its build tag (`hosting-services/aws/sepal/images.py`), so they leave the containers of unchanged
+images running. At the end, a build lists the images identical to those of its job's previous build. Clean builds
+rebuild on the latest base images, so their images all change.
 
 ## Build console and logs
 
