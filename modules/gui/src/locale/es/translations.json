@@ -333,6 +333,8 @@
     "number": "Debe ser un número"
   },
   "footer": {
+    "buildNumber": "Número de compilación",
+    "gitCommit": "",
     "version": "Versión"
   },
   "format": {

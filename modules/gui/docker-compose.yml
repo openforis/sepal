@@ -18,6 +18,10 @@ services:
       GOOGLE_ANALYTICS_ID: "${GOOGLE_ANALYTICS_ID}"
       GOOGLE_MAPS_API_KEY: "${GOOGLE_MAPS_API_KEY}"
       GOOGLE_RECAPTCHA_SITE_KEY: "${GOOGLE_RECAPTCHA_ENTERPRISE_SITE_KEY}"
+    volumes:
+      # The deployed release, which each deploy writes: a folder, since replacing a mounted file leaves the
+      # container the old one
+      - "/var/lib/sepal/release:/usr/local/share/sepal/release:ro"
     networks:
       - sepal
     healthcheck:

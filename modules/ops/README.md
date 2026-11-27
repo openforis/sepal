@@ -45,6 +45,10 @@ the digest of its build tag (`hosting-services/aws/sepal/images.py`), so they le
 images running. At the end, a build lists the images identical to those of its job's previous build. Clean builds
 rebuild on the latest base images, so their images all change.
 
+The deployed build number and commit live outside the images and the env file: each deploy writes them to
+`/var/lib/sepal/release/release.json` once the modules run, and the gui serves that folder as `/release.json` for its
+footer.
+
 ## Build console and logs
 
 Build scripts from the checked-out branch provide the console feedback; changing them needs a push, not an ops

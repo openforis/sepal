@@ -380,6 +380,8 @@
     "username": "Username format is invalid"
   },
   "footer": {
+    "buildNumber": "Build number",
+    "gitCommit": "Git commit",
     "version": "Version"
   },
   "format": {

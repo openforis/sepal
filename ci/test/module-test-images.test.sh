@@ -80,6 +80,26 @@ served_version=$(has "$gui" 'cat "$MODULE/dist/version.json"')
 check "the GUI's production image carries its version in the page and in version.json" \
     '[[ -n $page_version && $served_version == "{\"version\": \"$page_version\"}" ]]' "page: $page_version, served: $served_version"
 
+# The GUI serving the release a deploy writes into the folder it mounts, as a deploy replaces the file: by renaming
+release_volume=module-test-images-release-$$
+release_gui=module-test-images-gui-$$
+function write_release { docker run --rm --volume "$release_volume:/release" alpine:3 sh -c \
+    "printf '%s' '$1' > /release/.new && mv /release/.new /release/release.json"; }
+function served_release { docker exec "$release_gui" wget -q -S -O - http://127.0.0.1/release.json 2>&1 || true; }
+docker volume create "$release_volume" > /dev/null
+docker run --detach --name "$release_gui" --volume "$release_volume:/usr/local/share/sepal/release:ro" "$gui" > /dev/null
+for _ in $(seq 50); do docker exec "$release_gui" nc -z 127.0.0.1 80 2> /dev/null && break; sleep 0.2; done
+missing_release=$(served_release)
+write_release '{"buildNumber": "1", "gitCommit": "aaaaaaa"}'
+first_release=$(served_release)
+write_release '{"buildNumber": "2", "gitCommit": "bbbbbbb"}'
+second_release=$(served_release)
+docker rm --force "$release_gui" > /dev/null; docker volume rm "$release_volume" > /dev/null
+check "the GUI serves no release until a deploy writes one" '[[ $missing_release == *" 404 "* ]]' "$missing_release"
+check "the GUI serves the release a deploy writes, uncached, and the next one without being recreated" \
+    '[[ $first_release == *"no-cache"* && $first_release == *"\"buildNumber\": \"1\""* \
+        && $second_release == *"\"buildNumber\": \"2\""* ]]' "first: $first_release; second: $second_release"
+
 "$WORKSPACE/ci/test-images.sh" build worker gee gui > "$WORK/out" 2>&1 || { tail -20 "$WORK/out"; exit 1; }
 worker=$(production worker)
 gee=$(production gee)

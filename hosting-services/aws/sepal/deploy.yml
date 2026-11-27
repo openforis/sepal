@@ -391,6 +391,20 @@
         label: "{{ entry.module }}"
 
   post_tasks:
+    # The footer's build number and commit, once the modules run, which the gui serves from this folder. Not in the
+    # env file, so the gui container keeps running across deploys of an unchanged gui.
+    - name: Create the release dir
+      file:
+        path: /var/lib/sepal/release
+        state: directory
+        mode: "0755"
+
+    - name: Write the release
+      copy:
+        dest: /var/lib/sepal/release/release.json
+        content: "{{ {'buildNumber': version | string, 'gitCommit': lookup('env', 'RELEASE_COMMIT')} | to_json }}\n"
+        mode: "0644"
+
     - name: Start monit
       systemd:
         name: monit

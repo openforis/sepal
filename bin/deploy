@@ -276,6 +276,7 @@ function run_docker_image() {
     -v $CONFIG_DIR:/etc/sepal/conf.d \
     -e PROJECT_DIR=/usr/local/lib/sepal \
     -e AMAZON_LINUX_RELEASE_ACTION=$RELEASE_ACTION \
+    -e RELEASE_COMMIT=$RELEASE_COMMIT \
     "${AWS_COMMON_ARGS[@]}" \
     sepal-deploy \
     bash -c "/usr/local/lib/sepal/hosting-services/$SCRIPT_PATH $BUILD_NUMBER /etc/sepal/conf.d"
@@ -391,6 +392,9 @@ elif [ -z "$LOCAL" ]; then
 else
     warn_local
 fi
+
+# The commit the build was made from, which the deployed GUI shows: unknown to a local deploy without the build's tag
+RELEASE_COMMIT=${GIT_COMMIT:-$(git -C $PROJECT_DIR rev-parse --verify --quiet "refs/tags/build-$BUILD_NUMBER^{commit}" || true)}
 
 ABSOLUTE_SCRIPT_PATH=$PROJECT_DIR/hosting-services/$SCRIPT_PATH
 if [ ! -f "$ABSOLUTE_SCRIPT_PATH" ]; then
