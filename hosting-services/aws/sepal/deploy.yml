@@ -25,12 +25,12 @@
       - {module: scene}
       - {module: user-assets}
       - {module: user-files}
-      - {module: gui}
       - {module: ceo-gateway}
       - {module: ssh-gateway}
       - {module: terminal}
       - {module: gateway}
       - {module: caddy}
+      - {module: gui}
 
     # Images that are not a module's own: those modules start containers from outside compose (task), and those a
     # compose file runs next to its module's image (pgadmin). bin/deploy verifies them as "image: <name>".
@@ -380,31 +380,19 @@
       changed_when: false
       failed_when: false
 
+    # deploy-gui.yml runs the gui, after every other host: its start makes the gateway tell browsers running another
+    # gui to reload, which must find every other module back.
     - name: Run modules
       include_role:
         name: run-module
       vars:
         module: "{{ entry.module }}"
-      loop: "{{ modules }}"
+      loop: "{{ modules | rejectattr('module', 'equalto', 'gui') | list }}"
       loop_control:
         loop_var: entry
         label: "{{ entry.module }}"
 
   post_tasks:
-    # The footer's build number and commit, once the modules run, which the gui serves from this folder. Not in the
-    # env file, so the gui container keeps running across deploys of an unchanged gui.
-    - name: Create the release dir
-      file:
-        path: /var/lib/sepal/release
-        state: directory
-        mode: "0755"
-
-    - name: Write the release
-      copy:
-        dest: /var/lib/sepal/release/release.json
-        content: "{{ {'buildNumber': version | string, 'gitCommit': lookup('env', 'RELEASE_COMMIT')} | to_json }}\n"
-        mode: "0644"
-
     - name: Start monit
       systemd:
         name: monit

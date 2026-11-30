@@ -46,8 +46,9 @@ images running. At the end, a build lists the images identical to those of its j
 rebuild on the latest base images, so their images all change.
 
 The deployed build number and commit live outside the images and the env file: each deploy writes them to
-`/var/lib/sepal/release/release.json` once the modules run, and the gui serves that folder as `/release.json` for its
-footer.
+`/var/lib/sepal/release/release.json` once the other modules run, and the gui serves that folder as `/release.json`
+for its footer. A deploy runs the gui last, in `deploy-gui.yml` after the apps and storage hosts: when it starts, the
+gateway tells browsers running another gui to reload, and their reload must find every other module back.
 
 ## Build console and logs
 

@@ -50,20 +50,25 @@ ansible-playbook deploy.yml \
     --extra-vars "env_file=$CONFIG_HOME/env config_home=$CONFIG_HOME version=$VERSION worker_ami_version=$WORKER_AMI_VERSION" \
     "${SUBSET_VARS[@]}"
 
-if [ ${#ONLY_MODULES[@]} -gt 0 ]; then
-    exit 0
+if [ ${#ONLY_MODULES[@]} -eq 0 ]; then
+    # use values defined by deploy,yml
+    SWARM_TOKEN="$(cat /tmp/swarm-token)"
+    SYSLOG_ADDRESS="$(cat /tmp/syslog-address)"
+
+    ansible-playbook deploy-sepal-apps.yml \
+        -i "$(../inventory.sh SepalApps)" \
+        --private-key="$PRIVATE_KEY" \
+        --extra-vars "env_file=$CONFIG_HOME/env config_home=$CONFIG_HOME version=$VERSION swarm_token=$SWARM_TOKEN syslog_address=$SYSLOG_ADDRESS"
+
+    ansible-playbook deploy-sepal-storage.yml \
+        -i "$(../inventory.sh SepalStorage)" \
+        --private-key="$PRIVATE_KEY" \
+        --extra-vars "env_file=$CONFIG_HOME/env config_home=$CONFIG_HOME version=$VERSION swarm_token=$SWARM_TOKEN syslog_address=$SYSLOG_ADDRESS"
 fi
 
-# use values defined by deploy,yml
-SWARM_TOKEN="$(cat /tmp/swarm-token)"
-SYSLOG_ADDRESS="$(cat /tmp/syslog-address)"
-
-ansible-playbook deploy-sepal-apps.yml \
-    -i "$(../inventory.sh SepalApps)" \
+# Last, on every path: the gui's start makes the gateway tell browsers running another gui to reload
+ansible-playbook deploy-gui.yml \
+    -i "$(../inventory.sh Sepal)" \
     --private-key="$PRIVATE_KEY" \
-    --extra-vars "env_file=$CONFIG_HOME/env config_home=$CONFIG_HOME version=$VERSION swarm_token=$SWARM_TOKEN syslog_address=$SYSLOG_ADDRESS"
-
-ansible-playbook deploy-sepal-storage.yml \
-    -i "$(../inventory.sh SepalStorage)" \
-    --private-key="$PRIVATE_KEY" \
-    --extra-vars "env_file=$CONFIG_HOME/env config_home=$CONFIG_HOME version=$VERSION swarm_token=$SWARM_TOKEN syslog_address=$SYSLOG_ADDRESS"
+    --extra-vars "version=$VERSION" \
+    "${SUBSET_VARS[@]}"
