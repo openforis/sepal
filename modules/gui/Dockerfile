@@ -52,6 +52,7 @@ ENV MODULE=/usr/local/src/sepal/modules/gui
 COPY --chown=nginx:nginx modules/gui/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --chown=nginx:nginx --from=build ${MODULE}/dist ${MODULE}/dist
 COPY --chmod=0755 modules/gui/template-html.sh /docker-entrypoint.d/90-template-html.sh
+COPY --chmod=0755 modules/gui/notify-gateway.sh /docker-entrypoint.d/95-notify-gateway.sh
 
 EXPOSE 80
 # Inherits ENTRYPOINT and CMD from nginxinc/nginx-unprivileged:alpine:
