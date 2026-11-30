@@ -15,7 +15,7 @@ import {registerImageLayerSources} from './imageLayerSources'
 import {ProcessMenu} from './processMenu'
 import {hasUnsavedWork, loadProjects$, loadRecipes$, recipePath, saveRecipe} from './recipe'
 import {RecipeHome} from './recipeHome'
-import {registerRecipeImageLayers} from './recipeImageLayers'
+import {recipeRendererFor} from './recipeImageLayers'
 import {getRecipeType} from './recipeTypeRegistry'
 import {registerRecipeTypes} from './recipeTypes'
 import {SaveRecipe} from './saveRecipe'
@@ -29,8 +29,7 @@ class _Process extends React.Component {
         this.renderTab = this.renderTab.bind(this)
         this.onCloseTab = this.onCloseTab.bind(this)
         registerRecipeTypes()
-        registerRecipeImageLayers()
-        registerImageLayerSources()
+        registerImageLayerSources(recipeRendererFor)
     }
 
     render() {

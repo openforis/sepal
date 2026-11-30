@@ -16,7 +16,6 @@ import {msg} from '~/translate'
 import {Notifications} from '~/widget/notifications'
 import {withTab} from '~/widget/tabs/tabContext'
 
-import {getRecipeImageLayer} from '../../recipeImageLayerRegistry'
 import {assetEvidenceOfState} from '../../sourceRuntime/assetEvidence'
 import {recordStalenessOfState} from '../../sourceRuntime/recordCurrency'
 import {withRecipeReads} from '../../sourceRuntime/sourceRuntimeContext'
@@ -123,7 +122,7 @@ class _RecipeImageLayer extends React.Component {
     }
 
     renderRecipeLayer() {
-        const {currentRecipe, recipe, source, layerConfig, map, boundsChanged$, dragging$, cursor$} = this.props
+        const {recipeRendererFor, currentRecipe, recipe, source, layerConfig, map, boundsChanged$, dragging$, cursor$} = this.props
         const imageOutput = this.imageOutput()
         const layer = this.maybeCreateLayer(imageOutput)
         const props = {
@@ -140,7 +139,7 @@ class _RecipeImageLayer extends React.Component {
         }
         return (
             <LayerSourceStatus status={this.sourceStatus(imageOutput)}>
-                {React.createElement(getRecipeImageLayer(recipe.type), props)}
+                {React.createElement(recipeRendererFor(recipe.type), props)}
             </LayerSourceStatus>
         )
     }
@@ -378,6 +377,7 @@ export const RecipeImageLayer = compose(
 )
 
 RecipeImageLayer.propTypes = {
+    recipeRendererFor: PropTypes.func.isRequired,
     layerConfig: PropTypes.object.isRequired,
     source: PropTypes.object.isRequired,
     boundsChanged$: PropTypes.any,

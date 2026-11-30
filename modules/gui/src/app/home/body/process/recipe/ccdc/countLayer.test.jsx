@@ -57,7 +57,6 @@ const {default: classification} = await import('../classification/classification
 const {default: opticalMosaic} = await import('../opticalMosaic/opticalMosaic')
 const {getPreSetVisualizations} = await import('./visualizations')
 const {RecipeImageLayer} = await import('../map/recipeImageLayer')
-const {addRecipeImageLayer} = await import('../../recipeImageLayerRegistry')
 const {withSourceProblems} = await import('../requirements/selectedSource')
 const {mapProductGate} = await import('../requirements/operationAvailability')
 const {withSourceRuntime} = await import('../../sourceRuntime/sourceRuntimeContext')
@@ -67,11 +66,12 @@ addRecipeType(ccdc())
 addRecipeType(classification())
 addRecipeType(opticalMosaic())
 // The CCDC's own layer form is replaced by one that reports the layer it is given to draw.
-addRecipeImageLayer('CCDC', ({layer, imageOutput}) => {
+const CountRenderer = ({layer, imageOutput}) => {
     previews.shown = layer
     previews.output = imageOutput
     return null
-})
+}
+const recipeRendererFor = type => type === 'CCDC' ? CountRenderer : undefined
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -92,6 +92,25 @@ afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+})
+
+it('uses each layer\'s own CCDC renderer when a Mosaic hosts both layers', async () => {
+    const host = mosaicRecipe()
+    const FirstRenderer = ({currentRecipe, recipe}) => <output aria-label='first renderer'>{currentRecipe.type} draws {recipe.type}</output>
+    const SecondRenderer = ({currentRecipe, recipe}) => <output aria-label='second renderer'>{currentRecipe.type} draws {recipe.type}</output>
+    await open({
+        breakpointBands: ['ndvi'],
+        classification: null,
+        marks: false,
+        hostId: host.id,
+        layers: <>
+            {countLayer(type => type === 'CCDC' ? FirstRenderer : undefined, host)}
+            {countLayer(type => type === 'CCDC' ? SecondRenderer : undefined, host)}
+        </>
+    })
+
+    expect(container.querySelector('[aria-label="first renderer"]')?.textContent).toBe('MOSAIC draws CCDC')
+    expect(container.querySelector('[aria-label="second renderer"]')?.textContent).toBe('MOSAIC draws CCDC')
 })
 
 describe.each([
@@ -349,10 +368,23 @@ async function settled() {
     }
 }
 
+const countLayer = (recipeRendererFor, currentRecipe) => (
+    <RecipeImageLayer
+        recipeRendererFor={recipeRendererFor}
+        currentRecipe={currentRecipe}
+        source={{id: 'ccdc-layer', sourceConfig: {recipeId: CCDC}}}
+        layerConfig={{visParams: getPreSetVisualizations()[0]}}
+        map={{}}
+    />
+)
+
 // The CCDC's map, showing its count in the style its type offers, beside its toolbar's marks unless `marks` is false.
 // `classificationHeld: false`: the session does not hold the Classification's record, which storage answers when a test
 // says so.
-async function open({breakpointBands, classification, input = MOSAIC_INPUT, trainingData = [COLLECTED], classifier, classificationHeld = true, marks = true, recipeReads}) {
+async function open({
+    breakpointBands, classification, input = MOSAIC_INPUT, trainingData = [COLLECTED], classifier,
+    classificationHeld = true, marks = true, recipeReads, hostId = CCDC, layers = countLayer(recipeRendererFor)
+}) {
     const records = [
         ccdcRecipe({breakpointBands, classification}),
         ...(classificationHeld ? [classificationRecipe({input, trainingData, classifier})] : []),
@@ -366,7 +398,7 @@ async function open({breakpointBands, classification, input = MOSAIC_INPUT, trai
             recipeListing: {checkedAt: Date.now()},
             saveStates: {},
             projects: [],
-            tabs: [{id: CCDC}]
+            tabs: [{id: hostId}]
         },
         assets: {user: [], other: []},
         dimensions: {width: 1024, height: 768}
@@ -380,14 +412,10 @@ async function open({breakpointBands, classification, input = MOSAIC_INPUT, trai
         <Provider store={store}>
             <SourceRuntimeProvider recipeReads={recipeReads}>
                 <Runtime/>
-                <Recipe id={CCDC}>
-                    <TabContext id={CCDC} busyIn$={new Subject()}>
+                <Recipe id={hostId}>
+                    <TabContext id={hostId} busyIn$={new Subject()}>
                         {marks ? <SectionMarks/> : null}
-                        <RecipeImageLayer
-                            source={{id: 'ccdc-layer', sourceConfig: {recipeId: CCDC}}}
-                            layerConfig={{visParams: getPreSetVisualizations()[0]}}
-                            map={{}}
-                        />
+                        {layers}
                     </TabContext>
                 </Recipe>
             </SourceRuntimeProvider>

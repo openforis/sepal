@@ -54,7 +54,7 @@ const {MapLayout, MapLayoutButton} = await import('./mapLayout')
 const {EventShield} = await import('~/widget/eventShield')
 const {PortalContainer, PortalContext} = await import('~/widget/portal')
 
-registerImageLayerSources()
+registerImageLayerSources(() => undefined)
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 

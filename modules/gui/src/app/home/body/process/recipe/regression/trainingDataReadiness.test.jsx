@@ -101,7 +101,6 @@ const {default: regression} = await import('./regression')
 const {default: remapping} = await import('../remapping/remapping')
 const {RegressionImageLayer} = await import('./regressionImageLayer')
 const {getPreSetVisualizations} = await import('./visualizations')
-const {addRecipeImageLayer} = await import('../../recipeImageLayerRegistry')
 const {Recipe} = await import('~/app/home/body/process/recipeContext')
 const {SourceRuntimeProvider, withSourceRuntime} = await import('~/app/home/body/process/sourceRuntime/sourceRuntimeContext')
 const {TrainingData} = await import('./panels/trainingData/trainingData')
@@ -119,7 +118,7 @@ const {Toolbar} = await import('~/widget/toolbar/toolbar')
 
 addRecipeType(regression())
 addRecipeType(remapping())
-addRecipeImageLayer('REGRESSION', RegressionImageLayer)
+const recipeRendererFor = type => type === 'REGRESSION' ? RegressionImageLayer : undefined
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -350,6 +349,7 @@ async function open(dataSets) {
                     <TabContext id={REGRESSION} busyIn$={new Subject()}>
                         <MapAreaContext mapArea={{area: 'center', updateLayerConfig: () => {}}}>
                             <RecipeImageLayer
+                                recipeRendererFor={recipeRendererFor}
                                 source={{id: 'regression-layer', sourceConfig: {recipeId: REGRESSION}}}
                                 layerConfig={{visParams: getPreSetVisualizations()[0]}}
                                 map={{}}

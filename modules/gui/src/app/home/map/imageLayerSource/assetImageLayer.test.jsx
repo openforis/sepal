@@ -304,7 +304,7 @@ const openLayer = ({custom, selectedBand = 'red'} = {}) => {
     }
     store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)
     installStore(store)
-    registerImageLayerSources()
+    registerImageLayerSources(() => undefined)
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)

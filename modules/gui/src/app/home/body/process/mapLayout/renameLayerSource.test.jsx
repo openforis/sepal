@@ -49,7 +49,7 @@ const {registerImageLayerSources} = await import('../imageLayerSources')
 const {MapLayout, MapLayoutButton} = await import('./mapLayout')
 
 addRecipeType(masking())
-registerImageLayerSources()
+registerImageLayerSources(() => undefined)
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 

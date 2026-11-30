@@ -113,7 +113,6 @@ const {RetrieveButton} = await import('../retrieve/retrieveButton')
 const {withRetrieveOutput} = await import('../retrieve/withRetrieveOutput')
 const {retrieveDecision} = await import('../retrieve/retrieveOutput')
 const {RecipeImageLayer} = await import('../map/recipeImageLayer')
-const {addRecipeImageLayer} = await import('../../recipeImageLayerRegistry')
 const {recipeAccess} = await import('../../recipeAccess')
 const {Toolbar} = await import('~/widget/toolbar/toolbar')
 const {TabContext} = await import('~/widget/tabs/tabContext')
@@ -129,7 +128,8 @@ const {
 const {requestGate} = await import('../requirements/sourceRequirements')
 
 // BAYTS Alerts' own layer form is replaced by nothing: what a layer requests is what is observed.
-addRecipeImageLayer('BAYTS_ALERTS', () => null)
+const BaytsAlertsRenderer = () => null
+const recipeRendererFor = type => type === 'BAYTS_ALERTS' ? BaytsAlertsRenderer : undefined
 
 registry.BAYTS_ALERTS = {sourceRequirements: baytsAlertsRequirements, sourceObservation: baytsAlertsObservation, mapProducts}
 registry.BAYTS_HISTORICAL = {id: 'BAYTS_HISTORICAL'}
@@ -900,6 +900,7 @@ const render = async () => {
                         {mounted.layers.map((layerConfig, index) => (
                             <RecipeImageLayer
                                 key={index}
+                                recipeRendererFor={recipeRendererFor}
                                 source={{id: `alerts-layer-${index}`, sourceConfig: {recipeId: ALERTS}}}
                                 layerConfig={layerConfig}
                                 map={{}}

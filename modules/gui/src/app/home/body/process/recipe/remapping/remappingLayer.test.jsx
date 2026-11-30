@@ -42,17 +42,17 @@ vi.mock('~/app/home/map/layer/earthEngineImageLayer', () => ({
 const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: remapping} = await import('./remapping')
 const {RecipeImageLayer} = await import('../map/recipeImageLayer')
-const {addRecipeImageLayer} = await import('../../recipeImageLayerRegistry')
 const {removeInputImage} = await import('../../inputImages')
 const {TabContext} = await import('~/widget/tabs/tabContext')
 const {getPreSetVisualizations} = await import('./visualizations')
 
 addRecipeType(remapping())
 // Remapping's own layer form is replaced by one that reports the layer it is given to draw.
-addRecipeImageLayer('REMAPPING', ({layer}) => {
+const RemappingRenderer = ({layer}) => {
     previews.shown = layer
     return null
-})
+}
+const recipeRendererFor = type => type === 'REMAPPING' ? RemappingRenderer : undefined
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -176,6 +176,7 @@ async function onAnotherMap(constraint, downstream = false) {
                 <Recipe id={HOST}>
                     <TabContext id={HOST} busyIn$={new Subject()}>
                         <RecipeImageLayer
+                            recipeRendererFor={recipeRendererFor}
                             source={{id: 'remapping-layer', sourceConfig: {recipeId: downstream ? dependent.id : REMAPPING}}}
                             layerConfig={{visParams: getPreSetVisualizations(downstream ? dependent : remapping)[0]}}
                             map={{}}

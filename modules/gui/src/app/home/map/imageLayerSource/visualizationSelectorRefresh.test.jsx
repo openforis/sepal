@@ -49,7 +49,6 @@ vi.mock('~/widget/combo', async importOriginal => {
 })
 
 const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
-const {addRecipeImageLayer} = await import('~/app/home/body/process/recipeImageLayerRegistry')
 const {default: bandMath} = await import('~/app/home/body/process/recipe/bandMath/bandMath')
 const {BandMathImageLayer} = await import('~/app/home/body/process/recipe/bandMath/bandMathImageLayer')
 const {RecipeImageLayer} = await import('~/app/home/body/process/recipe/map/recipeImageLayer')
@@ -57,7 +56,7 @@ const {TabContext} = await import('~/widget/tabs/tabContext')
 const {MapAreaContext} = await import('../mapAreaContext')
 
 addRecipeType(bandMath())
-addRecipeImageLayer('BAND_MATH', BandMathImageLayer)
+const recipeRendererFor = type => type === 'BAND_MATH' ? BandMathImageLayer : undefined
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -276,7 +275,14 @@ let rerender = null
 const Layer = () => {
     const [, update] = React.useReducer(count => count + 1, 0)
     rerender = update
-    return <RecipeImageLayer currentRecipe={hostRecipe} source={source} layerConfig={{visParams: chosenVisParams}} map={{}}/>
+    return (
+        <RecipeImageLayer
+            recipeRendererFor={recipeRendererFor}
+            currentRecipe={hostRecipe}
+            source={source}
+            layerConfig={{visParams: chosenVisParams}}
+            map={{}}/>
+    )
 }
 
 // The layer's saved selection, changed from elsewhere.

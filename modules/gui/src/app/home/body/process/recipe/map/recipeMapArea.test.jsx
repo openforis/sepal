@@ -51,7 +51,7 @@ const {default: bandMath} = await import('../bandMath/bandMath')
 const {default: stack} = await import('../stack/stack')
 const {default: classification} = await import('../classification/classification')
 const {getPreSetVisualizations: classificationPresets} = await import('../classification/visualizations')
-const {registerRecipeImageLayers} = await import('../../recipeImageLayers')
+const {recipeRendererFor} = await import('../../recipeImageLayers')
 const {registerImageLayerSources} = await import('../../imageLayerSources')
 const {getImageLayerSource} = await import('../../imageLayerSourceRegistry')
 const {initializeLayers} = await import('./recipeImageLayerSource')
@@ -65,8 +65,7 @@ const {SplitContext} = await import('~/widget/split/splitContext')
 addRecipeType(bandMath())
 addRecipeType(stack())
 addRecipeType(classification())
-registerRecipeImageLayers()
-registerImageLayerSources()
+registerImageLayerSources(recipeRendererFor)
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 

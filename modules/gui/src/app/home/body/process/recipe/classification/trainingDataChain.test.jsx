@@ -73,7 +73,6 @@ const {submitRetrieve} = await import('../retrieve/recipeTaskSubmitter')
 const {requestGate} = await import('../requirements/sourceRequirements')
 const {sourceProblemsOfState} = await import('../requirements/selectedSourceStatus')
 const {RecipeImageLayer} = await import('../map/recipeImageLayer')
-const {addRecipeImageLayer} = await import('../../recipeImageLayerRegistry')
 const {TabContext} = await import('~/widget/tabs/tabContext')
 const {VisualizationSelector} = await import('~/app/home/map/imageLayerSource/visualizationSelector')
 const {MapAreaContext} = await import('~/app/home/map/mapAreaContext')
@@ -85,14 +84,15 @@ addRecipeType(remapping())
 addRecipeType(masking())
 // Stack's own layer form is replaced by one that reports the layer it is given to draw, and shows the selector every
 // layer form shows, where a layer says what is known of its sources.
-addRecipeImageLayer('STACK', ({layer, source, recipe}) => {
+const StackRenderer = ({layer, source, recipe}) => {
     previews.shown = layer
     return (
         <MapAreaContext mapArea={{area: 'center', updateLayerConfig: () => {}}}>
             <VisualizationSelector source={source} recipe={recipe}/>
         </MapAreaContext>
     )
-})
+}
+const recipeRendererFor = type => type === 'STACK' ? StackRenderer : undefined
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -415,6 +415,7 @@ async function onChangeMap(referenceData = []) {
                 <Recipe id={CHANGE}>
                     <TabContext id={CHANGE} busyIn$={new Subject()}>
                         <RecipeImageLayer
+                            recipeRendererFor={recipeRendererFor}
                             source={{id: 'stack-layer', sourceConfig: {recipeId: STACK}}}
                             layerConfig={{visParams: getPreSetVisualizations(stacked)[0]}}
                             map={{}}

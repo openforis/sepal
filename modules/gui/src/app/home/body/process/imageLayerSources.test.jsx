@@ -14,7 +14,7 @@ const assetSource = sourceConfig =>
     getImageLayerSource({source: {id: 's1', type: 'Asset', sourceConfig}})
 
 describe('Asset image layer source display label', () => {
-    beforeAll(() => registerImageLayerSources())
+    beforeAll(() => registerImageLayerSources(() => undefined))
 
     it('shows only the basename for a legacy source saved without a label, keeping the full asset id internally', () => {
         const {description, layerComponent} = assetSource({asset: ASSET, metadata: {}})
@@ -34,7 +34,7 @@ describe('Asset image layer source display label', () => {
 // than the private helper behind it. Palette, Legend and Values are derived from the stored visualization's type.
 // Whether that visualization currently has an image to describe is handled separately by FeatureLayers.
 describe.each(['Recipe', 'Asset'])('%s presentation feature layer sources', type => {
-    beforeAll(() => registerImageLayerSources())
+    beforeAll(() => registerImageLayerSources(() => undefined))
 
     const presentationTypes = visParams => {
         const {getFeatureLayerSources} = getImageLayerSource({

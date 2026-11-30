@@ -21,7 +21,7 @@ vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.str
 vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
 vi.mock('~/widget/tooltip', () => ({Tooltip: ({children}) => children}))
 vi.mock('./processMenu', () => ({ProcessMenu: () => null}))
-vi.mock('./recipeImageLayers', () => ({registerRecipeImageLayers: () => {}}))
+vi.mock('./recipeImageLayers', () => ({recipeRendererFor: () => undefined}))
 vi.mock('./imageLayerSources', () => ({registerImageLayerSources: () => {}}))
 const types = vi.hoisted(() => ({}))
 vi.mock('./recipeTypes', async () => {

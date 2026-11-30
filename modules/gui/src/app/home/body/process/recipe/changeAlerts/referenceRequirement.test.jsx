@@ -236,7 +236,6 @@ const {mapProductGate} = await import('../requirements/operationAvailability')
 const {actionBuilder} = await import('~/action-builder')
 const {PortalContainer, PortalContext} = await import('~/widget/portal')
 const {RecipeImageLayer} = await import('../map/recipeImageLayer')
-const {addRecipeImageLayer} = await import('../../recipeImageLayerRegistry')
 const {TabContext} = await import('~/widget/tabs/tabContext')
 const {Subject} = await import('rxjs')
 const {VisualizationSelector} = await import('~/app/home/map/imageLayerSource/visualizationSelector')
@@ -264,14 +263,15 @@ const {observedBands} = await import('./monitoringData')
 
 // Change Alerts' own layer form is replaced by one that reports the layer it is given to draw, and shows the selector
 // every layer form shows, where a layer says what is known of its sources.
-addRecipeImageLayer('CHANGE_ALERTS', ({layer, source, recipe}) => {
+const ChangeAlertsRenderer = ({layer, source, recipe}) => {
     previews.shown = layer
     return (
         <MapAreaContext mapArea={{area: 'center', updateLayerConfig: () => {}}}>
             <VisualizationSelector source={source} recipe={recipe}/>
         </MapAreaContext>
     )
-})
+}
+const recipeRendererFor = type => type === 'CHANGE_ALERTS' ? ChangeAlertsRenderer : undefined
 
 // Its source requirements as the type registers them: its reference's, its data sets' and its dates'.
 const {default: changeAlertsRegistration} = await import('./changeAlerts')
@@ -2695,6 +2695,7 @@ const editor = async ({selection, owner = true, chart = false, chartBand = 'ndvi
                         ? (
                             <TabContext id={ALERTS} busyIn$={new Subject()}>
                                 <RecipeImageLayer
+                                    recipeRendererFor={recipeRendererFor}
                                     source={{id: ALERTS, sourceConfig: {recipeId: ALERTS}}}
                                     layerConfig={typeof layer === 'object' ? layer : {visualizationType: 'changes', mosaicType: 'latest', visParams: {type: 'continuous', bands: ['confidence']}}}
                                     map={{}}
@@ -2932,6 +2933,7 @@ const show = async next => {
                             {shown.layers.map((layerConfig, index) => (
                                 <RecipeImageLayer
                                     key={index}
+                                    recipeRendererFor={recipeRendererFor}
                                     source={{id: `alerts-layer-${index}`, sourceConfig: {recipeId: ALERTS}}}
                                     layerConfig={layerConfig}
                                     map={{}}

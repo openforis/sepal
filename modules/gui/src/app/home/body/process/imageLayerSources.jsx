@@ -28,7 +28,7 @@ const getAssetRecipeFeatureLayerSources = layerConfig => {
     return []
 }
 
-export const registerImageLayerSources = () => {
+export const registerImageLayerSources = recipeRendererFor => {
     addImageLayerSource('Recipe', ({recipe, source, layerConfig = {}, map, boundsChanged$, dragging$, cursor$}) =>
         recipe ? {
             description: source.sourceConfig.description,
@@ -40,6 +40,7 @@ export const registerImageLayerSources = () => {
             ),
             layerComponent: (
                 <RecipeImageLayer
+                    recipeRendererFor={recipeRendererFor}
                     currentRecipe={recipe}
                     source={source}
                     layerConfig={layerConfig}

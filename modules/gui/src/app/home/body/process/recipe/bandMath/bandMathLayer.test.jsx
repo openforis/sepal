@@ -45,7 +45,6 @@ const {default: remapping} = await import('../remapping/remapping')
 const {getPreSetVisualizations} = await import('../remapping/visualizations')
 const {default: bandMath} = await import('./bandMath')
 const {RecipeImageLayer} = await import('../map/recipeImageLayer')
-const {addRecipeImageLayer} = await import('../../recipeImageLayerRegistry')
 const {TabContext} = await import('~/widget/tabs/tabContext')
 
 addRecipeType(bandMath())
@@ -55,8 +54,7 @@ const showLayer = ({layer}) => {
     previews.shown = layer
     return null
 }
-addRecipeImageLayer('BAND_MATH', showLayer)
-addRecipeImageLayer('REMAPPING', showLayer)
+const recipeRendererFor = type => type === 'BAND_MATH' || type === 'REMAPPING' ? showLayer : undefined
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -171,6 +169,7 @@ async function onAnotherMap(expression, downstream = false) {
                 <Recipe id={HOST}>
                     <TabContext id={HOST} busyIn$={new Subject()}>
                         <RecipeImageLayer
+                            recipeRendererFor={recipeRendererFor}
                             source={{id: 'band-math-layer', sourceConfig: {recipeId: downstream ? 'over-math' : BAND_MATH}}}
                             layerConfig={{visParams: downstream ? getPreSetVisualizations(initialState.process.loadedRecipes['over-math'])[0] : STYLE}}
                             map={{}}

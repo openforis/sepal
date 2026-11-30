@@ -52,16 +52,16 @@ const {requestGate} = await import('../requirements/sourceRequirements')
 const {sourceProblemsOfState} = await import('../requirements/selectedSourceStatus')
 const {retrieveAvailability} = await import('../requirements/operationAvailability')
 const {RecipeImageLayer} = await import('../map/recipeImageLayer')
-const {addRecipeImageLayer} = await import('../../recipeImageLayerRegistry')
 const {getPreSetVisualizations} = await import('../remapping/visualizations')
 const {TabContext} = await import('~/widget/tabs/tabContext')
 addRecipeType(bandMath())
 addRecipeType(remapping())
 addRecipeType(stack())
-addRecipeImageLayer('REMAPPING', ({layer}) => {
+const RemappingRenderer = ({layer}) => {
     preview.shown = layer
     return null
-})
+}
+const recipeRendererFor = type => type === 'REMAPPING' ? RemappingRenderer : undefined
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 const ID = 'math'
@@ -375,7 +375,9 @@ async function open(saved) {
     await act(async () => root.render(<Provider store={store}><ActivationContext id='root'><SourceRuntimeProvider>
         <Recipe id={ID}>
             <TabContext id={ID} busyIn$={new Subject()}>
-                <RecipeImageLayer source={{id: 'over-layer', sourceConfig: {recipeId: 'over'}}}
+                <RecipeImageLayer
+                    recipeRendererFor={recipeRendererFor}
+                    source={{id: 'over-layer', sourceConfig: {recipeId: 'over'}}}
                     layerConfig={{visParams: getPreSetVisualizations(downstream)[0]}} map={{}}/>
             </TabContext>
             <EventShield><PortalContainer/><PortalContainer id='panels'/><PortalContext id='panels'>

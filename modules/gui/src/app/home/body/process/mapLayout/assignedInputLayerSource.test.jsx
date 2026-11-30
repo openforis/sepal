@@ -59,7 +59,7 @@ const {Areas} = await import('./areas')
 const {ImageLayerSources} = await import('./imageLayerSources')
 
 addRecipeType(masking())
-registerImageLayerSources()
+registerImageLayerSources(() => undefined)
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
