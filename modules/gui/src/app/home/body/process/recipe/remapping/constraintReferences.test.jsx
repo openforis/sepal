@@ -3,17 +3,20 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {asapScheduler, observeOn, of, Subject} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, savedDraft, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import {selectFrom} from '~/stateUtils'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {ActivationContext} from '~/widget/activation/activationContext'
 import errorIndicatorStyles from '~/widget/errorIndicator.module.css'
 import listItemStyles from '~/widget/listItem.module.css'
 import toolbarButtonStyles from '~/widget/toolbar/toolbarButton.module.css'
+import * as tooltip from '~/widget/tooltip'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
 
 // Remapping constraints reading an input since removed, or a band their input no longer includes, as the editor's real
@@ -23,8 +26,8 @@ import {tooltipText} from '~/widget/tooltip.test.fixtures'
 // references, judges its constraints as before. Earth Engine answers only what the input asset's image holds, which
 // running the Remapping builds.
 
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', () => ({default: {
+const io = {storage: null}
+stubPanelApi(() => ({
     gee: {
         bands$: ({asset, recipe, includeDataTypes}) => {
             if (bandResponses[asset || recipe?.id]) {
@@ -46,17 +49,15 @@ vi.mock('~/apiRegistry', () => ({default: {
         datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}})
     },
     recipe: {save$: request => io.storage.save$(request), load$: id => io.storage.load$(id), loadAll$: () => of([])}
-}}))
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
+}))
+stubMessages((key, values) => values ? `${key} ${JSON.stringify(values)}` : key)
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltip, {
     Tooltip: ({msg, disabled, children}) => !disabled && [msg].flat().map(tooltipText).some(line => typeof line === 'string')
         ? <span data-tooltip={JSON.stringify([msg].flat().map(tooltipText).filter(line => typeof line === 'string'))}>{children}</span>
         : children
-}))
+})
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: remapping} = await import('./remapping')
 const {default: bandMath} = await import('../bandMath/bandMath')
 const {RemappingToolbar} = await import('./panels/remappingToolbar')
@@ -82,10 +83,7 @@ const {readImageOutput} = await import('#sepal/recipe/output/readImageOutput')
 const {recipeType} = await import('#sepal/recipe/recipeTypeRegistry')
 const {buildMapDependencyGraph} = await import('../outputs/mapDependencyGraph')
 
-addRecipeType(remapping())
-addRecipeType(bandMath())
-addRecipeType(indexChange())
-;[stack, classification, regression, unsupervised].forEach(type => addRecipeType(type()))
+registerPanelRecipeTypes(() => [remapping(), bandMath(), indexChange(), stack(), classification(), regression(), unsupervised()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -98,12 +96,11 @@ beforeEach(() => {
     bandResponses = {}
 })
 
-afterEach(disposeInstalledSessions)
-
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    disposeInstalledSessions()
 })
 
 describe('a reference to a recipe that cannot run', () => {

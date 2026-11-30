@@ -3,17 +3,20 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {Observable, of} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import {selectFrom} from '~/stateUtils'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import errorIndicatorStyles from '~/widget/errorIndicator.module.css'
 import listItemStyles from '~/widget/listItem.module.css'
 import toolbarButtonStyles from '~/widget/toolbar/toolbarButton.module.css'
+import * as tooltip from '~/widget/tooltip'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
 
 // What the Stack editor marks about its sections, from its output read: an input lacking a band it maps on the Input
@@ -23,9 +26,9 @@ import {tooltipText} from '~/widget/tooltip.test.fixtures'
 // hiding the other's. The real toolbar, list and Band names panel over a real store and source runtime; Earth Engine
 // answers each asset's bands when a test says so.
 
-const earthEngine = vi.hoisted(() => ({requests: []}))
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', () => ({default: {
+const earthEngine = {requests: []}
+const io = {storage: null}
+stubPanelApi(() => ({
     gee: {
         bands$: request => new Observable(subscriber => {
             earthEngine.requests.push({request, subscriber})
@@ -33,38 +36,22 @@ vi.mock('~/apiRegistry', () => ({default: {
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
     },
     recipe: {save$: request => io.storage.save$(request), load$: () => new Observable(), loadAll$: () => of(LISTING)}
-}}))
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
-// The Input imagery list is open, and Band names once a test opens it; the panel editing one input is not, and no
-// button is pressed.
-const panels = vi.hoisted(() => ({open: new Set()}))
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: ({id}) => Component => props => id === 'inputImagery' || panels.open.has(id)
-        ? <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-        : null
 }))
-vi.mock('~/widget/activation/activator', () => ({
-    withActivators: () => Component => props => <Component {...props} activator={{
-        activatables: {button: {active: false, canActivate: true, toggle: () => {}}},
-        updateActivatables: () => {}
-    }}/>
-}))
+stubMessages((key, values) => values ? `${key} ${JSON.stringify(values)}` : key)
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltip, {
     Tooltip: ({msg, disabled, children}) => !disabled && [msg].flat().map(tooltipText).some(line => typeof line === 'string')
         ? <span data-tooltip={JSON.stringify([msg].flat().map(tooltipText).filter(line => typeof line === 'string'))}>{children}</span>
         : children
-}))
+})
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: stack} = await import('./stack')
 const {StackToolbar} = await import('./panels/stackToolbar')
 const {commitRecipe} = await import('~/app/home/body/process/recipe/editing/derivedResult')
 const {EventShield} = await import('~/widget/eventShield')
 const {PortalContainer, PortalContext} = await import('~/widget/portal')
 
-addRecipeType(stack())
+registerPanelRecipeTypes(() => [stack()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -78,28 +65,28 @@ let root, container, store, runtime
 
 beforeEach(() => {
     earthEngine.requests = []
-    panels.open.clear()
 })
-
-afterEach(disposeInstalledSessions)
 
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    disposeInstalledSessions()
 })
 
 describe('an input lacking a band it maps', () => {
     it('is marked on its row and on Input imagery, and Retrieve is not offered; the other input is not marked', async () => {
-        await open(stackOver([input('i-1', ASSET_A, ['red', 'nir']), input('i-2', ASSET_B, ['swir'])]))
+        await open(stackOver([input('i-1', ASSET_A, ['red', 'nir']), input('i-2', ASSET_B, ['swir'])]), {showInputs: false})
 
         await answer({[ASSET_A]: ['red'], [ASSET_B]: ['swir']})
 
-        expect(inputsInError()).toEqual([ASSET_A])
         expect(inputImageryInError()).toBe(true)
-        expect(markedInputs()).toEqual([ASSET_A])
         expect(inputImageryMark()).toBe(UNAVAILABLE_BANDS)
         expect(retrieveOffered()).toBe(false)
+
+        await openPanel(ID, 'inputImagery')
+        expect(inputsInError()).toEqual([ASSET_A])
+        expect(markedInputs()).toEqual([ASSET_A])
     })
 
     it('leaves the recipe as it was configured', async () => {
@@ -197,7 +184,7 @@ describe('a configuration changed after an input was marked', () => {
 describe('an input Stack lacking a band of its own input', () => {
     it('leaves the diagnosis upstream and marks this recipe\'s declaring input', async () => {
         const inner = {...stackOver([input('i-1', ASSET_A, ['red', 'nir'])]), id: 'inner'}
-        await open(stackOver([recipeInput('i-1', inner.id, ['red', 'nir'])]), [inner])
+        await open(stackOver([recipeInput('i-1', inner.id, ['red', 'nir'])]), {records: [inner]})
 
         await answer({[ASSET_A]: ['red']})
 
@@ -286,7 +273,6 @@ describe('a band name saved misspelled', () => {
 
         expect(model()).toEqual(recipe.model)
         expect(bandNamesInError()).toBe(true)
-        await closeBandNames()
         await openBandNames()
         expect(nameFields()).toEqual([{value: 'red-band', error: expect.stringContaining('process.stack.panel.bandNames.invalidFormat')}])
     })
@@ -300,6 +286,7 @@ describe('a band name saved misspelled', () => {
 
         expect(model().bandNames.bandNames[0].bands[0].outputName).toBe('red_band')
         expect(bandNamesInError()).toBe(false)
+        await openBandNames()
         expect(nameFields()).toEqual([{value: 'red_band', error: null}])
     })
 })
@@ -365,9 +352,11 @@ describe('band names saved alike beside an input lacking a band', () => {
         await apply()
         await answer({[ASSET_A]: ['red'], [ASSET_B]: ['swir']})
 
-        expect(nameFields().map(({error}) => error)).toEqual([null, null, null])
         expect(bandNamesInError()).toBe(false)
         expect(inputImageryInError()).toBe(true)
+        await openBandNames()
+        expect(nameFields().map(({error}) => error)).toEqual([null, null, null])
+        await openPanel(ID, 'inputImagery')
         expect(markedInputs()).toEqual([ASSET_A])
     })
 
@@ -390,7 +379,7 @@ describe('band names saved alike beside an input lacking a band', () => {
 describe('an input Stack whose own band names are refused', () => {
     it('marks the input reference, leaving its own Band names section unmarked', async () => {
         const inner = {...named(stackOver([input('i-1', ASSET_A, ['red', 'nir'])]), {'i-1-nir': 'red'}), id: 'inner'}
-        await open(stackOver([recipeInput('i-1', inner.id, ['red'])]), [inner])
+        await open(stackOver([recipeInput('i-1', inner.id, ['red'])]), {records: [inner]})
 
         await answer({[ASSET_A]: ['red', 'nir']})
 
@@ -436,7 +425,7 @@ const Runtime = withSourceRuntime()(({sourceRuntime}) => {
     return null
 })
 
-async function open(recipe, records = []) {
+async function open(recipe, {records = [], showInputs = true} = {}) {
     const initialState = {
         user: {currentUser: {googleTokens: {accessToken: 'token'}}},
         process: {
@@ -459,13 +448,14 @@ async function open(recipe, records = []) {
     document.body.appendChild(container)
     root = createRoot(container)
     await act(async () => root.render(tree()))
+    if (showInputs) await openPanel(ID, 'inputImagery')
     await settled()
 }
 
 const tree = () =>
     <Provider store={store}>
         <SourceRuntimeProvider>
-            <Recipe id={ID}>
+            <PanelRecipe id={ID}>
                 <Runtime/>
                 <EventShield>
                     <PortalContainer/>
@@ -474,14 +464,13 @@ const tree = () =>
                         <StackToolbar/>
                     </PortalContext>
                 </EventShield>
-            </Recipe>
+            </PanelRecipe>
         </SourceRuntimeProvider>
     </Provider>
 
 // Band names opened, as its button opens it.
 async function openBandNames() {
-    panels.open.add('bandNames')
-    await act(async () => root.render(tree()))
+    await openPanel(ID, 'bandNames')
     await settled()
 }
 
@@ -492,12 +481,6 @@ async function typeName(index, name) {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, name)
         field.dispatchEvent(new Event('input', {bubbles: true}))
     })
-    await settled()
-}
-
-async function closeBandNames() {
-    panels.open.delete('bandNames')
-    await act(async () => root.render(tree()))
     await settled()
 }
 

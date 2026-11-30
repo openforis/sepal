@@ -3,41 +3,32 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, expect, it, vi} from 'vitest'
+import {afterEach, expect, it} from 'vitest'
 
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {EventShield} from '~/widget/eventShield'
 import {PortalContainer, PortalContext} from '~/widget/portal'
 
-const harness = vi.hoisted(() => ({deactivate: vi.fn()}))
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/apiRegistry', () => ({default: {}}))
-vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({getRecipeType: () => ({sourceRequirements: []})}))
-vi.mock('~/app/home/body/process/sourceRuntime/sourceRuntimeContext', () => ({
-    withSourceRuntime: () => Component => props => <Component {...props} sourceRuntime={null}/>
-}))
-vi.mock('~/widget/panelWizard', () => ({
-    withPanelWizard: () => Component => props => <Component {...props} panelWizard={{wizard: null}}/>
-}))
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: () => Component => props => <Component {...props} activatable={{active: true, deactivate: harness.deactivate}}/>
-}))
-vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
+stubMessages(key => key)
+registerPanelRecipeTypes(() => [{id: 'MOSAIC', sourceRequirements: []}])
 
 const {defaultModel} = await import('../../opticalMosaicRecipe')
 const {createCompositeOptions} = await import('./compositeOptions')
-const CompositeOptions = createCompositeOptions({id: 'compositeOptions'})
+const ID = 'mosaic'
+const PANEL = 'compositeOptions'
+const CompositeOptions = createCompositeOptions({id: PANEL})
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 let root, container, store
-
-afterEach(disposeInstalledSessions)
 
 afterEach(async () => {
     await act(async () => root?.unmount())
     container?.remove()
     root = container = store = null
+    disposeInstalledSessions()
 })
 
 const models = [
@@ -67,10 +58,9 @@ it.each(models)('keeps %s clean through opening, More/Less, Close and reopening'
     await click('button.less')
     expect(button('button.apply')).toBeUndefined()
     await click('button.close')
-    expect(harness.deactivate).toHaveBeenCalled()
+    expect(button('button.close')).toBeUndefined()
     expect(recipe().model).toEqual(model)
-    await act(async () => root.render(view(false)))
-    await act(async () => root.render(view(true)))
+    await openPanel(ID, PANEL)
     expect(button('button.apply')).toBeUndefined()
     expect(recipe().ui.compositeOptions.dirty).toBe(false)
     expect(recipe().model).toEqual(model)
@@ -85,8 +75,8 @@ it.each(models)('cancels real edits to %s without persisting defaults or changin
     await click('button.cancel')
 
     expect(recipe().model).toEqual(model)
-    await act(async () => root.render(view(false)))
-    await act(async () => root.render(view(true)))
+    expect(button('button.cancel')).toBeUndefined()
+    await openPanel(ID, PANEL)
     expect(button('button.apply')).toBeUndefined()
     expect(recipe().ui.compositeOptions.dirty).toBe(false)
 })
@@ -108,14 +98,13 @@ it('seeds new mosaics with the cloudBuffer field the panel and execution read', 
     expect(defaultModel.compositeOptions).not.toHaveProperty('cloudBuffering')
 })
 
-const recipe = () => store.getState().process.loadedRecipes.mosaic
+const recipe = () => store.getState().process.loadedRecipes[ID]
 const button = label => [...document.querySelectorAll('button')].find(button => button.textContent === label)
 const click = async label => {
     expect(button(label), `Missing button ${label}`).toBeDefined()
     await act(async () => button(label).click())
 }
 const open = async model => {
-    harness.deactivate.mockClear()
     const initial = {
         process: {loadedRecipes: {mosaic: {id: 'mosaic', type: 'MOSAIC', model: _.cloneDeep(model), ui: {}}}, recipes: [], tabs: [{id: 'mosaic'}], saveStates: {}},
         dimensions: {width: 1024, height: 768}
@@ -125,14 +114,15 @@ const open = async model => {
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
-    await act(async () => root.render(view(true)))
+    await act(async () => root.render(view()))
+    await openPanel(ID, PANEL)
 }
-const view = shown => <Provider store={store}>
-    <Recipe id='mosaic'>
+const view = () => <Provider store={store}>
+    <PanelRecipe id={ID}>
         <EventShield>
             <PortalContainer/>
             <PortalContainer id='panels'/>
-            <PortalContext id='panels'>{shown && <CompositeOptions title='Composite options'/>}</PortalContext>
+            <PortalContext id='panels'><CompositeOptions title='Composite options'/></PortalContext>
         </EventShield>
-    </Recipe>
+    </PanelRecipe>
 </Provider>

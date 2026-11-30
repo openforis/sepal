@@ -2,14 +2,18 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {map, of, Subject, throwError} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import {selectFrom} from '~/stateUtils'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import toolbarButtonStyles from '~/widget/toolbar/toolbarButton.module.css'
+import * as tooltip from '~/widget/tooltip'
 
 // What Class Change and Index Change say of an image whose selection their output read refuses (changeImageRequirements.js):
 // its section's toolbar button marks it, Retrieve is refused and previews withdrawn, naming the section, while the panel
@@ -17,16 +21,15 @@ import toolbarButtonStyles from '~/widget/toolbar/toolbarButton.module.css'
 // established - a source still being read, or one that could not be - refuses nothing. The real toolbars and image
 // panels over a real store and source runtime; Earth Engine and recipe storage answer when a test says so.
 
-const fake = vi.hoisted(() => ({requests: [], records: {}, missingAssets: new Set(), versionsHeld: false}))
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', async () => {
-    const {map, of, Subject, throwError} = await import('rxjs')
+const fake = {requests: [], records: {}, missingAssets: new Set(), versionsHeld: false}
+const io = {storage: null}
+stubPanelApi(() => {
     const request = key => {
         const answer$ = new Subject()
         fake.requests.push({key, answer$})
         return answer$
     }
-    return {default: {
+    return {
         recipe: {
             save$: request => io.storage.save$(request),
             // A record a test does not hold is answered when the test says so.
@@ -43,36 +46,16 @@ vi.mock('~/apiRegistry', async () => {
             datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}}),
             bands$: ({asset, recipe}) => request(`bands:${asset || recipe.id}`)
         }
-    }}
-})
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : `${key}`}))
-vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
-// The panels a test opens are open until applied or cancelled; no other is.
-const panels = vi.hoisted(() => ({open: new Set()}))
-vi.mock('~/widget/activation/activatable', async () => {
-    const React = await import('react')
-    return {
-        withActivatable: ({id}) => Component => class extends React.Component {
-            state = {active: true}
-
-            render() {
-                return panels.open.has(id) && this.state.active
-                    ? <Component {...this.props} activatable={{
-                        active: true, activate: () => this.setState({active: true}), deactivate: () => this.setState({active: false})
-                    }}/>
-                    : null
-            }
-        }
     }
 })
+stubMessages((key, values) => values ? `${key} ${JSON.stringify(values)}` : `${key}`)
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltip, {
     Tooltip: ({msg, disabled, children}) => msg && !disabled && typeof msg !== 'function'
         ? <span data-tooltip={JSON.stringify([msg].flat().filter(line => typeof line === 'string'))}>{children}</span>
         : children
-}))
+})
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: classChange} = await import('../classChange/classChange')
 const {default: indexChange} = await import('../indexChange/indexChange')
 const {ClassChangeToolbar} = await import('../classChange/panels/classChangeToolbar')
@@ -84,8 +67,7 @@ const {readRetrieveOutput} = await import('../retrieve/retrieveOutput')
 const {readOutputRequirements, requestGate} = await import('./sourceRequirements')
 const {sourceProblemsOfState} = await import('./selectedSourceStatus')
 
-addRecipeType(classChange())
-addRecipeType(indexChange())
+registerPanelRecipeTypes(() => [classChange(), indexChange()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -94,21 +76,20 @@ const FROM = 'users/x/from'
 const TO = 'users/x/to'
 const LISTING = [{id: ID, name: 'Change', type: 'CLASS_CHANGE', revision: 1}, {id: 'upstream-1', name: 'Upstream', type: 'CLASS_CHANGE', revision: 1}]
 
-let root, store, runtime
+let root, container, store, runtime
 
 beforeEach(() => {
     fake.requests = []
     fake.records = {}
     fake.missingAssets = new Set()
     fake.versionsHeld = false
-    panels.open.clear()
 })
-
-afterEach(disposeInstalledSessions)
 
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
+    container?.remove()
+    disposeInstalledSessions()
 })
 
 const RECIPES = [
@@ -501,11 +482,11 @@ describe('a CLASS_CHANGE image without a legend', () => {
 
     it('is neither marked nor said beside its legend when a set-up wizard arrives at it', async () => {
         const {fromImage: _fromImage, toImage: _toImage, ...model} = recipeOf('CLASS_CHANGE').model
-        await open(ClassChangeToolbar, {...recipeOf('CLASS_CHANGE'), ui: {initialized: false}, model}, ['fromImage'])
+        await open(ClassChangeToolbar, {...recipeOf('CLASS_CHANGE'), ui: {initialized: false}, model})
 
         expect(sectionMark('fromImage')).toBeNull()
         expect(legendErrors()).toEqual([])
-        expect(panelButton('button.done').disabled).toBe(true)
+        expect(panelButton('button.next').disabled).toBe(true)
     })
 })
 
@@ -601,7 +582,6 @@ const Runtime = withSourceRuntime()(({sourceRuntime}) => {
 })
 
 async function open(Toolbar, recipe, openPanels = []) {
-    openPanels.forEach(id => panels.open.add(id))
     const initialState = {
         user: {currentUser: {googleTokens: {accessToken: 'token'}}},
         process: {
@@ -620,13 +600,13 @@ async function open(Toolbar, recipe, openPanels = []) {
     store = createStore((state = opening.state, action) => action.reduce ? action.reduce(state) : state)
     installStore(store)
     opening.openIn(store)
-    const container = document.createElement('div')
+    container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
     await act(async () => root.render(
         <Provider store={store}>
             <SourceRuntimeProvider>
-                <Recipe id={ID}>
+                <PanelRecipe id={ID}>
                     <Runtime/>
                     <EventShield>
                         <PortalContainer/>
@@ -635,10 +615,13 @@ async function open(Toolbar, recipe, openPanels = []) {
                             <Toolbar/>
                         </PortalContext>
                     </EventShield>
-                </Recipe>
+                </PanelRecipe>
             </SourceRuntimeProvider>
         </Provider>
     ))
+    for (const panel of openPanels) {
+        await openPanel(ID, panel)
+    }
     await settled()
 }
 

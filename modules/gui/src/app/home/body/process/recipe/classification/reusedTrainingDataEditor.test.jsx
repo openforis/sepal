@@ -3,17 +3,20 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {of, Subject} from 'rxjs'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, openStoredRecipe} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
-import {ActivationContext} from '~/widget/activation/activationContext'
+import * as events from '~/eventPublisher'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {EventShield} from '~/widget/eventShield'
-import {PanelWizard} from '~/widget/panelWizard'
+import {Notifications} from '~/widget/notifications'
 import {PortalContainer, PortalContext} from '~/widget/portal'
+import * as tooltip from '~/widget/tooltip'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
 
 // The editor of a Classification's or Regression's data set reusing another recipe's training data, which that recipe
@@ -27,55 +30,46 @@ import {tooltipText} from '~/widget/tooltip.test.fixtures'
 // asset's bands at once.
 
 // `answers`: what storage answers for a recipe, where not at once.
-const stored = vi.hoisted(() => ({records: {}, storage: null, answers: {}}))
+const stored = {records: {}, storage: null, answers: {}}
 // What Earth Engine answers an asset holding, where not red and nir.
-const evidence = vi.hoisted(() => ({'users/x/red': ['red'], 'users/x/red-again': ['red']}))
-const editing = vi.hoisted(() => ({dataSetId: null}))
-vi.mock('~/apiRegistry', () => ({default: {
+const evidence = {'users/x/red': ['red'], 'users/x/red-again': ['red']}
+stubPanelApi(() => ({
     gee: {
         bands$: ({asset}) => of((evidence[asset] || ['red', 'nir']).map(name => ({name, arrayDimensions: 0}))),
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
     },
     recipe: {load$: id => stored.answers[id] || stored.storage.load$(id), loadAll$: () => of(listing()), save$: request => stored.storage.save$(request)}
-}}))
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${[key].flat().join('.')} ${JSON.stringify(values)}` : [key].flat().join('.')}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
+}))
+stubMessages((key, values) => values ? `${[key].flat().join('.')} ${JSON.stringify(values)}` : [key].flat().join('.'))
+stubPanelFunctions(Notifications, {error: () => {}})
+stubPanelFunctions(events, {publishEvent: () => {}})
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltip, {
     Tooltip: ({msg, disabled, children}) => !disabled && [msg].flat().map(tooltipText).some(line => typeof line === 'string')
         ? <span data-tooltip={JSON.stringify([msg].flat().map(tooltipText).filter(line => typeof line === 'string'))}>{children}</span>
         : children
-}))
-// The editor of one data set is open: the one reusing the recipe that cannot produce its training data, unless a case
-// edits another.
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: ({id} = {}) => Component => props => id === 'trainingDataSet'
-        ? <Component {...props} activatable={{active: true, dataSetId: editing.dataSetId, activate: () => {}, deactivate: () => {}}}/>
-        : null
-}))
+})
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: classification} = await import('./classification')
 const {default: regression} = await import('../regression/regression')
 const {TrainingDataSet: ClassificationTrainingDataSet} = await import('./panels/trainingData/trainingDataSet')
 const {TrainingDataSet: RegressionTrainingDataSet} = await import('../regression/panels/trainingData/trainingDataSet')
 const {sourceProblemsOfState} = await import('../requirements/selectedSourceStatus')
+const {withSourceProblems} = await import('../requirements/selectedSource')
+const WatchToolbarProblems = withSourceProblems()(() => null)
 
-addRecipeType(classification())
-addRecipeType(regression())
+registerPanelRecipeTypes(() => [classification(), regression()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 let root, container, store, runtime
-
-afterEach(disposeInstalledSessions)
 
 afterEach(async () => {
     stored.answers = {}
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    disposeInstalledSessions()
 })
 
 describe.each([
@@ -409,7 +403,6 @@ async function open(type, TrainingDataSet, {reused = PROVIDER, editing: dataSetI
     const records = recipesOf(type, {reused, providerImages, savedName, dataSets})
     stored.records = Object.fromEntries(records.map(record => [record.id, record]))
     stored.storage = recipeStorage({records})
-    editing.dataSetId = dataSetId
     const initialState = {
         dimensions: {width: 1024, height: 768},
         user: {currentUser: {googleTokens: {accessToken: 'token'}}},
@@ -435,18 +428,16 @@ async function open(type, TrainingDataSet, {reused = PROVIDER, editing: dataSetI
                 <PortalContainer id='test-portal'/>
                 <PortalContext id='test-portal'>
                     <EventShield>
-                        <ActivationContext id='root'>
-                            <Recipe id={CONSUMER}>
-                                <PanelWizard initialized>
-                                    <TrainingDataSet dataCollectionManager={{updateAll: () => {}}}/>
-                                </PanelWizard>
-                            </Recipe>
-                        </ActivationContext>
+                        <PanelRecipe id={CONSUMER}>
+                            <WatchToolbarProblems recipeId={CONSUMER}/>
+                            <TrainingDataSet dataCollectionManager={{updateAll: () => {}}}/>
+                        </PanelRecipe>
                     </EventShield>
                 </PortalContext>
             </SourceRuntimeProvider>
         </Provider>
     ))
+    await openPanel(CONSUMER, 'trainingDataSet', {dataSetId})
     await settled()
 }
 
