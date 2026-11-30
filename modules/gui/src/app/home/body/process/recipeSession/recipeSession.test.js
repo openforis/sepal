@@ -1,5 +1,13 @@
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {Subject} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
+
+import {actionBuilder} from '~/action-builder'
+
+import {createReduxSourceEnvironment} from '../sourceRuntime/reduxSourceEnvironment'
+import {recipePersistence} from './recipePersistence'
+import {recipeSessionOf, startRecipeSession} from './recipeSession'
+import {disposeInstalledSessions, installStore} from './recipeSession.test.fixtures'
 
 // A store's recipe session (recipeSession.js) is its own: the claims on its recipe cache are shared by every adapter
 // it gives - the UI's and the source runtime's - and by no other store's session. Disposed, it sends nothing it queued,
@@ -7,44 +15,27 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 // already sent runs to its end: storage may have accepted it. Over the real store, action builder, save coordinator
 // and source environment; storage and compression answer when a case says so.
 
-const io = vi.hoisted(() => ({saves: [], compressions: [], reads: []}))
-
-vi.mock('~/apiRegistry', async () => {
-    const {Subject} = await import('rxjs')
-    return {default: {recipe: {
-        save$: request => {
-            const response = new Subject()
-            io.saves.push({request, response})
-            return response
-        },
-        load$: id => {
-            const read = new Subject()
-            io.reads.push({id, read})
-            return read
-        }
-    }}}
+const io = {saves: [], compressions: [], reads: []}
+const persistence = recipePersistence({
+    load$: id => {
+        const read = new Subject()
+        io.reads.push({id, read})
+        return read
+    },
+    save$: request => {
+        const response = new Subject()
+        io.saves.push({request, response})
+        return response
+    }
+}, recipe => {
+    const compressed = new Subject()
+    io.compressions.push({recipe, compressed})
+    return compressed
 })
-vi.mock('~/gzip', async () => {
-    const {Subject} = await import('rxjs')
-    return {gzip$: recipe => {
-        const compressed = new Subject()
-        io.compressions.push({recipe, compressed})
-        return compressed
-    }}
-})
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-
-const {actionBuilder} = await import('~/action-builder')
-const {initStore} = await import('~/store')
-const {recipeSessionOf, startRecipeSession} = await import('./recipeSession')
-const {createReduxSourceEnvironment} = await import('../sourceRuntime/reduxSourceEnvironment')
+const reportProblem = () => {}
 
 const ID = 'recipe-1'
 const RECORD = {id: ID, type: 'BAND_MATH', revision: 1, model: {bands: ['VV', 'VH', 'ratio']}}
-
-const stores = []
 
 beforeEach(() => {
     io.saves = []
@@ -52,13 +43,15 @@ beforeEach(() => {
     io.reads = []
 })
 
-afterEach(() => stores.splice(0).forEach(store => recipeSessionOf(store).dispose()))
+afterEach(disposeInstalledSessions)
 
 describe('a store\'s session', () => {
-    it('is started with the store, never by being asked for', () => {
+    it('is started once with the store, never by being asked for', () => {
         const store = createStore((state, action) => action.reduce ? action.reduce(state) : state, {process: {loadedRecipes: {}}})
 
         expect(() => recipeSessionOf(store)).toThrow('No recipe session was started for this store')
+        installStore(store, persistence, reportProblem)
+        expect(startRecipeSession(store, persistence, reportProblem)).toBe(recipeSessionOf(store))
     })
 })
 
@@ -82,6 +75,7 @@ describe('a disposed session', () => {
         edit(store, ['VV'])
 
         recipeSessionOf(store).dispose()
+        expect(io.compressions[0].compressed.observed).toBe(false)
         compress(0)
         await answered()
 
@@ -163,10 +157,7 @@ const holding = record =>
 // Installed with its session, as the application installs its store (index.jsx).
 const installed = process => {
     const store = createStore((state, action) => action.reduce ? action.reduce(state) : state, {process})
-    initStore(store)
-    startRecipeSession(store)
-    stores.push(store)
-    return store
+    return installStore(store, persistence, reportProblem)
 }
 
 const edit = (store, bands) =>

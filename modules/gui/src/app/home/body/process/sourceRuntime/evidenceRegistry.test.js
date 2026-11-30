@@ -16,8 +16,7 @@ const recipeLoad$ = vi.fn()
 
 vi.mock('~/apiRegistry', () => ({
     default: {
-        gee: {bands$: (...args) => bands$(...args), assetMetadata$: (...args) => assetMetadata$(...args)},
-        recipe: {load$: (...args) => recipeLoad$(...args)}
+        gee: {bands$: (...args) => bands$(...args), assetMetadata$: (...args) => assetMetadata$(...args)}
     }
 }))
 
@@ -82,7 +81,7 @@ const sync = props => {
         }),
         sessionChanges$: changes$,
         claimRecords: () => current.sessionCache
-            ? new RecipeCacheClaimant({claims, cache: sessionCache})
+            ? new RecipeCacheClaimant({claims, cache: sessionCache, load$: recipeLoad$})
             : {use: () => {}, load$: id => current.loadRecipe$(id), reload$: id => current.reloadRecipe$(id), release: () => {}},
         claimAssets: ids => current.claimAssets?.(ids) || (() => {}),
         write: ({writes}) => {
@@ -120,7 +119,7 @@ const sync = props => {
         rerender,
         evidence: () => published(dispatched),
         cached: () => current.loadedRecipes,
-        cacheClaimant: () => new RecipeCacheClaimant({claims, cache: sessionCache})
+        cacheClaimant: () => new RecipeCacheClaimant({claims, cache: sessionCache, load$: recipeLoad$})
     }
 }
 

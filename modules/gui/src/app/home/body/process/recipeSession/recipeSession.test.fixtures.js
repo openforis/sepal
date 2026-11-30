@@ -2,27 +2,34 @@ import {act} from 'react'
 import {expect, vi} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
+import api from '~/apiRegistry'
+import {gzip$} from '~/gzip'
 import {initStore} from '~/store'
 
+import {recipePersistence} from './recipePersistence'
 import {recipeSessionOf, startRecipeSession} from './recipeSession'
 import {checkSaves} from './recipeStorage.test.fixtures'
+import {reportSaveProblem} from './reportSaveProblem'
 
 // A test's store installed as the application installs its own (index.jsx): with its recipe session, which lives as long
 // as the store does. A test file disposes the sessions of the stores it installed as each test ends
 // (`afterEach(disposeInstalledSessions)`), so nothing a test's session still has to do - a save being compressed or
 // sent, a wait being timed - runs on into the next. Once all are disposed, the test fails for any save storage refused
-// or could not process (checkSaves, recipeStorage.test.fixtures.js).
+// or could not process (checkSaves, recipeStorage.test.fixtures.js). Each store is restored to its predecessor.
 const installed = []
 
-export const installStore = store => {
-    initStore(store)
-    startRecipeSession(store)
-    installed.push(store)
+export const installStore = (store, persistence = recipePersistence(api.recipe, gzip$), reportProblem = reportSaveProblem) => {
+    const restore = initStore(store)
+    const session = startRecipeSession(store, persistence, reportProblem)
+    installed.push(() => {
+        session.dispose()
+        restore()
+    })
     return store
 }
 
 export const disposeInstalledSessions = () => {
-    installed.splice(0).forEach(store => recipeSessionOf(store).dispose())
+    installed.splice(0).reverse().forEach(dispose => dispose())
     checkSaves()
 }
 

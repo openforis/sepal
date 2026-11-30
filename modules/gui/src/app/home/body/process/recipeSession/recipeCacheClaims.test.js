@@ -1,14 +1,13 @@
 import {of, Subject} from 'rxjs'
 import {beforeEach, describe, expect, it, vi} from 'vitest'
 
+import {RecipeCacheClaimant, RecipeCacheClaims} from './recipeCacheClaims'
+
 // A session's recipe cache, as its claimants use it: whether a response read from storage may be written, and how
 // long an entry stays. The decision about a response is made when it arrives, against what the session holds then.
 // The session is a plain map here, with claims of its own; storage is `load$`.
 
 const load$ = vi.fn()
-vi.mock('~/apiRegistry', () => ({default: {recipe: {load$: (...args) => load$(...args)}}}))
-
-const {RecipeCacheClaimant, RecipeCacheClaims} = await import('./recipeCacheClaims')
 
 const PERSISTED = {id: 'source-1', type: 'CCDC', model: {presets: ['persisted']}, revision: 4}
 const DRAFT = {id: 'source-1', type: 'CCDC', model: {presets: ['edited']}, revision: 3}
@@ -207,7 +206,7 @@ describe('a response arriving after its claimant released', () => {
     })
 })
 
-const claimant = () => new RecipeCacheClaimant({claims, cache: session})
+const claimant = () => new RecipeCacheClaimant({claims, cache: session, load$})
 
 const read = request$ => {
     let result
