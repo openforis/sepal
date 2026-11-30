@@ -2,16 +2,30 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {Subject} from 'rxjs'
+import {NEVER, Observable, of, Subject} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
 import {recipeContent} from '~/app/home/body/process/recipe/outputs/recipeContent'
 import {Recipe, withRecipe} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
-import {createRecipeReads, SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import {getRecipeType} from '~/app/home/body/process/recipeTypeRegistry'
+import {createRecipeReads, SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as previewModule from '~/app/home/map/layer/earthEngineImageLayer'
 import {compose} from '~/compose'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {Notifications} from '~/widget/notifications'
+import {TabContext} from '~/widget/tabs/tabContext'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
+
+import classification from '../classification/classification'
+import {RecipeImageLayer} from '../map/recipeImageLayer'
+import opticalMosaic from '../opticalMosaic/opticalMosaic'
+import {mapProductGate} from '../requirements/operationAvailability'
+import {withSourceProblems} from '../requirements/selectedSource'
+import ccdc from './ccdc'
+import {getPreSetVisualizations} from './visualizations'
 
 // The count a CCDC's map shows by default is a named map product (type/ccdc.js), described from configuration, and held
 // to the analysis prerequisites of its type (analysisPrerequisites, #sepal/recipe/output/readiness): the Classification
@@ -21,26 +35,22 @@ import {tooltipText} from '~/widget/tooltip.test.fixtures'
 // the CCDC's own description. Over a real store, source runtime, recipe types and layer; the preview, the CCDC's layer
 // form, storage and Earth Engine are faked, an asset's bands or a record answered when a test says so.
 
-const fake = vi.hoisted(() => ({observations: [], loads: {}}))
-vi.mock('~/apiRegistry', async () => {
-    const {NEVER, Observable, of} = await import('rxjs')
-    return {default: {
-        gee: {
-            bands$: request => new Observable(subscriber => {
-                fake.observations.push({request, subscriber})
-            }),
-            assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
-        },
-        recipe: {save$: () => NEVER, load$: id => fake.loads[id] || NEVER, loadAll$: () => of(LISTING)}
-    }}
-})
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-const {notifyError} = vi.hoisted(() => ({notifyError: vi.fn()}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: notifyError}}))
-vi.mock('~/widget/tooltip', () => ({Tooltip: ({children}) => children}))
+const fake = {observations: [], loads: {}}
+stubPanelApi(() => ({
+    gee: {
+        bands$: request => new Observable(subscriber => {
+            fake.observations.push({request, subscriber})
+        }),
+        assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
+    },
+    recipe: {save$: () => NEVER, load$: id => fake.loads[id] || NEVER, loadAll$: () => of(LISTING)}
+}))
+stubMessages((key, values) => values ? `${key} ${JSON.stringify(values)}` : key)
+const notifyError = vi.fn()
+stubPanelFunctions(Notifications, {error: notifyError})
 // Constructing a preview layer is what requests a preview: the map mounts it and Earth Engine is asked for its tiles.
-const previews = vi.hoisted(() => ({constructed: [], shown: undefined, output: undefined}))
-vi.mock('~/app/home/map/layer/earthEngineImageLayer', () => ({
+const previews = {constructed: [], shown: undefined, output: undefined}
+stubPanelFunctions(previewModule, {
     EarthEngineImageLayer: class {
         constructor({previewRequest, watchedProps}) {
             previews.constructed.push(this)
@@ -49,22 +59,9 @@ vi.mock('~/app/home/map/layer/earthEngineImageLayer', () => ({
         }
         removeFromMap() {}
     }
-}))
+})
 
-const {addRecipeType, getRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
-const {default: ccdc} = await import('./ccdc')
-const {default: classification} = await import('../classification/classification')
-const {default: opticalMosaic} = await import('../opticalMosaic/opticalMosaic')
-const {getPreSetVisualizations} = await import('./visualizations')
-const {RecipeImageLayer} = await import('../map/recipeImageLayer')
-const {withSourceProblems} = await import('../requirements/selectedSource')
-const {mapProductGate} = await import('../requirements/operationAvailability')
-const {withSourceRuntime} = await import('../../sourceRuntime/sourceRuntimeContext')
-const {TabContext} = await import('~/widget/tabs/tabContext')
-
-addRecipeType(ccdc())
-addRecipeType(classification())
-addRecipeType(opticalMosaic())
+registerPanelRecipeTypes(() => [ccdc(), classification(), opticalMosaic()])
 // The CCDC's own layer form is replaced by one that reports the layer it is given to draw.
 const CountRenderer = ({layer, imageOutput}) => {
     previews.shown = layer
@@ -72,8 +69,6 @@ const CountRenderer = ({layer, imageOutput}) => {
     return null
 }
 const recipeRendererFor = type => type === 'CCDC' ? CountRenderer : undefined
-
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 let root, container, store, runtime
 
@@ -86,12 +81,11 @@ beforeEach(() => {
     notifyError.mockReset()
 })
 
-afterEach(disposeInstalledSessions)
-
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    disposeInstalledSessions()
 })
 
 it('uses each layer\'s own CCDC renderer when a Mosaic hosts both layers', async () => {

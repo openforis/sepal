@@ -9,36 +9,40 @@ import {actionBuilder} from '~/action-builder'
 import {createImageLayerSourceResolver} from '~/app/home/body/process/imageLayerSources'
 import {MapLayerSourceContext} from '~/app/home/body/process/mapLayerSourceContext'
 import {Recipe, withRecipe} from '~/app/home/body/process/recipeContext'
+import {stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {EventShield} from '~/widget/eventShield'
 import {Notifications} from '~/widget/notifications'
 import {PortalContainer} from '~/widget/portal'
+import * as splitOverlay from '~/widget/split/splitOverlay'
 import {TabContext} from '~/widget/tabs/tabContext'
 
+import * as featureLayers from '../featureLayers'
 import {MapAreaContext} from '../mapAreaContext'
+import * as mapAreaMenu from '../mapAreaMenu'
 import {toVisualizations} from './assetVisualizationParser'
 
-const {assetMetadata$, preview$, assetVersions$} = vi.hoisted(() => ({
-    assetMetadata$: vi.fn(), preview$: vi.fn(), assetVersions$: vi.fn()
-}))
-vi.mock('~/apiRegistry', () => ({default: {
+const assetMetadata$ = vi.fn()
+const preview$ = vi.fn()
+const assetVersions$ = vi.fn()
+stubPanelApi(() => ({
     gee: {assetMetadata$, preview$, assetVersions$},
     recipe: {loadAll$: () => NEVER, load$: () => NEVER}
-}}))
-vi.mock('~/translate', () => ({msg: key => key}))
+}))
+stubMessages(key => key)
 // Only map/menu placement and unrelated overlays are omitted. The layer, selector, Combo, Redux, the source runtime that
 // keeps the asset's evidence, MapAreaLayout and EarthEngineImageLayer request/cancellation path are real.
-vi.mock('~/widget/split/splitOverlay', () => ({SplitOverlay: ({children}) => children}))
-vi.mock('../mapAreaMenu', () => ({MapAreaMenu: ({form}) => form}))
-vi.mock('../featureLayers', () => ({FeatureLayers: () => null}))
-
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
+stubPanelFunctions(splitOverlay, {SplitOverlay: ({children}) => children})
+stubPanelFunctions(mapAreaMenu, {MapAreaMenu: ({form}) => form})
+stubPanelFunctions(featureLayers, {FeatureLayers: () => null})
 
 let root, container, store, remoteMetadata, remoteVersion, activePreviews
 
+stubPanelFunctions(Notifications, {error: () => {}})
+
 beforeEach(() => {
-    vi.spyOn(Notifications, 'error').mockImplementation(() => {})
     assetMetadata$.mockReset().mockImplementation(() => of(remoteMetadata))
     remoteVersion = 'original'
     // The token Earth Engine reports for the asset now, answered at once.
@@ -50,13 +54,12 @@ beforeEach(() => {
     }))
 })
 
-afterEach(disposeInstalledSessions)
-
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
-    vi.restoreAllMocks()
+    disposeInstalledSessions()
+    expect(activePreviews).toBe(0)
 })
 
 describe('an asset replaced while its Map Layers layer stays open', () => {

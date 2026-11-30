@@ -3,19 +3,38 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {asapScheduler, observeOn, of, Subject} from 'rxjs'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
+import {readImageOutput} from '#sepal/recipe/output/readImageOutput'
+import {recipeType} from '#sepal/recipe/recipeTypeRegistry'
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, savedDraft, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as previewModule from '~/app/home/map/layer/earthEngineImageLayer'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import lookStyles from '~/style/look.module.css'
 import {ActivationContext} from '~/widget/activation/activationContext'
+import {EventShield} from '~/widget/eventShield'
+import {PortalContainer, PortalContext} from '~/widget/portal'
+import {TabContext} from '~/widget/tabs/tabContext'
+
+import {RecipeImageLayer} from '../map/recipeImageLayer'
+import {buildMapDependencyGraph} from '../outputs/mapDependencyGraph'
+import remapping from '../remapping/remapping'
+import {getPreSetVisualizations} from '../remapping/visualizations'
+import {retrieveAvailability} from '../requirements/operationAvailability'
+import {sourceProblemsOfState} from '../requirements/selectedSourceStatus'
+import {requestGate} from '../requirements/sourceRequirements'
+import stack from '../stack/stack'
+import bandMath from './bandMath'
+import {BandMathToolbar} from './panels/bandMathToolbar'
 
 // Real input add/remove/apply, and what their commits derive, over saved-model-shaped references. Source observations
 // are synthetic; readiness, section feedback and the downstream gates are the real shared reads.
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', () => ({default: {
+const io = {storage: null}
+stubPanelApi(() => ({
     gee: {
         bands$: ({asset, recipe, includeDataTypes}) => of((asset || recipe?.id === SOURCE ? ['red', 'nir'] : ['expr', 'mean'])
             .map(name => includeDataTypes ? {name, arrayDimensions: 0} : name)),
@@ -26,37 +45,18 @@ vi.mock('~/apiRegistry', () => ({default: {
         datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}})
     },
     recipe: {save$: request => io.storage.save$(request), load$: id => io.storage.load$(id), loadAll$: () => of([])}
-}}))
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
-const preview = vi.hoisted(() => ({shown: null}))
-vi.mock('~/app/home/map/layer/earthEngineImageLayer', () => ({EarthEngineImageLayer: class {
+}))
+stubMessages((key, values) => values ? `${key} ${JSON.stringify(values)}` : key)
+const preview = {shown: null}
+stubPanelFunctions(previewModule, {EarthEngineImageLayer: class {
     constructor({previewRequest, watchedProps}) {
         this.previewRequest = previewRequest
         this.watchedProps = watchedProps
     }
     removeFromMap() {}
-}}))
+}})
 
-const {addRecipeType} = await import('../../recipeTypeRegistry')
-const {default: bandMath} = await import('./bandMath')
-const {default: remapping} = await import('../remapping/remapping')
-const {default: stack} = await import('../stack/stack')
-const {BandMathToolbar} = await import('./panels/bandMathToolbar')
-const {EventShield} = await import('~/widget/eventShield')
-const {PortalContainer, PortalContext} = await import('~/widget/portal')
-const {readImageOutput} = await import('#sepal/recipe/output/readImageOutput')
-const {recipeType} = await import('#sepal/recipe/recipeTypeRegistry')
-const {buildMapDependencyGraph} = await import('../outputs/mapDependencyGraph')
-const {requestGate} = await import('../requirements/sourceRequirements')
-const {sourceProblemsOfState} = await import('../requirements/selectedSourceStatus')
-const {retrieveAvailability} = await import('../requirements/operationAvailability')
-const {RecipeImageLayer} = await import('../map/recipeImageLayer')
-const {getPreSetVisualizations} = await import('../remapping/visualizations')
-const {TabContext} = await import('~/widget/tabs/tabContext')
-addRecipeType(bandMath())
-addRecipeType(remapping())
-addRecipeType(stack())
+registerPanelRecipeTypes(() => [bandMath(), remapping(), stack()])
 const RemappingRenderer = ({layer}) => {
     preview.shown = layer
     return null
@@ -69,9 +69,10 @@ const SOURCE = 'users/x/source'
 const OTHER = 'users/x/other'
 const IMG = 'process.panels.inputImagery.button'
 let root, container, store
-afterEach(disposeInstalledSessions)
-
-afterEach(async () => close())
+afterEach(async () => {
+    await close()
+    disposeInstalledSessions()
+})
 
 describe.each(['ASSET', 'RECIPE_REF'])('restoring a %s input', type => {
     it.each([false, true])('restores both reference kinds and calculated outputs, save/reopen=%s', async reopen => {
@@ -94,8 +95,11 @@ describe.each(['ASSET', 'RECIPE_REF'])('restoring a %s input', type => {
         const unsubscribe = store.subscribe(() => {
             if (images().some(image => image.id === SOURCE && image.type === type)) applied.push(model())
         })
-        await press('button.apply')
-        unsubscribe()
+        try {
+            await press('button.apply')
+        } finally {
+            unsubscribe()
+        }
         const restored = images().find(image => image.id === SOURCE)
         expect(restored.imageId).not.toBe('old-input')
         expect(restored.name).toBe('i1')

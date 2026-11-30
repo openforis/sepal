@@ -1,23 +1,35 @@
-import React, {act} from 'react'
+import {act, useReducer} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {Observable, of, Subject} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
+import bandMath from '~/app/home/body/process/recipe/bandMath/bandMath'
+import {BandMathImageLayer} from '~/app/home/body/process/recipe/bandMath/bandMathImageLayer'
+import {RecipeImageLayer} from '~/app/home/body/process/recipe/map/recipeImageLayer'
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as previewModule from '~/app/home/map/layer/earthEngineImageLayer'
+import * as mapAreaLayout from '~/app/home/map/mapAreaLayout'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import * as comboModule from '~/widget/combo'
 import {EventShield} from '~/widget/eventShield'
+import {Notifications} from '~/widget/notifications'
 import {PortalContainer} from '~/widget/portal'
+import {TabContext} from '~/widget/tabs/tabContext'
+
+import {MapAreaContext} from '../mapAreaContext'
 
 // What a recipe layer's visualization selector shows as chosen while the layer's bands are read again, and once they
 // are. A Band Math recipe on another recipe's map, over a real store, source runtime, layer, selector and Combo; only map
 // placement is left out, and Earth Engine answers each observation of the Band Math image when a test says so.
 
-const earthEngine = vi.hoisted(() => ({observations: []}))
+const earthEngine = {observations: []}
 
-vi.mock('~/apiRegistry', () => ({default: {
+stubPanelApi(() => ({
     gee: {
         bands$: () => new Observable(subscriber => {
             earthEngine.observations.push(subscriber)
@@ -25,40 +37,28 @@ vi.mock('~/apiRegistry', () => ({default: {
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
     },
     recipe: {save$: () => new Observable(), load$: () => new Observable(), loadAll$: () => of(LISTING)}
-}}))
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/app/home/map/layer/earthEngineImageLayer', () => ({
+}))
+stubMessages(key => key)
+stubPanelFunctions(Notifications, {error: () => {}})
+stubPanelFunctions(previewModule, {
     EarthEngineImageLayer: class {
         constructor({watchedProps}) {
             this.watchedProps = watchedProps
         }
         removeFromMap() {}
     }
-}))
-vi.mock('~/app/home/map/mapAreaLayout', () => ({MapAreaLayout: ({form}) => form}))
-// The real Combo, passed what the selector gives it, so its busy indicator can be read without its styling.
-const combo = vi.hoisted(() => ({props: null}))
-vi.mock('~/widget/combo', async importOriginal => {
-    const {createElement} = await import('react')
-    const actual = await importOriginal()
-    return {...actual, Combo: props => {
-        combo.props = props
-        return createElement(actual.Combo, props)
-    }}
 })
+stubPanelFunctions(mapAreaLayout, {MapAreaLayout: ({form}) => form})
+// The real Combo, passed what the selector gives it, so its busy indicator can be read without its styling.
+const combo = {props: null}
+const Combo = comboModule.Combo
+stubPanelFunctions(comboModule, {Combo: props => {
+    combo.props = props
+    return <Combo {...props}/>
+}})
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
-const {default: bandMath} = await import('~/app/home/body/process/recipe/bandMath/bandMath')
-const {BandMathImageLayer} = await import('~/app/home/body/process/recipe/bandMath/bandMathImageLayer')
-const {RecipeImageLayer} = await import('~/app/home/body/process/recipe/map/recipeImageLayer')
-const {TabContext} = await import('~/widget/tabs/tabContext')
-const {MapAreaContext} = await import('../mapAreaContext')
-
-addRecipeType(bandMath())
+registerPanelRecipeTypes(() => [bandMath()])
 const recipeRendererFor = type => type === 'BAND_MATH' ? BandMathImageLayer : undefined
-
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const HOST = 'host-1'
 const SOURCE_ID = 'band-math-layer'
@@ -78,12 +78,11 @@ beforeEach(() => {
     combo.props = null
 })
 
-afterEach(disposeInstalledSessions)
-
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    disposeInstalledSessions()
 })
 
 describe.each([
@@ -273,7 +272,7 @@ async function openLayer({chosen}) {
 let rerender = null
 
 const Layer = () => {
-    const [, update] = React.useReducer(count => count + 1, 0)
+    const [, update] = useReducer(count => count + 1, 0)
     rerender = update
     return (
         <RecipeImageLayer

@@ -4,11 +4,14 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {NEVER} from 'rxjs'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
 import {MapLayerSourceContext} from '~/app/home/body/process/mapLayerSourceContext'
+import * as recipeInput from '~/app/home/body/process/recipe/sources/recipeInput'
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {ActivationContext} from '~/widget/activation/activationContext'
 import buttonSelectStyles from '~/widget/buttonSelect.module.css'
 import crudItemStyles from '~/widget/crudItem.module.css'
@@ -16,23 +19,28 @@ import errorIndicatorStyles from '~/widget/errorIndicator.module.css'
 import {EventShield} from '~/widget/eventShield'
 import {PortalContainer, PortalContext} from '~/widget/portal'
 import {Toolbar} from '~/widget/toolbar/toolbar'
+import * as tooltip from '~/widget/tooltip'
 
+import {createImageLayerSourceResolver} from '../imageLayerSources'
+import {initializeLayers} from '../recipe/map/recipeImageLayerSource'
+import masking from '../recipe/masking/masking'
 import areaStyles from './areas.module.css'
 import layerStyles from './imageLayerSources.module.css'
+import {MapLayout, MapLayoutButton} from './mapLayout'
 
 // Renaming, in the Layers panel as a user opens it from the toolbar, the layer sources a Masking recipe's layout does
 // not own: one derived from an input it reads, and one kept from an input it no longer reads because a map area shows
 // it. Its area shows the derived one. Activation is real; the recipe picker of the Edit form is not rendered.
 
-vi.mock('~/apiRegistry', () => ({default: {recipe: {load$: () => NEVER, loadAll$: () => NEVER, save$: () => NEVER}}}))
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-vi.mock('~/app/home/body/process/recipe/sources/recipeInput', () => ({RecipeInput: () => null}))
+stubPanelApi(() => ({recipe: {load$: () => NEVER, loadAll$: () => NEVER, save$: () => NEVER}}))
+stubMessages((key, values) => values ? `${key} ${JSON.stringify(values)}` : key)
+stubPanelFunctions(recipeInput, {RecipeInput: () => null})
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltip, {
     Tooltip: ({msg, children}) => typeof msg === 'string'
         ? <span data-tooltip={msg}>{children}</span>
         : children
-}))
+})
 
 // A menu opened ignores presses for its first moments (blurDetector.jsx), so a press elsewhere waits them out.
 const MENU_SETTLED_MS = 150
@@ -43,25 +51,16 @@ const OLD_INPUT = 'old-input'
 const MANUAL = 'layer-1'
 const LISTING = [{id: OPTICAL, name: 'optical'}, {id: MASK, name: 'mask'}, {id: OLD_INPUT, name: 'old input'}, {id: 'other', name: 'other'}]
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
-const {default: masking} = await import('../recipe/masking/masking')
-const {initializeLayers} = await import('../recipe/map/recipeImageLayerSource')
-const {createImageLayerSourceResolver} = await import('../imageLayerSources')
-const {MapLayout, MapLayoutButton} = await import('./mapLayout')
-
-addRecipeType(masking())
+registerPanelRecipeTypes(() => [masking()])
 const resolveSource = createImageLayerSourceResolver(() => undefined)
 
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
-
-let root, store
-
-afterEach(disposeInstalledSessions)
+let root, container, store
 
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
-    document.body.innerHTML = ''
+    container?.remove()
+    disposeInstalledSessions()
 })
 
 describe('renaming a layer source derived from an input', () => {
@@ -225,6 +224,7 @@ const MASKING = {
 // Layers opened from the toolbar, as the recipe opens: its saved layers kept, its own sources added.
 const open = async model => {
     await act(async () => root?.unmount())
+    container?.remove()
     store = createStore(
         (state = {
             dimensions: {width: 1024, height: 768},
@@ -233,7 +233,7 @@ const open = async model => {
     )
     installStore(store)
     initializeLayers({recipeId: model.id, savedLayers: model.layers})
-    const container = document.createElement('div')
+    container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
     await act(async () => root.render(
