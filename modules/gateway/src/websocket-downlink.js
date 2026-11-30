@@ -1,7 +1,7 @@
 import {catchError, debounceTime, EMPTY, filter, firstValueFrom, groupBy, interval, map, mergeMap, scan, Subject, takeUntil} from 'rxjs'
 import {v4 as uuid} from 'uuid'
 
-import {CLIENT_DOWN, CLIENT_UP, CLIENT_VERSION_MISMATCH, SUBSCRIPTION_DOWN, SUBSCRIPTION_UP, USER_DOWN, USER_UP} from '#sepal/event/definitions'
+import {CLIENT_DOWN, CLIENT_UP, CLIENT_VERSION_MISMATCH, GUI_VERSION, SUBSCRIPTION_DOWN, SUBSCRIPTION_UP, USER_DOWN, USER_UP} from '#sepal/event/definitions'
 import {getLogger} from '#sepal/log'
 
 import {clientTag, moduleTag, userTag} from './tag.js'
@@ -10,7 +10,7 @@ const log = getLogger('websocket/downlink')
 
 const HEARTBEAT_INTERVAL_MS = 10 * 1000
 
-const initializeDownlink = ({servers, clients, wss, userStore, event$}) => {
+const initializeDownlink = ({servers, clients, wss, userStore, event$, guiVersion}) => {
 
     const heartbeatResponse$ = new Subject()
     const client$ = new Subject()
@@ -134,6 +134,7 @@ const initializeDownlink = ({servers, clients, wss, userStore, event$}) => {
         // fresh id and re-asserts).
         clients.send(clientId, {clientId})
         clients.send(clientId, {modules: {state: servers.list()}})
+        guiVersion.version && clients.sendEventToClient(username, clientId, GUI_VERSION, {version: guiVersion.version})
         event$.next({type: CLIENT_UP, data: {username, clientId}})
     }
 
@@ -142,7 +143,7 @@ const initializeDownlink = ({servers, clients, wss, userStore, event$}) => {
             try {
                 const {version, hb, module, subscriptionId, subscribed, unsubscribed, data} = JSON.parse(message)
                 if (version) {
-                    onVersion(username, clientId, version)
+                    onVersion(username, clientId)
                 } else if (hb) {
                     onHeartbeat(username, clientId, hb)
                 } else if (subscribed) {
@@ -160,10 +161,12 @@ const initializeDownlink = ({servers, clients, wss, userStore, event$}) => {
         }
     }
 
-    // Only GUIs older than the self-checking one report their version.
-    const onVersion = (username, clientId, {buildNumber}) => {
-        log.info(`${clientTag(username, clientId)} running outdated version:`, buildNumber)
-        event$.next({type: CLIENT_VERSION_MISMATCH, data: {username, clientId}})
+    // Only GUIs from before the gateway announced the gui version report theirs, as a build number
+    const onVersion = (username, clientId) => {
+        if (guiVersion.version) {
+            log.info(`${clientTag(username, clientId)} runs a gui from before ${guiVersion.version}`)
+            clients.sendEventToClient(username, clientId, CLIENT_VERSION_MISMATCH)
+        }
     }
 
     const onHeartbeat = (username, clientId, hb) => {
@@ -218,6 +221,20 @@ const initializeDownlink = ({servers, clients, wss, userStore, event$}) => {
         event$.next({type: CLIENT_DOWN, data: {username, clientId}})
         clients.remove(clientId)
     }
+
+    const onGuiVersion = version => {
+        clients.broadcastEvent(GUI_VERSION, {version})
+        // The only message GUIs from before the gateway announced the gui version understand
+        clients.broadcastEvent(CLIENT_VERSION_MISMATCH)
+    }
+
+    guiVersion.change$.pipe(
+        filter(version => version)
+    ).subscribe({
+        next: version => onGuiVersion(version),
+        error: error => log.error('Unexpected gui version stream error', error),
+        complete: () => log.error('Unexpected gui version stream closed')
+    })
 
     wss.on('connection', (ws, _req, username, sessionId) =>
         onClientConnected(ws, username, sessionId)

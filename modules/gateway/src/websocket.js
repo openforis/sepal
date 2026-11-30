@@ -6,12 +6,12 @@ import {initializeEvents} from './websocket-events.js'
 import {Servers} from './websocket-server.js'
 import {initializeUplink} from './websocket-uplink.js'
 
-const initializeWebSocketServer = ({wss, userStore, event$}) => {
+const initializeWebSocketServer = ({wss, userStore, event$, guiVersion}) => {
     const servers = Servers()
     const clients = Clients()
 
     initializeUplink({servers, clients, event$})
-    initializeDownlink({servers, clients, wss, userStore, event$})
+    initializeDownlink({servers, clients, wss, userStore, event$, guiVersion})
     initializeEvents({servers, clients, userStore, event$})
 }
 

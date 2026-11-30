@@ -5,7 +5,7 @@ import {afterEach, beforeEach, describe, mock, test} from 'node:test'
 import {of, Subject} from 'rxjs'
 import {WebSocket} from 'ws'
 
-import {CLIENT_DOWN, CLIENT_UP, CLIENT_VERSION_MISMATCH, USER_DOWN, USER_UP} from '#sepal/event/definitions'
+import {CLIENT_DOWN, CLIENT_UP, CLIENT_VERSION_MISMATCH, GUI_VERSION, USER_DOWN, USER_UP} from '#sepal/event/definitions'
 
 import {Clients} from './websocket-client.js'
 import {initializeDownlink} from './websocket-downlink.js'
@@ -86,17 +86,67 @@ describe('heartbeat', () => {
     })
 })
 
-describe('version', () => {
-    test('a client that reports its version is told it is outdated', () => {
-        const {connect, eventsOf} = aDownlink()
+describe('gui version', () => {
+    test('a connecting client is told the gui version', () => {
+        const {connect, guiVersion} = aDownlink()
+        guiVersion.version = CURRENT
+
         const socket = connect('alice')
-        const [{data: {clientId}}] = eventsOf(CLIENT_UP)
 
-        socket.emit('message', JSON.stringify({version: {buildNumber: '1'}}))
+        assert.deepEqual(eventsSentTo(socket), [{type: GUI_VERSION, data: {version: CURRENT}}])
+    })
 
-        assert.deepEqual(eventsOf(CLIENT_VERSION_MISMATCH).map(({data}) => data), [{username: 'alice', clientId}])
+    test('a connecting client is told nothing while the gui version is unknown', () => {
+        const {connect} = aDownlink()
+
+        const socket = connect('alice')
+
+        assert.deepEqual(eventsSentTo(socket), [])
+    })
+
+    test('a new gui version is announced to every client, and older GUIs are told they are outdated', () => {
+        const {connect, guiVersion} = aDownlink()
+        const sockets = [connect('alice'), connect('bob')]
+
+        guiVersion.change$.next(CURRENT)
+
+        sockets.forEach(socket => assert.deepEqual(eventsSentTo(socket), [
+            {type: GUI_VERSION, data: {version: CURRENT}},
+            {type: CLIENT_VERSION_MISMATCH}
+        ]))
+    })
+
+    test('a gui left without a version is not announced', () => {
+        const {connect, guiVersion} = aDownlink()
+        const socket = connect('alice')
+
+        guiVersion.change$.next(undefined)
+
+        assert.deepEqual(eventsSentTo(socket), [])
+    })
+
+    // GUIs from before the gateway announced the version report a build number when they connect
+    test('a client reporting a build number is told it is outdated once the gui has a version', () => {
+        const {connect, guiVersion} = aDownlink()
+        guiVersion.version = CURRENT
+        const socket = connect('alice')
+
+        socket.emit('message', JSON.stringify({version: {buildNumber: '1234'}}))
+
+        assert.deepEqual(eventsSentTo(socket).map(({type}) => type), [GUI_VERSION, CLIENT_VERSION_MISMATCH])
+    })
+
+    test('a client reporting a build number is told nothing while the gui has no version', () => {
+        const {connect} = aDownlink()
+        const socket = connect('alice')
+
+        socket.emit('message', JSON.stringify({version: {buildNumber: '1234'}}))
+
+        assert.deepEqual(eventsSentTo(socket), [])
     })
 })
+
+const CURRENT = 'bbbbbbbbbbbb'
 
 const HEARTBEAT_INTERVAL_MS = 10 * 1000
 
@@ -109,6 +159,7 @@ const aDownlink = () => {
     const event$ = new Subject()
     const allEvents = []
     const forwarded = []
+    const guiVersion = {version: undefined, change$: new Subject()}
     event$.subscribe(event => allEvents.push(event))
     const events = () => allEvents.map(({type}) => type)
     initializeDownlink({
@@ -119,7 +170,8 @@ const aDownlink = () => {
         clients: Clients(),
         wss,
         userStore: {getUser$: username => of({username})},
-        event$
+        event$,
+        guiVersion
     })
     const connect = username => {
         const socket = aSocket()
@@ -130,7 +182,7 @@ const aDownlink = () => {
     const userEvents = () => events().filter(type => [USER_UP, USER_DOWN].includes(type))
     const clientEvents = () => events().filter(type => [CLIENT_UP, CLIENT_DOWN].includes(type))
     const eventsOf = type => allEvents.filter(event => event.type === type)
-    return {connect, userEvents, clientEvents, eventsOf, forwarded}
+    return {connect, userEvents, clientEvents, eventsOf, forwarded, guiVersion}
 }
 
 // Like ws: terminate() emits 'close' asynchronously.
@@ -142,6 +194,8 @@ const aSocket = () => {
     socket.terminate = () => setImmediate(() => socket.emit('close'))
     return socket
 }
+
+const eventsSentTo = socket => socket.sent.filter(({event}) => event).map(({event}) => event)
 
 const answerHeartbeat = socket => socket.emit('message', JSON.stringify({hb: Date.now()}))
 
