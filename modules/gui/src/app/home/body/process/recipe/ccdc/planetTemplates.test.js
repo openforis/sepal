@@ -1,13 +1,15 @@
-import {describe, expect, it, vi} from 'vitest'
+import {afterAll, describe, expect, it} from 'vitest'
 
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 
 const {addRecipeType} = await import('../../recipeTypeRegistry')
 const {default: planetMosaic} = await import('../planetMosaic/planetMosaic')
 const {getAllVisualizations} = await import('./ccdcRecipe')
 const {toHarmonicVisualization} = await import('./harmonicVisualizations')
 
-addRecipeType(planetMosaic())
+afterAll(addRecipeType(planetMosaic()))
 
 // The templates a CCDC over a Planet collection offers: Planet Mosaic's presets over the choices temporal recipes offer,
 // then the harmonics of each index among them. Planet Mosaic's kndvi preset is excluded by those temporal choices.

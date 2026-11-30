@@ -1,15 +1,16 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
 
 import {allocationReviewInputs} from '#sepal/recipe/samplingDesign/allocationReview'
 import {stratumFrameQuestion} from '#sepal/recipe/samplingDesign/stratumFrame'
 import {probabilitySourceQuestion, stratumProbabilitiesQuestion} from '#sepal/recipe/samplingDesign/stratumProbabilities'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 // What a design's sections still need, as the requirement readers read them: Retrieve, the Proportions panel's
 // calculation and the sections the toolbar marks, as unfinished or wrong. The current evidence of the frame and the
 // probability source is what the source runtime publishes on the design (calculationEvidence.js); the recipe type
 // registry is substituted.
 
-vi.mock('~/translate', () => ({msg: (key, values) => values?.message || key}))
+stubMessages((key, values) => values?.message || key)
 
 const {samplingDesignRequirements: requirements, SAMPLES, samplesGate, samplesGateMessage, STRATUM_PROBABILITIES} = await import('./freshnessRequirements')
 const {readSourceRequirements, requestGate} = await import('../requirements/sourceRequirements')

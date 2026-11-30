@@ -1,9 +1,10 @@
-import {expect, it, vi} from 'vitest'
-
-vi.mock('~/translate', () => ({msg: key => key}))
+import {expect, it} from 'vitest'
 
 import {availableMeasures, MONITORING_TYPES, observedMeasures} from '#sepal/recipe/changeAlerts/monitoringMeasures'
 import {dataSetOptions, getAvailableBands} from '~/sources'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+stubMessages(key => key)
 
 // Keep the server's native monitoring scope aligned with the existing GUI catalogue, including SR/TOA.
 it.each(MONITORING_TYPES)('preserves the monitoring choices of %s', type => {

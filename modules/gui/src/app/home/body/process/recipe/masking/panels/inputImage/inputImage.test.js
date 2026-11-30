@@ -1,21 +1,10 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
 
 import {stubMessages} from '~/stubMessages.test.fixtures'
 
 // The two conversions between the Masking input-image panel's form values and the recipe model. They are what
 // runs when the panel is reopened on a saved recipe and applied again, so anything they drop is gone from the
 // recipe - the visualizations copied from the source asset or recipe included.
-
-// The panel builds its field descriptors at module load and the real `Form` barrel is not resolvable outside a
-// mounted app. Only the fluent no-ops are needed; nothing here renders the panel.
-vi.mock('~/widget/form', () => {
-    class Field {
-        notBlank() { return this }
-        notEmpty() { return this }
-        skip() { return this }
-    }
-    return {Form: {Field}}
-})
 
 stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 

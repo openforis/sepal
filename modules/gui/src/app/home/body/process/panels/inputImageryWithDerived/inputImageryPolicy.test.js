@@ -1,4 +1,4 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
 
 import {stubMessages} from '~/stubMessages.test.fixtures'
 import {activationAllowed as allowed, shouldDeactivate} from '~/widget/activation/activationPolicy'
@@ -9,8 +9,6 @@ import {activationAllowed as allowed, shouldDeactivate} from '~/widget/activatio
 // closed, and an image being edited keeps another section from opening over it.
 
 stubMessages(key => key)
-vi.mock('~/user', () => ({}))
-vi.mock('~/apiRegistry', () => ({default: {}}))
 
 const {recipeFormPanelPolicy} = await import('~/app/home/body/process/recipeFormPanel')
 const {additionalPolicy} = await import('./inputImagery')
