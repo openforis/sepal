@@ -2,24 +2,27 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {selectFrom} from '~/stateUtils'
 import lookStyles from '~/style/look.module.css'
+import * as formatter from '~/translate'
+import * as tooltipView from '~/widget/tooltip'
 
 // The source of an input chosen in the panel editing it, as each input imagery form offers it, over a real store: a
 // source another input of the recipe uses is not offered, or is refused where it is typed. A saved recipe whose inputs
 // already share a source stays editable. Every form offers the kind of source beside its picker, starting a new input as
 // an asset.
 
-const fake = vi.hoisted(() => ({metadata: null}))
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', async () => {
+const fake = {metadata: null}
+const io = {storage: null}
+stubPanelApi(async () => {
     const {from, NEVER, of} = await import('rxjs')
-    return {default: {
+    return {
         recipe: {save$: request => io.storage.save$(request), load$: () => NEVER, loadAll$: () => NEVER},
         gee: {
             // Answered later, as Earth Engine answers.
@@ -27,33 +30,22 @@ vi.mock('~/apiRegistry', async () => {
             datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}}),
             bands$: () => NEVER
         }
-    }}
-})
-// Every recipe listed is of a type producing an image, so only what the form itself excludes is not offered.
-vi.mock('~/app/home/body/process/recipeTypeRegistry', async importOriginal => ({
-    ...await importOriginal(),
-    getRecipeType: id => ({id, imageSource: true})
-}))
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-// The panel editing one input is open for the input it was activated with.
-const activation = vi.hoisted(() => ({imageId: null}))
-vi.mock('~/widget/activation/activatable', async () => {
-    const {useState} = await import('react')
-    return {
-        withActivatable: ({id}) => Component => props => {
-            const [active, setActive] = useState(true)
-            return id === 'inputImage' && active
-                ? <Component {...props} activatable={{active, imageId: activation.imageId, activate: () => setActive(true), deactivate: () => setActive(false)}}/>
-                : null
-        }
     }
 })
+// Every recipe listed is of a type producing an image, so only what the form itself excludes is not offered.
+registerPanelRecipeTypes(() => ['STACK', 'CLASSIFICATION', 'MOSAIC', 'BAND_MATH', 'REMAPPING'].map(id => ({
+    id,
+    sourceRequirements: [],
+    getPreSetVisualizations: () => []
+})))
+stubPanelFunctions(formatter, {msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key})
+
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltipView, {
     Tooltip: ({msg, disabled, children}) => msg && !disabled && typeof msg !== 'function'
         ? <span data-tooltip={JSON.stringify([msg].flat().filter(Boolean))}>{children}</span>
         : children
-}))
+})
 
 const {InputImage: SharedInputImage} = await import('./inputImagery/inputImage')
 const {InputImage: DerivedInputImage} = await import('./inputImageryWithDerived/inputImage')
@@ -194,7 +186,6 @@ const inputOf = (imageId, type, id, bands) => ({
 })
 
 const editInput = async (InputImage, {images, imageId}) => {
-    activation.imageId = imageId
     const initialState = {
         process: {
             loadedRecipes: {
@@ -223,7 +214,7 @@ const editInput = async (InputImage, {images, imageId}) => {
     root = createRoot(container)
     await act(async () => root.render(
         <Provider store={store}>
-            <Recipe id={ID}>
+            <PanelRecipe id={ID}>
                 <EventShield>
                     <PortalContainer/>
                     <PortalContainer id='panels'/>
@@ -231,9 +222,10 @@ const editInput = async (InputImage, {images, imageId}) => {
                         <InputImage/>
                     </PortalContext>
                 </EventShield>
-            </Recipe>
+            </PanelRecipe>
         </Provider>
     ))
+    await openPanel(ID, 'inputImage', {imageId})
     await settled()
 }
 

@@ -1,5 +1,7 @@
 import {describe, expect, it, vi} from 'vitest'
 
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
 // appSessionMonitor imports ~/api/ws for event$; importing the real module
 // triggers a live WebSocket connection (needs window._sepal_global_), which
 // isn't set up in the test environment — stub it so we can exercise the
@@ -11,7 +13,7 @@ vi.mock('~/api/ws', () => ({
     getClientId: () => undefined
 }))
 vi.mock('~/apiRegistry', () => ({default: {apps: {}}}))
-vi.mock('~/translate', () => ({msg: key => key}))
+stubMessages(key => key)
 vi.mock('~/widget/notifications', () => ({Notifications: {warning: () => {}}}))
 
 import {closeTabsForClosedSessions, closeTabsForDissociatedApp, closeTabsForSession, createReportSweep, createSessionReassert} from './appSessionMonitor'

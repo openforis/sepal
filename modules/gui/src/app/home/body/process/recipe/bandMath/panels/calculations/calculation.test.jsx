@@ -2,44 +2,32 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {selectFrom} from '~/stateUtils'
+import * as formatter from '~/translate'
 
 // A calculation edited in its panel, its Apply committing what Band Math derives from it (derivations.js) - the output
 // bands following it - over a real store.
 
 // Storage saves as the recipe module does (recipeStorage.test.fixtures.js); nothing here reads it.
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', async () => {
+const io = {storage: null}
+stubPanelApi(async () => {
     const {NEVER} = await import('rxjs')
-    return {default: {recipe: {save$: request => io.storage.save$(request), load$: () => NEVER}}}
+    return {recipe: {save$: request => io.storage.save$(request), load$: () => NEVER}}
 })
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-// The panel is open for the calculation it was activated with, and closes as it does when applied.
-const activation = vi.hoisted(() => ({imageId: null}))
-vi.mock('~/widget/activation/activatable', async () => {
-    const {useState} = await import('react')
-    return {
-        withActivatable: () => Component => props => {
-            const [active, setActive] = useState(true)
-            return active
-                ? <Component {...props} activatable={{active, imageId: activation.imageId, activate: () => setActive(true), deactivate: () => setActive(false)}}/>
-                : null
-        }
-    }
-})
+stubPanelFunctions(formatter, {msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key})
 
 const {Calculation, updateIncludedBands} = await import('./calculation')
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: bandMath} = await import('../../bandMath')
 const {EventShield} = await import('~/widget/eventShield')
 const {PortalContainer, PortalContext} = await import('~/widget/portal')
 
-addRecipeType(bandMath())
+registerPanelRecipeTypes(() => [bandMath()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -47,7 +35,9 @@ const ID = 'band-math-1'
 
 let root, container, store
 
+let stopObserving
 afterEach(disposeInstalledSessions)
+afterEach(() => stopObserving?.())
 
 afterEach(async () => {
     await act(async () => root?.unmount())
@@ -237,7 +227,6 @@ const sessionState = (calculation, outputBands = [{...MAXIMUM_BAND, defaultOutpu
 
 // The panel opened on `calculation`, saved before the `later` calculations.
 const editCalculation = async (calculation, outputBands, later) => {
-    activation.imageId = calculation.imageId
     const initialState = sessionState(calculation, outputBands, later)
     io.storage = recipeStorage()
     const opening = storedOpenRecipes(initialState, io.storage)
@@ -249,7 +238,7 @@ const editCalculation = async (calculation, outputBands, later) => {
     root = createRoot(container)
     await act(async () => root.render(
         <Provider store={store}>
-            <Recipe id={ID}>
+            <PanelRecipe id={ID}>
                 <EventShield>
                     <PortalContainer/>
                     <PortalContainer id='panels'/>
@@ -257,9 +246,10 @@ const editCalculation = async (calculation, outputBands, later) => {
                         <Calculation/>
                     </PortalContext>
                 </EventShield>
-            </Recipe>
+            </PanelRecipe>
         </Provider>
     ))
+    await openPanel(ID, 'calculation', {imageId: calculation.imageId})
     await settled()
 }
 
@@ -285,7 +275,7 @@ const cancel = async () => {
 const modelWrites = () => {
     const writes = []
     let last = model()
-    store.subscribe(() => model() !== last && writes.push(last = model()))
+    stopObserving = store.subscribe(() => model() !== last && writes.push(last = model()))
     return writes
 }
 

@@ -1,12 +1,13 @@
-import {afterAll, describe, expect, it, vi} from 'vitest'
+import {afterAll, describe, expect, it} from 'vitest'
 
 import {buildRecipeDependencyGraph} from '#sepal/recipe/source/dependencyGraph'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 // Presentation as the declared types really register it, over the real registry, declarations and read. Presentation
 // decorates the bands a description resolves and offers candidate styles; the resolved bands alone decide which
 // exist and which styles apply.
 
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 
 const {addRecipeType} = await import('../../recipeTypeRegistry')
 const {default: opticalMosaic} = await import('../opticalMosaic/opticalMosaic')

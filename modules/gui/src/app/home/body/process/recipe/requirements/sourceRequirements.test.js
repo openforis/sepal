@@ -1,11 +1,12 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
 
 import {CCDC_SEGMENTS} from '#sepal/recipe/capability/ccdcSegments'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 // Whether a selection's requirement can be answered from its evidence owner: which selection the owner's observation
 // answers, and which asset must authorize it. Change Alerts' composed tests cover the rest through its declaration.
 
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 
 const {CHECKED, readSourceRequirements, SUPPORTED, UNAVAILABLE, UNCHECKED} = await import('./sourceRequirements')
 const {declaredSelections, OBSERVED} = await import('../sources/sourceEvidence')

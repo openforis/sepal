@@ -1,4 +1,6 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
+
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 import {heldSourceStatusOfState, sectionProblemsOf, sectionStatusOf} from './selectedSourceStatus'
 import {CHECKED, CHECKING, readSourceRequirements, SUPPORTED, UNSUPPORTED} from './sourceRequirements'
@@ -6,7 +8,7 @@ import {CHECKED, CHECKING, readSourceRequirements, SUPPORTED, UNSUPPORTED} from 
 // Whether a section's status advises of other sections' settings no longer suiting its source, over reads of one
 // selection as the requirement reader makes them (sourceRequirements.js).
 
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 // A type requiring something of its own configuration that no recipe of it meets.
 const unmetConfiguration = {
     id: 'CALCULATIONS_COMPLETE',

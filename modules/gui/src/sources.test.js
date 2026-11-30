@@ -1,8 +1,9 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
 
 import {collectionMeasures} from '#sepal/recipe/collectionBands'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 
 const {getAvailableBands, groupedBandOptions, toSources, withChosenBands} = await import('./sources')
 

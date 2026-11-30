@@ -1,11 +1,13 @@
-import {afterAll, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterAll, beforeEach, describe, expect, it} from 'vitest'
+
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 // Regression, Unsupervised Classification, Index Change, Class Change, Classification, Remapping, Phenology, PyEO
 // Alerts, LandTrendr, BAYTS Historical, BAYTS Alerts and its radar observation, Change Alerts, Radar Mosaic, Planet
 // Mosaic and Time Series through their real registrations, shared declarations, the common read and the generic
 // Retrieve submission. Only the sending of the built task is replaced.
 
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 
 const submitted = []
 const submitExport = task => submitted.push(task)

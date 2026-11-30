@@ -1,10 +1,12 @@
-import {afterAll, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterAll, beforeEach, describe, expect, it} from 'vitest'
+
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 // Band Math and Masking over it through their real registrations, shared declarations, the common read and the generic
 // Retrieve submission. What an acquisition would retain is resolved by the shared resolver from an observation of Band
 // Math's running image; only the sending of the built task is replaced.
 
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 
 const submitted = []
 const submitExport = task => submitted.push(task)

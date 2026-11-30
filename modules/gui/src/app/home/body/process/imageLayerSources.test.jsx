@@ -1,12 +1,12 @@
-import {beforeAll, describe, expect, it, vi} from 'vitest'
+import {beforeAll, describe, expect, it} from 'vitest'
+
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 import {getImageLayerSource} from './imageLayerSourceRegistry'
 import {registerImageLayerSources} from './imageLayerSources'
 
 // The presentation sources carry translated descriptions, and `msg` needs an intl instance no test mounts.
-vi.mock('~/translate', () => ({
-    msg: key => (Array.isArray(key) ? key.join('.') : key)
-}))
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 
 const ASSET = 'projects/p/assets/folder/my_asset'
 

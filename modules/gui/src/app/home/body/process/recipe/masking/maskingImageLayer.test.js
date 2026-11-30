@@ -1,4 +1,6 @@
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {beforeEach, describe, expect, it} from 'vitest'
+
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 // Masking's layer form, on the band-name question only. The rule itself is pure and tested in
 // visualizationMatching.test.js; what is checked here is that Masking asks it about the presets it copied from its
@@ -7,9 +9,7 @@ import {beforeEach, describe, expect, it, vi} from 'vitest'
 //
 // Nothing renders: the form returns a plain element, and the assertions read its props.
 
-vi.mock('~/translate', () => ({
-    msg: key => (Array.isArray(key) ? key.join('.') : key)
-}))
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 
 const {MaskingImageLayer} = await import('./maskingImageLayer')
 

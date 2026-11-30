@@ -1,10 +1,12 @@
-import {afterAll, describe, expect, it, vi} from 'vitest'
+import {afterAll, describe, expect, it} from 'vitest'
+
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 // The layout's image sources for the images a recipe reads, derived from its declared inputs, beside the sources saved
 // with its layout - shown here for Masking, whose saved recipe carried an entry for every image ever selected, and for
 // Sampling Design, whose proportions image is shown but never depended on.
 
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 
 const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: masking} = await import('../recipe/masking/masking')

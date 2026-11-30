@@ -1,5 +1,7 @@
 import {describe, expect, it, vi} from 'vitest'
 
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
 // What the Slice layer form offers. Two styles over one band are two choices, a style naming a band this
 // operation does not produce is not offered, and the break-date preset the recipe derives itself is held to
 // the same rule. Selecting among them, and whether the selection may be drawn, belong to the generic layer.
@@ -9,7 +11,7 @@ vi.mock('~/compose', () => ({
     composeHoC: () => Component => Component
 }))
 
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 vi.mock('~/classComponent', () => ({asFunctionalComponent: () => Component => Component}))
 vi.mock('~/app/home/map/mapAreaContext', () => ({withMapArea: () => Component => Component}))
 vi.mock('~/app/home/map/mapAreaLayout', () => ({MapAreaLayout: () => null}))

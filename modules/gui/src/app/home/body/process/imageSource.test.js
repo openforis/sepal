@@ -1,10 +1,12 @@
-import {afterAll, describe, expect, it, vi} from 'vitest'
+import {afterAll, describe, expect, it} from 'vitest'
+
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 // Which recipes the pickers offering recipes as images - input imagery, a map layer's source, an area of interest -
 // may offer, over the real registrations. Eligibility is stated per type, apart from what a type declares it outputs:
 // CCDC and Time Series declare images and are still not offered.
 
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 
 const {addRecipeType, getRecipeType, isImageSource, listRecipeTypes} = await import('./recipeTypeRegistry')
 const {registerRecipeTypes} = await import('./recipeTypes')

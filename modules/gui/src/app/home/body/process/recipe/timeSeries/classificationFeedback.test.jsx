@@ -3,15 +3,20 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {of} from 'rxjs'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, openStoredRecipe} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as formatter from '~/translate'
 import {EventShield} from '~/widget/eventShield'
+import * as assetView from '~/widget/form/assetCombo'
+import {Notifications} from '~/widget/notifications'
 import {PortalContainer, PortalContext} from '~/widget/portal'
+import * as tooltipView from '~/widget/tooltip'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
 
 // The Classification a Time Series' Sources select is part of its analysis, whatever indicators are asked of it
@@ -22,34 +27,29 @@ import {tooltipText} from '~/widget/tooltip.test.fixtures'
 // source runtime and recipe types are real; storage answers as the recipe module does, Earth Engine an asset's bands
 // at once - a radar asset's VV and VH.
 
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', () => ({default: {
+const io = {storage: null}
+stubPanelApi(() => ({
     gee: {
         bands$: ({asset}) => of((asset === 'users/x/radar' ? ['VV', 'VH'] : ['red', 'nir']).map(name => ({name, arrayDimensions: 0}))),
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
     },
     recipe: {load$: id => io.storage.load$(id), loadAll$: () => of(LISTING), save$: request => io.storage.save$(request)}
-}}))
-vi.mock('~/translate', () => ({msg: (key, values) => {
-    const text = [key].flat().join('.')
-    return values ? `${text} ${JSON.stringify(values)}` : text
-}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/widget/form/assetCombo', () => ({FormAssetCombo: () => null}))
+}))
+stubPanelFunctions(formatter, {
+    msg: (key, values) => {
+        const text = [key].flat().join('.')
+        return values ? `${text} ${JSON.stringify(values)}` : text
+    }
+})
+stubPanelFunctions(Notifications, {error: () => {}})
+stubPanelFunctions(assetView, {FormAssetCombo: () => null})
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltipView, {
     Tooltip: ({msg, disabled, children}) => !disabled && [msg].flat().map(tooltipText).some(line => typeof line === 'string')
         ? <span data-tooltip={JSON.stringify([msg].flat().map(tooltipText).filter(line => typeof line === 'string'))}>{children}</span>
         : children
-}))
-// The Sources panel is open.
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: () => Component => props => (
-        <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-    )
-}))
+})
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: timeSeries} = await import('./timeSeries')
 const {default: classification} = await import('../classification/classification')
 const {default: opticalMosaic} = await import('../opticalMosaic/opticalMosaic')
@@ -57,9 +57,7 @@ const {Sources} = await import('./panels/sources/sources')
 const {pixelOperationsAvailability, retrieveAvailability, watchOperations} = await import('../requirements/operationAvailability')
 const {sourceProblemsOfState} = await import('../requirements/selectedSourceStatus')
 
-addRecipeType(timeSeries())
-addRecipeType(classification())
-addRecipeType(opticalMosaic())
+registerPanelRecipeTypes(() => [timeSeries(), classification(), opticalMosaic()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -328,14 +326,15 @@ async function render() {
                 <PortalContainer id='test-portal'/>
                 <PortalContext id='test-portal'>
                     <EventShield>
-                        <Recipe id={SERIES}>
+                        <PanelRecipe id={SERIES}>
                             <Sources/>
-                        </Recipe>
+                        </PanelRecipe>
                     </EventShield>
                 </PortalContext>
             </SourceRuntimeProvider>
         </Provider>
     ))
+    await openPanel(SERIES, 'sources')
     await settled()
 }
 

@@ -1,5 +1,7 @@
 import {describe, expect, it, vi} from 'vitest'
 
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
 // The two conversions between the Masking input-image panel's form values and the recipe model. They are what
 // runs when the panel is reopened on a saved recipe and applied again, so anything they drop is gone from the
 // recipe - the visualizations copied from the source asset or recipe included.
@@ -15,9 +17,7 @@ vi.mock('~/widget/form', () => {
     return {Form: {Field}}
 })
 
-vi.mock('~/translate', () => ({
-    msg: key => (Array.isArray(key) ? key.join('.') : key)
-}))
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 
 const {modelToValues, valuesToModel} = await import('./inputImage')
 

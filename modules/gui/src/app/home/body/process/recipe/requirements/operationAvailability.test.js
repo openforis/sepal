@@ -3,12 +3,13 @@ import {afterAll, describe, expect, it, vi} from 'vitest'
 
 import {IMAGE_OUTPUT, PIXEL_OBSERVATIONS} from '#sepal/recipe/output/readiness'
 import {PRIMARY_IMAGE} from '#sepal/recipe/type/ccdcSlice'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 import {addRecipeType} from '../../recipeTypeRegistry'
 import {pixelChartAvailability, pixelOperationsAvailability, retrieveAvailability, watchOperations} from './operationAvailability'
 import {PIXEL_SEGMENTS} from './sourceRequirements'
 
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 
 afterAll(addRecipeType({id: 'UNDECLARED', imageSource: true}))
 // A type whose segment chart requires something of the source selected for one role.

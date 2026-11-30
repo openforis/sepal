@@ -1,8 +1,8 @@
 import {describe, expect, it, vi} from 'vitest'
 
-vi.mock('~/translate', () => ({
-    msg: id => id
-}))
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+stubMessages(id => id)
 
 import {ImageForm} from './imageForm'
 

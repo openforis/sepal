@@ -1,10 +1,11 @@
 import {legacy_createStore as createStore} from 'redux'
-import {afterAll, afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterAll, afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
 import {addRecipeType} from '~/app/home/body/process/recipeTypeRegistry'
 import {selectFrom} from '~/stateUtils'
 import {currentStore, initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 import {commitRecipe} from '../editing/derivedResult'
 import {readKey, readSourceRequirements} from '../requirements/sourceRequirements'
@@ -14,7 +15,7 @@ import {hasUniqueOutputNames, outputNameOf} from './panels/outputBands/outputIma
 // What a commit of Band Math's configuration derives with it (derivations.js), over a real store, judged by what its
 // configuration needs of itself.
 
-vi.mock('~/translate', () => ({msg: key => key}))
+stubMessages(key => key)
 
 afterAll(addRecipeType(bandMath()))
 

@@ -2,16 +2,17 @@ import {act, useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {currentStore, initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import lookStyles from '~/style/look.module.css'
 
 // Which option a Combo's list highlights for the keyboard, through the real list, keybindings and options: after a
 // choice its picker removes - an Add popup, which stays open - the option that followed it; after anything else, as
 // before. Each key is pressed as the document receives it.
 
-vi.mock('~/translate', () => ({msg: key => key}))
+stubMessages(key => key)
 
 const {Combo} = await import('./combo')
 const {EventShield} = await import('./eventShield')
