@@ -6,6 +6,7 @@ import {legacy_createStore as createStore} from 'redux'
 import {NEVER} from 'rxjs'
 import {afterEach, describe, expect, it, vi} from 'vitest'
 
+import {MapLayerSourceContext} from '~/app/home/body/process/mapLayerSourceContext'
 import {Recipe} from '~/app/home/body/process/recipeContext'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {ActivationContext} from '~/widget/activation/activationContext'
@@ -45,11 +46,11 @@ const LISTING = [{id: OPTICAL, name: 'optical'}, {id: MASK, name: 'mask'}, {id: 
 const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: masking} = await import('../recipe/masking/masking')
 const {initializeLayers} = await import('../recipe/map/recipeImageLayerSource')
-const {registerImageLayerSources} = await import('../imageLayerSources')
+const {createImageLayerSourceResolver} = await import('../imageLayerSources')
 const {MapLayout, MapLayoutButton} = await import('./mapLayout')
 
 addRecipeType(masking())
-registerImageLayerSources(() => undefined)
+const resolveSource = createImageLayerSourceResolver(() => undefined)
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -79,7 +80,13 @@ describe('renaming a layer source derived from an input', () => {
         await open(MASKING)
         await rename('optical', 'Before the fire')
 
-        await rename('Before the fire', '')
+        await openRename('Before the fire')
+
+        const input = document.querySelector('input')
+        expect(input.value).toBe('Before the fire')
+        expect(input.placeholder).toBe('optical')
+        await type('')
+        await click('button.apply')
 
         expect(rows()).toEqual(['optical', 'mask', 'old input', 'manual'])
         expect(shownOnMap()).toEqual(['optical', 'old input'])
@@ -230,22 +237,24 @@ const open = async model => {
     document.body.appendChild(container)
     root = createRoot(container)
     await act(async () => root.render(
-        <Provider store={store}>
-            <ActivationContext id='root'>
-                <Recipe id={model.id}>
-                    <EventShield>
-                        <PortalContainer/>
-                        <PortalContainer id='panels'/>
-                        <PortalContext id='panels'>
-                            <MapLayout/>
-                            <Toolbar vertical placement='top-right'>
-                                <MapLayoutButton/>
-                            </Toolbar>
-                        </PortalContext>
-                    </EventShield>
-                </Recipe>
-            </ActivationContext>
-        </Provider>
+        <MapLayerSourceContext.Provider value={resolveSource}>
+            <Provider store={store}>
+                <ActivationContext id='root'>
+                    <Recipe id={model.id}>
+                        <EventShield>
+                            <PortalContainer/>
+                            <PortalContainer id='panels'/>
+                            <PortalContext id='panels'>
+                                <MapLayout/>
+                                <Toolbar vertical placement='top-right'>
+                                    <MapLayoutButton/>
+                                </Toolbar>
+                            </PortalContext>
+                        </EventShield>
+                    </Recipe>
+                </ActivationContext>
+            </Provider>
+        </MapLayerSourceContext.Provider>
     ))
     await act(async () => document.querySelector('svg[data-icon="layer-group"]').closest('button').click())
 }

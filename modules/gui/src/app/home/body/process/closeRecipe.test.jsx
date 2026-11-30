@@ -22,7 +22,7 @@ vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
 vi.mock('~/widget/tooltip', () => ({Tooltip: ({children}) => children}))
 vi.mock('./processMenu', () => ({ProcessMenu: () => null}))
 vi.mock('./recipeImageLayers', () => ({recipeRendererFor: () => undefined}))
-vi.mock('./imageLayerSources', () => ({registerImageLayerSources: () => {}}))
+vi.mock('./imageLayerSources', () => ({createImageLayerSourceResolver: () => () => ({})}))
 const types = vi.hoisted(() => ({}))
 vi.mock('./recipeTypes', async () => {
     const {addRecipeType} = await import('./recipeTypeRegistry')

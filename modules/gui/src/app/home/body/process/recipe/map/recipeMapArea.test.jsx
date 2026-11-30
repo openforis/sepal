@@ -1,4 +1,4 @@
-import {act} from 'react'
+import {act, useContext, useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider, useSelector} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
@@ -6,6 +6,7 @@ import {Subject} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
+import {MapLayerSourceContext} from '~/app/home/body/process/mapLayerSourceContext'
 import {Recipe} from '~/app/home/body/process/recipeContext'
 import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
@@ -52,8 +53,8 @@ const {default: stack} = await import('../stack/stack')
 const {default: classification} = await import('../classification/classification')
 const {getPreSetVisualizations: classificationPresets} = await import('../classification/visualizations')
 const {recipeRendererFor} = await import('../../recipeImageLayers')
-const {registerImageLayerSources} = await import('../../imageLayerSources')
-const {getImageLayerSource} = await import('../../imageLayerSourceRegistry')
+const {createImageLayerSourceResolver} = await import('../../imageLayerSources')
+const {withLayers} = await import('../../withLayers')
 const {initializeLayers} = await import('./recipeImageLayerSource')
 const {MapAreaContext} = await import('~/app/home/map/mapAreaContext')
 const {ActivationContext} = await import('~/widget/activation/activationContext')
@@ -65,7 +66,7 @@ const {SplitContext} = await import('~/widget/split/splitContext')
 addRecipeType(bandMath())
 addRecipeType(stack())
 addRecipeType(classification())
-registerImageLayerSources(recipeRendererFor)
+const resolveSource = createImageLayerSourceResolver(recipeRendererFor)
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -82,6 +83,24 @@ afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+})
+
+it('keeps each mounted map scope\'s description and layer when its neighbor unmounts', async () => {
+    await open(bandMathRecipe([OUTPUT]), STYLE, <ResolverPair/>)
+
+    expect(container.querySelector('[aria-label="First source"] output')?.textContent).toBe('First drawing')
+    expect(container.querySelector('[aria-label="Second source"] output')?.textContent).toBe('Second drawing')
+
+    await act(async () => container.querySelector('button').click())
+
+    expect(container.querySelector('[aria-label="First source"]')).toBeNull()
+    expect(container.querySelector('[aria-label="Second source"] output')?.textContent).toBe('Second drawing')
+
+    await act(async () => actionBuilder('CLEAR_VISUALIZATION')
+        .set(['process.loadedRecipes', ID, 'layers.areas.center.imageLayer.layerConfig.visParams'], null)
+        .dispatch())
+
+    expect(container.querySelector('[aria-label="Second source"] output')?.textContent).toBe('Second drawing without style')
 })
 
 describe('a Band Math map area', () => {
@@ -202,7 +221,7 @@ const classificationRecipe = (referenceData, ui = {}) => ({
 })
 
 // The recipe's own image in its center area, as a recipe opens with no saved layers, showing `style`.
-async function open(recipe, style = STYLE) {
+async function open(recipe, style = STYLE, content = <CenterArea/>) {
     const initialState = {
         user: {currentUser: {googleTokens: {accessToken: 'token'}}},
         process: {
@@ -229,31 +248,34 @@ async function open(recipe, style = STYLE) {
     document.body.appendChild(container)
     root = createRoot(container)
     await act(async () => root.render(
-        <Provider store={store}>
-            <ActivationContext id='root'>
-                <SourceRuntimeProvider>
-                    <Recipe id={ID}>
-                        <TabContext id={ID} busyIn$={new Subject()}>
-                            <EventShield>
-                                <PortalContainer/>
-                                <PortalContainer id='panels'/>
-                                <PortalContext id='panels'>
-                                    <SplitContext.Provider value={{container, mode: 'grid', maximize: null}}>
-                                        <CenterArea/>
-                                    </SplitContext.Provider>
-                                </PortalContext>
-                            </EventShield>
-                        </TabContext>
-                    </Recipe>
-                </SourceRuntimeProvider>
-            </ActivationContext>
-        </Provider>
+        <MapLayerSourceContext.Provider value={resolveSource}>
+            <Provider store={store}>
+                <ActivationContext id='root'>
+                    <SourceRuntimeProvider>
+                        <Recipe id={ID}>
+                            <TabContext id={ID} busyIn$={new Subject()}>
+                                <EventShield>
+                                    <PortalContainer/>
+                                    <PortalContainer id='panels'/>
+                                    <PortalContext id='panels'>
+                                        <SplitContext.Provider value={{container, mode: 'grid', maximize: null}}>
+                                            {content}
+                                        </SplitContext.Provider>
+                                    </PortalContext>
+                                </EventShield>
+                            </TabContext>
+                        </Recipe>
+                    </SourceRuntimeProvider>
+                </ActivationContext>
+            </Provider>
+        </MapLayerSourceContext.Provider>
     ))
     await settled()
 }
 
 // The center area as the map renders it (map.jsx renderImageLayer), over a map that only takes layers.
 const CenterArea = () => {
+    const resolveSource = useContext(MapLayerSourceContext)
     const recipe = useSelector(state => state.process.loadedRecipes[ID])
     const {sourceId, layerConfig} = recipe.layers.areas.center.imageLayer
     const source = recipe.ui.imageLayerSources.find(({id}) => id === sourceId)
@@ -266,9 +288,37 @@ const CenterArea = () => {
             includeAreaFeatureLayerSource: () => {},
             excludeAreaFeatureLayerSource: () => {}
         }}>
-            {getImageLayerSource({recipe, source, layerConfig, map: MAP}).layerComponent}
+            {resolveSource({recipe, source, layerConfig, map: MAP}).layerComponent}
         </MapAreaContext>
     )
+}
+
+const ScopedDrawing = withLayers()(({describeSource, resolveSource, imageLayerSources, recipe, layers}) => {
+    const {sourceId, layerConfig} = layers.areas.center.imageLayer
+    const source = imageLayerSources.find(({id}) => id === sourceId)
+    const {layerComponent} = resolveSource({recipe, source, layerConfig})
+    return <section aria-label={describeSource(source)}>{layerComponent}</section>
+})
+
+const firstResolver = () => ({description: 'First source', layerComponent: <output>First drawing</output>})
+const secondResolver = ({layerConfig}) => ({
+    description: 'Second source',
+    layerComponent: <output>{layerConfig?.visParams ? 'Second drawing' : 'Second drawing without style'}</output>
+})
+
+const ResolverPair = () => {
+    const [firstMounted, setFirstMounted] = useState(true)
+    return <>
+        <button onClick={() => setFirstMounted(false)}>Unmount first map</button>
+        {firstMounted && (
+            <MapLayerSourceContext.Provider value={firstResolver}>
+                <ScopedDrawing/>
+            </MapLayerSourceContext.Provider>
+        )}
+        <MapLayerSourceContext.Provider value={secondResolver}>
+            <ScopedDrawing/>
+        </MapLayerSourceContext.Provider>
+    </>
 }
 
 // The map the area draws on, holding the image layer it was last given (mapAreaLayout.jsx), among its overlays.

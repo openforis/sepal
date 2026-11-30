@@ -11,7 +11,8 @@ import {Notifications} from '~/widget/notifications'
 import {Tabs} from '~/widget/tabs/tabs'
 
 import {CloseRecipe} from './closeRecipe'
-import {registerImageLayerSources} from './imageLayerSources'
+import {createImageLayerSourceResolver} from './imageLayerSources'
+import {MapLayerSourceContext} from './mapLayerSourceContext'
 import {ProcessMenu} from './processMenu'
 import {hasUnsavedWork, loadProjects$, loadRecipes$, recipePath, saveRecipe} from './recipe'
 import {RecipeHome} from './recipeHome'
@@ -29,7 +30,6 @@ class _Process extends React.Component {
         this.renderTab = this.renderTab.bind(this)
         this.onCloseTab = this.onCloseTab.bind(this)
         registerRecipeTypes()
-        registerImageLayerSources(recipeRendererFor)
     }
 
     render() {
@@ -131,12 +131,15 @@ const ProcessContent = compose(
 
 // Keep the lookup live: _Process registers the types after the provider is constructed.
 const recipeReads = createRecipeReads(getRecipeType)
+const resolveSource = createImageLayerSourceResolver(recipeRendererFor)
 
 // Process owns the source runtime. Wrapping here rather than in Body keeps source resolution out of what Body
 // knows about, and gives the runtime exactly the lifetime its operations need: it mounts when Process is first
 // activated, survives route navigation because Section retains Process, and closes when Process does.
 export const Process = props => (
     <SourceRuntimeProvider recipeReads={recipeReads}>
-        <ProcessContent {...props}/>
+        <MapLayerSourceContext.Provider value={resolveSource}>
+            <ProcessContent {...props}/>
+        </MapLayerSourceContext.Provider>
     </SourceRuntimeProvider>
 )

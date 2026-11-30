@@ -21,7 +21,6 @@ import {Content, SectionLayout} from '~/widget/sectionLayout'
 import {SplitView} from '~/widget/split/splitView'
 import {getTabsInfo} from '~/widget/tabs/tabs'
 
-import {getImageLayerSource} from '../body/process/imageLayerSourceRegistry'
 import {recipePath} from '../body/process/recipe'
 import {withRecipe} from '../body/process/recipeContext'
 import {withLayers} from '../body/process/withLayers'
@@ -700,11 +699,11 @@ export class _Map extends React.Component {
     }
 
     render() {
-        const {recipe, layers, imageLayerSources} = this.props
+        const {recipe, layers, imageLayerSources, resolveSource} = this.props
         const {googleMapsApiKey, nicfiPlanetApiKey} = this.state
         const imageLayerSourceComponents = imageLayerSources
             .map(source =>
-                getImageLayerSource({recipe, source}).sourceComponent
+                resolveSource({recipe, source}).sourceComponent
             )
             .filter(mapComponent => mapComponent)
         return (
@@ -792,13 +791,13 @@ export class _Map extends React.Component {
     }
 
     renderImageLayer(id, source, layerConfig, area) {
-        const {recipe} = this.props
+        const {recipe, resolveSource} = this.props
         const {maps} = this.state
         const map = maps[id] && maps[id].map
         const updateLayerConfig = layerConfig => this.updateLayerConfig(layerConfig, area)
         const includeAreaFeatureLayerSource = featureLayerSource => this.includeAreaFeatureLayerSource(featureLayerSource, area)
         const excludeAreaFeatureLayerSource = featureLayerSource => this.excludeAreaFeatureLayerSource(featureLayerSource, area)
-        const {layerComponent} = getImageLayerSource({
+        const {layerComponent} = resolveSource({
             recipe,
             source,
             layerConfig,

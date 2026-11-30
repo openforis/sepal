@@ -1,4 +1,4 @@
-import {act} from 'react'
+import {act, useContext} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
@@ -6,8 +6,8 @@ import {defer, finalize, NEVER, of, Subject, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
-import {getImageLayerSource} from '~/app/home/body/process/imageLayerSourceRegistry'
-import {registerImageLayerSources} from '~/app/home/body/process/imageLayerSources'
+import {createImageLayerSourceResolver} from '~/app/home/body/process/imageLayerSources'
+import {MapLayerSourceContext} from '~/app/home/body/process/mapLayerSourceContext'
 import {Recipe, withRecipe} from '~/app/home/body/process/recipeContext'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
@@ -280,10 +280,13 @@ const chooseBand = band => act(async () => {
     option.click()
 })
 
+const resolveSource = createImageLayerSourceResolver(() => undefined)
+
 const SelectedLayer = withRecipe(recipe => ({recipe}))(({recipe, map}) => {
+    const resolveSource = useContext(MapLayerSourceContext)
     const {sourceId, layerConfig} = recipe.layers.areas.main.imageLayer
     const source = recipe.layers.additionalImageLayerSources.find(({id}) => id === sourceId)
-    return getImageLayerSource({recipe, source, layerConfig, map}).layerComponent
+    return resolveSource({recipe, source, layerConfig, map}).layerComponent
 })
 
 const openLayer = ({custom, selectedBand = 'red'} = {}) => {
@@ -304,7 +307,6 @@ const openLayer = ({custom, selectedBand = 'red'} = {}) => {
     }
     store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)
     installStore(store)
-    registerImageLayerSources(() => undefined)
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -315,20 +317,22 @@ const openLayer = ({custom, selectedBand = 'red'} = {}) => {
             .merge('process.loadedRecipes.map.layers.areas.main.imageLayer.layerConfig', config).dispatch()
     }
     act(() => root.render(
-        <Provider store={store}>
-            <SourceRuntimeProvider>
-                <PortalContainer/>
-                <EventShield>
-                    <Recipe id='map'>
-                        <TabContext id='map' busyIn$={new Subject()} busyOut$={new Subject()}>
-                            <MapAreaContext mapArea={mapArea}>
-                                <SelectedLayer map={map}/>
-                            </MapAreaContext>
-                        </TabContext>
-                    </Recipe>
-                </EventShield>
-            </SourceRuntimeProvider>
-        </Provider>
+        <MapLayerSourceContext.Provider value={resolveSource}>
+            <Provider store={store}>
+                <SourceRuntimeProvider>
+                    <PortalContainer/>
+                    <EventShield>
+                        <Recipe id='map'>
+                            <TabContext id='map' busyIn$={new Subject()} busyOut$={new Subject()}>
+                                <MapAreaContext mapArea={mapArea}>
+                                    <SelectedLayer map={map}/>
+                                </MapAreaContext>
+                            </TabContext>
+                        </Recipe>
+                    </EventShield>
+                </SourceRuntimeProvider>
+            </Provider>
+        </MapLayerSourceContext.Provider>
     ))
     return selected
 }

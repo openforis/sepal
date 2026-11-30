@@ -1,10 +1,11 @@
-import {act} from 'react'
+import {act, useContext} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
+import {MapLayerSourceContext} from '~/app/home/body/process/mapLayerSourceContext'
 import {Recipe} from '~/app/home/body/process/recipeContext'
 import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
@@ -46,15 +47,14 @@ vi.mock('~/widget/tooltip', () => ({
 const DELETED = 'deleted-recipe'
 const PENDING = 'pending-recipe'
 
-const {getImageLayerSource} = await import('../imageLayerSourceRegistry')
-const {registerImageLayerSources} = await import('../imageLayerSources')
+const {createImageLayerSourceResolver} = await import('../imageLayerSources')
 const {withRecipe} = await import('../recipeContext')
 const {ImageLayerSources, removeImageLayerSource} = await import('./imageLayerSources')
 const {MapLayout, MapLayoutButton} = await import('./mapLayout')
 const {EventShield} = await import('~/widget/eventShield')
 const {PortalContainer, PortalContext} = await import('~/widget/portal')
 
-registerImageLayerSources(() => undefined)
+const resolveSource = createImageLayerSourceResolver(() => undefined)
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -123,7 +123,10 @@ const SOURCES = [
 
 // What reads each image layer source, mounted for every source whether or not an area shows it, as the map mounts it.
 const SourceReaders = withRecipe(recipe => ({recipe, sources: selectFrom(recipe, 'layers.additionalImageLayerSources') || []}))(
-    ({recipe, sources}) => <>{sources.map(source => getImageLayerSource({recipe, source}).sourceComponent).filter(Boolean)}</>
+    ({recipe, sources}) => {
+        const resolveSource = useContext(MapLayerSourceContext)
+        return <>{sources.map(source => resolveSource({recipe, source}).sourceComponent).filter(Boolean)}</>
+    }
 )
 
 async function open() {
@@ -153,24 +156,26 @@ async function open() {
     document.body.appendChild(container)
     root = createRoot(container)
     await act(async () => root.render(
-        <Provider store={store}>
-            <ActivationContext id='root'>
-                <Recipe id={ID}>
-                    <EventShield>
-                        <PortalContainer/>
-                        <PortalContainer id='panels'/>
-                        <PortalContext id='panels'>
-                            <SourceReaders/>
-                            <MapLayout/>
-                            <Toolbar vertical placement='top-right'>
-                                <MapLayoutButton/>
-                            </Toolbar>
-                            <ImageLayerSources/>
-                        </PortalContext>
-                    </EventShield>
-                </Recipe>
-            </ActivationContext>
-        </Provider>
+        <MapLayerSourceContext.Provider value={resolveSource}>
+            <Provider store={store}>
+                <ActivationContext id='root'>
+                    <Recipe id={ID}>
+                        <EventShield>
+                            <PortalContainer/>
+                            <PortalContainer id='panels'/>
+                            <PortalContext id='panels'>
+                                <SourceReaders/>
+                                <MapLayout/>
+                                <Toolbar vertical placement='top-right'>
+                                    <MapLayoutButton/>
+                                </Toolbar>
+                                <ImageLayerSources/>
+                            </PortalContext>
+                        </EventShield>
+                    </Recipe>
+                </ActivationContext>
+            </Provider>
+        </MapLayerSourceContext.Provider>
     ))
     await settled()
 }

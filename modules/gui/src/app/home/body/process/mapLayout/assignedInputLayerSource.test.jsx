@@ -6,6 +6,7 @@ import {legacy_createStore as createStore} from 'redux'
 import {Subject} from 'rxjs'
 import {afterEach, describe, expect, it, vi} from 'vitest'
 
+import {MapLayerSourceContext} from '~/app/home/body/process/mapLayerSourceContext'
 import {Recipe} from '~/app/home/body/process/recipeContext'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
@@ -54,12 +55,12 @@ const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry
 const {default: masking} = await import('../recipe/masking/masking')
 const {ImageToMask} = await import('../recipe/masking/panels/inputImage/imageToMask')
 const {initializeLayers} = await import('../recipe/map/recipeImageLayerSource')
-const {registerImageLayerSources} = await import('../imageLayerSources')
+const {createImageLayerSourceResolver} = await import('../imageLayerSources')
 const {Areas} = await import('./areas')
 const {ImageLayerSources} = await import('./imageLayerSources')
 
 addRecipeType(masking())
-registerImageLayerSources(() => undefined)
+const resolveSource = createImageLayerSourceResolver(() => undefined)
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -125,21 +126,23 @@ const open = async model => {
     document.body.appendChild(container)
     root = createRoot(container)
     await act(async () => root.render(
-        <Provider store={store}>
-            <PortalContainer/>
-            <PortalContainer id='test-portal'/>
-            <PortalContext id='test-portal'>
-                <EventShield>
-                    <SourceRuntimeProvider>
-                        <Recipe id={model.id}>
-                            <ImageLayerSources/>
-                            <Areas sourceDrag$={sourceDrag$}/>
-                            <ImageToMask/>
-                        </Recipe>
-                    </SourceRuntimeProvider>
-                </EventShield>
-            </PortalContext>
-        </Provider>
+        <MapLayerSourceContext.Provider value={resolveSource}>
+            <Provider store={store}>
+                <PortalContainer/>
+                <PortalContainer id='test-portal'/>
+                <PortalContext id='test-portal'>
+                    <EventShield>
+                        <SourceRuntimeProvider>
+                            <Recipe id={model.id}>
+                                <ImageLayerSources/>
+                                <Areas sourceDrag$={sourceDrag$}/>
+                                <ImageToMask/>
+                            </Recipe>
+                        </SourceRuntimeProvider>
+                    </EventShield>
+                </PortalContext>
+            </Provider>
+        </MapLayerSourceContext.Provider>
     ))
     return sourceDrag$
 }
