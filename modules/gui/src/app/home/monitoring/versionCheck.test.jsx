@@ -1,20 +1,14 @@
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
-import {of, throwError} from 'rxjs'
+import {Subject} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-// The gui is served separately from the gateway, so it detects a different deploy of itself by polling
-// the version the gui container serves, and asks the user to reload once it differs.
+// The gateway announces the gui deployed when a tab connects and whenever it changes.
 
-const POLL_INTERVAL_MS = 5 * 60 * 1000
-const RUNNING = '0123456789ab'
-const OTHER = 'ba9876543210'
-
-const server = {response: undefined, requests: []}
-vi.mock('~/http-client', () => ({
-    get$: url => {
-        server.requests.push(url)
-        return server.response
+const ws = {event$: new Subject()}
+vi.mock('~/api/ws', () => ({
+    get event$() {
+        return ws.event$
     }
 }))
 
@@ -26,78 +20,72 @@ const {VersionCheck} = await import('./versionCheck')
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
+const RUNNING = 'aaaaaaaaaaaa'
+const DEPLOYED = 'bbbbbbbbbbbb'
+const NEWER = 'cccccccccccc'
+
 describe('VersionCheck', () => {
     let root
 
-    const mount = () => {
-        root = createRoot(document.body.appendChild(document.createElement('div')))
-        act(() => root.render(<VersionCheck/>))
-    }
-
-    const pass = ms => act(() => vi.advanceTimersByTime(ms))
-
     beforeEach(() => {
-        vi.useFakeTimers()
-        window._sepal_global_ = {version: RUNNING}
-        server.requests.length = 0
+        ws.event$ = new Subject()
         notifications.length = 0
-        server.response = of({version: RUNNING})
+        window._sepal_global_ = {version: RUNNING}
     })
 
     afterEach(() => {
         act(() => root.unmount())
-        vi.useRealTimers()
+        delete window._sepal_global_
     })
 
-    it('tells the user to reload once the served version differs from the running one', () => {
-        server.response = of({version: OTHER})
-        mount()
+    it('tells the user to reload when another gui is deployed', () => {
+        render()
 
-        pass(POLL_INTERVAL_MS)
-        pass(POLL_INTERVAL_MS)
+        announce(DEPLOYED)
 
-        expect(notifications).toHaveLength(1)
-        expect(notifications[0].title).toBe('home.versionMismatch.title')
-        expect(server.requests).toHaveLength(1)
+        expect(notifications.map(({title}) => title)).toEqual(['home.versionMismatch.title'])
     })
 
-    it('stays quiet while the served version matches', () => {
-        mount()
+    it('stays quiet when the gui deployed is the one running', () => {
+        render()
 
-        pass(POLL_INTERVAL_MS)
+        announce(RUNNING)
 
-        expect(server.requests).toHaveLength(1)
         expect(notifications).toHaveLength(0)
     })
 
-    it('keeps polling after a failed request', () => {
-        server.response = throwError(() => new Error('offline'))
-        mount()
-        pass(POLL_INTERVAL_MS)
+    it('tells the user once per gui deployed, however often it is announced', () => {
+        render()
 
-        server.response = of({version: OTHER})
-        pass(POLL_INTERVAL_MS)
+        announce(DEPLOYED)
+        announce(DEPLOYED)
+        announce(NEWER)
 
-        expect(notifications).toHaveLength(1)
+        expect(notifications).toHaveLength(2)
     })
 
-    it.each([[null], [undefined], ['<html></html>']])('ignores a response of %j and still notifies on the next mismatch', response => {
-        server.response = of(response)
-        mount()
-        pass(POLL_INTERVAL_MS)
+    it('stays quiet in a gui running without a version', () => {
+        window._sepal_global_ = {version: '__SEPAL_GUI_VERSION__'}
+        render()
 
-        server.response = of({version: OTHER})
-        pass(POLL_INTERVAL_MS)
+        announce(DEPLOYED)
 
-        expect(notifications).toHaveLength(1)
+        expect(notifications).toHaveLength(0)
     })
 
-    it.each([[''], ['__SEPAL_GUI_VERSION__'], [undefined]])('does not poll when the running version is %j', version => {
-        window._sepal_global_ = {version}
-        mount()
+    it('ignores the message meant for GUIs from before the gateway announced the gui version', () => {
+        render()
 
-        pass(POLL_INTERVAL_MS)
+        act(() => ws.event$.next({type: 'clientVersionMismatch'}))
 
-        expect(server.requests).toHaveLength(0)
+        expect(notifications).toHaveLength(0)
     })
+
+    const render = () => {
+        root = createRoot(document.body.appendChild(document.createElement('div')))
+        act(() => root.render(<VersionCheck/>))
+    }
 })
+
+const announce = version =>
+    act(() => ws.event$.next({type: 'guiVersion', data: {version}}))
