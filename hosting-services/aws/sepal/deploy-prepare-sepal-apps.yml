@@ -1,4 +1,6 @@
-- name: Configure Sepal-Storage instance
+# Prepares the apps host while the deployed release keeps running: deploy-run-sepal-apps.yml recreates its containers
+# once every host is prepared.
+- name: Prepare Sepal-Apps instance
   hosts: all
   user: ec2-user
   become: yes
@@ -6,14 +8,31 @@
   gather_subset:
     - '!all'
 
+  vars:
+    # The images this host runs, pinned and pulled
+    host_images: [logger, app-launcher]
+
   pre_tasks:
+    - ec2_instance_info:
+        region: "{{ lookup('env', 'AWS_REGION') }}"
+        filters:
+          tag:Type: "Sepal"
+          tag:Environment: "{{ lookup('env', 'DEPLOY_ENVIRONMENT') }}"
+          instance-state-name: running
+      delegate_to: localhost
+      register: ec2_sepal
+
+    # The main host collects the logs, Docker's included (daemon.json)
+    - set_fact:
+        syslog_address: "udp://{{ ec2_sepal.instances[0].private_ip_address }}"
+
     # bash prompt
     - name: Set bash prompt
       blockinfile:
         path: /etc/profile
         block: |
           # Bash prompt
-          PS1='{{ lookup('env', 'BASH_PROMPT_STORAGE') }}'
+          PS1='{{ lookup('env', 'BASH_PROMPT_APPS') }}'
 
     # set locale
     - name: Set locale
@@ -27,23 +46,16 @@
     # monit comes from SPAL
     - name: Install spal-release
       dnf:
-        name: 'spal-release'
+        name: spal-release
 
     # One transaction: each yum task reloads the repository metadata
     - name: Install packages
       yum:
-        name: [monit, amazon-efs-utils, rsyslog, python3-docker]
-
-    - name: Stop monit
-      systemd:
-        name: monit
-        state: stopped
-        enabled: yes
-        masked: no
+        name: [monit, rsyslog, python3-docker]
 
     - name: Configure monit/1
       copy:
-        src: "monit/sepal-storage/monit.d/"
+        src: "monit/sepal-apps/monit.d/"
         dest: "/etc/monit.d/"
         owner: "root"
         group: "root"
@@ -57,13 +69,16 @@
         group: "root"
         mode: "0600"
 
+    # One rsync keeps the checks' symlinks as links; a directory copy stats and copies each file separately
     - name: Configure monit/3
-      copy:
-        src: "monit/sepal-storage/check/"
+      ansible.posix.synchronize:
+        src: "monit/sepal-apps/check/"
         dest: "/usr/local/bin/"
-        owner: "root"
-        group: "root"
-        mode: "0755"
+        checksum: yes
+        times: no
+        owner: no
+        group: no
+        rsync_opts: [--chmod=F755]
 
     - name: Configure monit/4
       template:
@@ -73,11 +88,7 @@
         group: "root"
         mode: "0700"
       vars:
-        monit_instance: "SEPAL-storage"
-
-    # Before anything goes in /data or is mounted under it
-    - import_role:
-        name: storage-data-volume
+        monit_instance: "SEPAL-apps"
 
     # rsyslog
     - name: Copy rsyslog.conf
@@ -124,58 +135,48 @@
         state: directory
 
     - name: Copy /etc/docker/daemon.json
-      template: src=docker/storage-daemon.json dest=/etc/docker/daemon.json
+      template: src=docker/apps-daemon.json dest=/etc/docker/daemon.json
+      register: daemon_json
 
     - name: Add ec2-user to docker group
       user:
         name: ec2-user
         groups: docker
 
+    # The daemon reads daemon.json only as it starts
     - name: Enable docker
       systemd:
         name: docker
-        state: started
+        state: "{{ 'restarted' if daemon_json.changed else 'started' }}"
         enabled: yes
         masked: no
 
-    # - name: Update python3-docker via yum
-    #   yum:
-    #     name: python3-docker
-    #     state: latest
+    # A fixed subnet: Docker picks free ones from the networks it knows, which may not yet include the swarm's sepal.
+    # The apps get addresses from the upper half, which the apps firewall filters; app-launcher is pinned below it.
+    - name: Create the sepal-apps network
+      docker_network:
+        name: sepal-apps
+        ipam_config:
+          - subnet: 172.30.0.0/16
+            iprange: 172.30.128.0/17
 
-    - ec2_instance_info:
-        region: "{{ lookup('env', 'AWS_REGION') }}"
-        filters:
-          tag:Type: "Sepal"
-          tag:Environment: "{{ lookup('env', 'DEPLOY_ENVIRONMENT') }}"
-          instance-state-name: running
-      delegate_to: localhost
-      register: ec2_sepal
+    - name: Copy sepal-apps firewall script
+      copy:
+        src: docker/sepal-apps-firewall.sh
+        dest: /usr/local/sbin/sepal-apps-firewall.sh
+        mode: '0755'
 
-    - set_fact:
-        sepal_private_ip: "{{ ec2_sepal.instances[0].private_ip_address }}"
+    - name: Copy sepal-apps firewall unit
+      copy:
+        src: docker/sepal-apps-firewall.service
+        dest: /etc/systemd/system/sepal-apps-firewall.service
 
-    - name: Join the swarm as a worker
-      docker_swarm:
-        state: join
-        join_token: "{{ swarm_token }}"
-        remote_addrs: ["{{ sepal_private_ip }}:2377"]
-
-    # EFS
-    - name: Create /data/sepal/home
-      file:
-        path: "/data/sepal/home"
-        state: directory
-
-    - name: Mount EFS user home dirs
-      mount:
-        name: "/data/sepal/home"
-        fstype: "efs"
-        state: "mounted"
-        src: "{{ lookup('env', 'AWS_EFS_ID') }}:/data/sepal/home"
-        opts: "defaults,_netdev"
-        dump: 0
-        passno: 0
+    - name: Enable sepal-apps firewall
+      systemd:
+        name: sepal-apps-firewall
+        state: restarted
+        enabled: yes
+        daemon_reload: yes
 
     - file:
         path: "/usr/local/lib/docker/cli-plugins"
@@ -202,6 +203,18 @@
           SEPAL_VERSION={{ version }}
           SYSLOG_ADDRESS={{ syslog_address }}
 
+    - name: Resolve module image digests
+      command: python3 {{ playbook_dir }}/images.py env {{ version }} {{ host_images | join(' ') }}
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      register: module_images
+
+    - name: Creating env-images file
+      copy:
+        dest: "/etc/sepal/env.d/env-images"
+        content: "{{ module_images.stdout }}\n"
+
     - name: Assemble a single env file
       ansible.builtin.assemble:
         src: /etc/sepal/env.d
@@ -213,16 +226,16 @@
         src: "{{ lookup('env', 'PROJECT_DIR') }}/modules/docker-compose.logger.yml"
         dest: "/var/lib/sepal/modules/"
 
-  post_tasks:
-    - name: Start monit
-      systemd:
-        name: monit
-        state: started
-        enabled: yes
-        masked: no
-
   roles:
+    - { role: live-patching }
     - { role: btop }
     - { role: docker-login }
-    # - { role: run-module, module: logger }
-    - { role: run-module, module: storage }
+
+  # Pulled before any host recreates a container, so a failed pull leaves the deployed release running
+  tasks:
+    - name: Pull module images
+      shell: >
+        printf '%s\n' {{ host_images | join(' ') }}
+        | xargs -P 0 -I MODULE docker pull --quiet
+        {{ lookup('env', 'DOCKER_REGISTRY_HOST') }}/openforis/MODULE:{{ version }}
+      changed_when: false

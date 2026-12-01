@@ -334,9 +334,9 @@
   },
   "footer": {
     "buildNumber": "Número de compilación",
-    "buildNumberCopied": "Número de compilación copiado en el portapapeles",
     "gitCommit": "",
-    "gitCommitCopied": "Git commit copiado en el portapapeles"
+    "sourceCode": "",
+    "version": "Versión"
   },
   "format": {
     "dollars": "",

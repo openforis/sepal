@@ -21,8 +21,7 @@ ADD modules/${MODULE_NAME}/vite.config.js ./vite.config.js
 # shared library source, resolved by the #sepal/* alias in vite.config.js
 ADD lib/js/shared/src ${SHARED}/src
 
-# Test stage: the tests and the linter, without the release metadata, since this image's ID decides whether
-# they run
+# Test stage: the tests and the linter
 FROM source AS test
 ADD modules/${MODULE_NAME}/eslint.config.js ./eslint.config.js
 # Vitest runs once instead of watching, and with a worker per CPU of the suite's two instead of leaving one idle
@@ -32,12 +31,12 @@ CMD ["sh", "-c", "npm test -- --maxWorkers=2 && npm run lint"]
 # Build stage: compile the React app
 FROM source AS build
 
-ARG BUILD_NUMBER
-ENV BUILD_NUMBER=$BUILD_NUMBER
-ARG GIT_COMMIT
-ENV GIT_COMMIT=$GIT_COMMIT
-
-RUN npm run build
+# The version is a fingerprint of the built files, so unchanged sources build an identical image, which deploys leave
+# running, and a running GUI notices a different one by polling version.json.
+RUN npm run build \
+    && VERSION=$(cd dist && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-12) \
+    && sed -i "s/__SEPAL_GUI_VERSION__/${VERSION}/" dist/index.html \
+    && printf '{"version": "%s"}\n' "${VERSION}" > dist/version.json
 
 ADD --chmod=0755 modules/${MODULE_NAME}/start.sh /usr/local/bin/start.sh
 
@@ -53,11 +52,7 @@ ENV MODULE=/usr/local/src/sepal/modules/gui
 COPY --chown=nginx:nginx modules/gui/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --chown=nginx:nginx --from=build ${MODULE}/dist ${MODULE}/dist
 COPY --chmod=0755 modules/gui/template-html.sh /docker-entrypoint.d/90-template-html.sh
-
-ARG BUILD_NUMBER
-ENV BUILD_NUMBER=$BUILD_NUMBER
-ARG GIT_COMMIT
-ENV GIT_COMMIT=$GIT_COMMIT
+COPY --chmod=0755 modules/gui/notify-gateway.sh /docker-entrypoint.d/95-notify-gateway.sh
 
 EXPOSE 80
 # Inherits ENTRYPOINT and CMD from nginxinc/nginx-unprivileged:alpine:

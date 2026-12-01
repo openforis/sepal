@@ -7,6 +7,7 @@ export CONFIG_HOME=$2
 ONLY_MODULES=("${@:3}")
 export PRIVATE_KEY=$CONFIG_HOME/certificates/aws.pem
 cd "$( dirname "${BASH_SOURCE[0]}" )"
+source common.sh
 export AWS_COMMON=$(realpath -m "${AWS_COMMON:-$CONFIG_HOME/../aws-common}")
 
 # Export all in the environment's env file, and in the aws-common/env all environments share
@@ -18,20 +19,31 @@ set +a
 export ANSIBLE_HOST_KEY_CHECKING=False
 export ANSIBLE_CONFIG=../ansible.cfg
 
-# Before anything changes, on every host. The inventory template takes the Type tags as a YAML list. YAML results
-# keep the package list readable.
-ANSIBLE_CALLBACK_RESULT_FORMAT=yaml ANSIBLE_CALLBACK_FORMAT_PRETTY=true ansible-playbook amazon-linux-release.yml \
-    -i "$(../inventory.sh '[Sepal, SepalApps, SepalStorage]')" \
-    --private-key="$PRIVATE_KEY"
+function finish {  # → the deploy's total time, once it ends, successfully or not
+    local status=$?
+    if [ -n "${SWARM_TOKEN_FILE:-}" ]; then
+        rm -f "$SWARM_TOKEN_FILE"
+    fi
+    report_time $status Deployed "Deploy failed"
+}
+trap finish EXIT
+
+# Before anything changes, on every host, even for a subset deploy. YAML results keep the package list readable.
+export ANSIBLE_CALLBACK_RESULT_FORMAT=yaml ANSIBLE_CALLBACK_FORMAT_PRETTY=true
+in_parallel \
+    "$(job main playbook Sepal amazon-linux-release.yml)" \
+    "$(job apps playbook SepalApps amazon-linux-release.yml)" \
+    "$(job storage playbook SepalStorage amazon-linux-release.yml)"
+unset ANSIBLE_CALLBACK_RESULT_FORMAT ANSIBLE_CALLBACK_FORMAT_PRETTY
 
 WORKER_AMI_HASH=$(python3 worker-ami/worker_ami.py hash "$VERSION")
 WORKER_AMI_VERSION=$(python3 worker-ami/worker_ami.py lookup "$WORKER_AMI_HASH")
 if [ -z "$WORKER_AMI_VERSION" ]; then
-    echo "No worker AMI for build $VERSION (hash $WORKER_AMI_HASH): run provision first"
+    log "No worker AMI for build $VERSION (hash $WORKER_AMI_HASH): run provision first"
     exit 1
 fi
 
-echo "Deploying Sepal on AWS [\
+log "Deploying Sepal on AWS [\
 CONFIG_HOME: $CONFIG_HOME, \
 VERSION: $VERSION, \
 WORKER_AMI_VERSION: $WORKER_AMI_VERSION]"
@@ -44,26 +56,28 @@ if [ ${#ONLY_MODULES[@]} -gt 0 ]; then
     SUBSET_VARS=(--extra-vars "{\"modules\":[${MODULES_JSON%,}],\"images\":[],\"start_monit\":false}")
 fi
 
-ansible-playbook deploy.yml \
-    -i "$(../inventory.sh Sepal)" \
-    --private-key="$PRIVATE_KEY" \
-    --extra-vars "env_file=$CONFIG_HOME/env config_home=$CONFIG_HOME version=$VERSION worker_ami_version=$WORKER_AMI_VERSION" \
-    "${SUBSET_VARS[@]}"
+DEPLOY_VARS="env_file=$CONFIG_HOME/env config_home=$CONFIG_HOME version=$VERSION"
+# The main host's swarm join token, for the apps and storage hosts
+SWARM_TOKEN_FILE=$(mktemp)
 
-if [ ${#ONLY_MODULES[@]} -gt 0 ]; then
-    exit 0
+# Prepare: every host at once. Nothing running changes, so a failure leaves the deployed release running.
+jobs=("$(job main playbook Sepal deploy-prepare-sepal.yml \
+    --extra-vars "$DEPLOY_VARS worker_ami_version=$WORKER_AMI_VERSION swarm_token_file=$SWARM_TOKEN_FILE" \
+    "${SUBSET_VARS[@]}")")
+if [ ${#ONLY_MODULES[@]} -eq 0 ]; then
+    jobs+=("$(job apps playbook SepalApps deploy-prepare-sepal-apps.yml --extra-vars "$DEPLOY_VARS")")
+    jobs+=("$(job storage playbook SepalStorage deploy-prepare-sepal-storage.yml --extra-vars "$DEPLOY_VARS")")
 fi
+in_parallel "${jobs[@]}"
 
-# use values defined by deploy,yml
-SWARM_TOKEN="$(cat /tmp/swarm-token)"
-SYSLOG_ADDRESS="$(cat /tmp/syslog-address)"
-
-ansible-playbook deploy-sepal-apps.yml \
-    -i "$(../inventory.sh SepalApps)" \
-    --private-key="$PRIVATE_KEY" \
-    --extra-vars "env_file=$CONFIG_HOME/env config_home=$CONFIG_HOME version=$VERSION swarm_token=$SWARM_TOKEN syslog_address=$SYSLOG_ADDRESS"
-
-ansible-playbook deploy-sepal-storage.yml \
-    -i "$(../inventory.sh SepalStorage)" \
-    --private-key="$PRIVATE_KEY" \
-    --extra-vars "env_file=$CONFIG_HOME/env config_home=$CONFIG_HOME version=$VERSION swarm_token=$SWARM_TOKEN syslog_address=$SYSLOG_ADDRESS"
+# Run: only containers change from here, on every host at once
+jobs=("$(job main playbook Sepal deploy-run-sepal.yml "${SUBSET_VARS[@]}")")
+if [ ${#ONLY_MODULES[@]} -eq 0 ]; then
+    SWARM_TOKEN="$(cat "$SWARM_TOKEN_FILE")"
+    jobs+=("$(job apps playbook SepalApps deploy-run-sepal-apps.yml --extra-vars "swarm_token=$SWARM_TOKEN")")
+    jobs+=("$(job storage playbook SepalStorage deploy-run-sepal-storage.yml --extra-vars "swarm_token=$SWARM_TOKEN")")
+fi
+in_parallel "${jobs[@]}"
+# The gui last: its start makes the gateway tell browsers running another gui to reload, and their reload must find
+# every other module back
+labelled main playbook Sepal deploy-run-gui.yml --extra-vars "version=$VERSION" "${SUBSET_VARS[@]}"

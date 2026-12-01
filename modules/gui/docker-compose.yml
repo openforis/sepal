@@ -6,14 +6,11 @@ services:
     build:
       context: ../..
       dockerfile: ./modules/gui/Dockerfile
-      args:
-        BUILD_NUMBER: "${BUILD_NUMBER:-''}"
-        GIT_COMMIT: "${GIT_COMMIT:-''}"
       ulimits:
         nofile:
           soft: 65536
           hard: 65536
-    image: "${DOCKER_REGISTRY_HOST:-localhost}/openforis/gui:${SEPAL_VERSION:-latest}"
+    image: "${GUI_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/gui:${SEPAL_VERSION:-latest}}"
     container_name: gui
     environment:
       DEPLOY_ENVIRONMENT: "${DEPLOY_ENVIRONMENT}"
@@ -21,6 +18,10 @@ services:
       GOOGLE_ANALYTICS_ID: "${GOOGLE_ANALYTICS_ID}"
       GOOGLE_MAPS_API_KEY: "${GOOGLE_MAPS_API_KEY}"
       GOOGLE_RECAPTCHA_SITE_KEY: "${GOOGLE_RECAPTCHA_ENTERPRISE_SITE_KEY}"
+    volumes:
+      # The deployed release, which each deploy writes: a folder, since replacing a mounted file leaves the
+      # container the old one
+      - "/var/lib/sepal/release:/usr/local/share/sepal/release:ro"
     networks:
       - sepal
     healthcheck:

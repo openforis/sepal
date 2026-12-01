@@ -111,14 +111,13 @@ function workspace {
         suite "$module" 'exit 0'
         printf '%s\n' "FROM $BASE AS production" "COPY modules/$module/content /content" \
             'FROM production AS test' "COPY modules/$module/test /test" 'CMD ["sh", "/test"]' \
-            'FROM production' 'ARG BUILD_NUMBER' 'ENV BUILD_NUMBER=$BUILD_NUMBER' > "$WORKSPACE/modules/$module/Dockerfile"
+            'FROM production' > "$WORKSPACE/modules/$module/Dockerfile"
         cat > "$WORKSPACE/modules/$module/docker-compose.yml" <<EOF
 services:
   $module:
     build:
       context: ../..
       dockerfile: ./modules/$module/Dockerfile
-      args: {BUILD_NUMBER: "\${BUILD_NUMBER:-}"}
     image: "\${DOCKER_REGISTRY_HOST:-localhost}/openforis/$module:\${SEPAL_VERSION:-latest}"
     command: ["sleep", "3600"]
 EOF
@@ -462,6 +461,9 @@ status=0; BUILD_NUMBER=2 jenkins_build 2-test || status=$?
 check "a build with unchanged images runs no suite, pushes every image and records every suite" \
     '[[ $status == 0 && -z $(ran) && $(pushed 2-test | wc -l) == "$PUSH_COUNT" && $(recorded "$RECORD") == "$SUITES" ]]' \
     "status $status, ran: $(ran), recorded: $(recorded "$RECORD"): $(tail -3 "$WORK/out")"
+check "a build from unchanged sources reports every image identical to the previous build's" \
+    'grep -qx "Identical to build 1-test: $(awk '"'"'$1 == "push" {print $2}'"'"' "$WORKSPACE/$BUILD_SCRIPT" | xargs)" "$WORK/out" \
+        && grep -qx "Changed: none" "$WORK/out"' "$(grep -E "^(Identical|Changed)" "$WORK/out")"
 check "the next build has a new live log path and removes the old path instead of reusing it" \
     'grep -q "ws/build-logs/2/" "$WORK/out" && [[ ! -e $WORKSPACE/build-logs/1 && -f $WORKSPACE/build-logs/2/email.build.log ]]'
 
@@ -477,7 +479,10 @@ check "a failed suite shows the end of its log, after the sections, and where it
     'grep -q "^email: tests FAILED" "$WORK/out" && grep -qx "email assertion failed" "$WORK/out" \
         && grep -qx "Full log: https://jenkins.example/job/Sepal-test/ws/build-logs/1/email.tests.log" "$WORK/out" && sections_closed' "$(grep -A3 -B1 "email: tests" "$WORK/out")"
 
+echo changed >> "$WORKSPACE/modules/gateway/content"
 status=0; (unset SKIP_TESTS; jenkins_build 4-test) || status=$?
+check "a build reports the images whose sources changed since the previous build" \
+    'grep -qx "Changed: gateway" "$WORK/out"' "$(grep -E "^(Identical|Changed)" "$WORK/out")"
 check "a build skips tests by default and pushes every image" \
     '[[ $status == 0 && -z $(ran) && $(pushed 4-test | wc -l) == "$PUSH_COUNT" ]]' "status $status, ran: $(ran)"
 check "skipping tests by default leaves the record alone" 'cmp -s "$RECORD" "$WORK/record-before"'

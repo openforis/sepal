@@ -17,6 +17,8 @@ import {AuthMiddleware} from './authMiddleware.js'
 import {amqpUri, port, redisUri, sandboxDefaultInstanceType, sepalHost} from './config.js'
 import {initializeGoogleAccessTokenRefresher} from './googleAccessToken.js'
 import {GoogleAccessTokenMiddleware} from './googleAccessTokenMiddleware.js'
+import {GuiVersion} from './guiVersion.js'
+import {guiStartedRoute, readGuiVersion} from './guiVersionRoute.js'
 import {restrictMetricsToAdmins} from './metricsAccess.js'
 import {passwordResetRoute} from './passwordResetRoute.js'
 import {Proxy} from './proxy.js'
@@ -127,6 +129,8 @@ const main = async () => {
         ]
     })
 
+    const guiVersion = new GuiVersion(readGuiVersion)
+
     const app = express()
     app.disable('x-powered-by')
     // Caddy, the one hop in front, sets X-Forwarded-For to the client's address: req.ip is what logins are throttled by.
@@ -149,6 +153,8 @@ const main = async () => {
         unset: 'destroy'
     })
     
+    app.post('/gui/started', guiStartedRoute(guiVersion))
+
     app.use(sessionParser)
     app.use(userStore.userMiddleware)
 
@@ -170,7 +176,8 @@ const main = async () => {
     app.use('/api/sandbox', authMiddleware, googleAccessTokenMiddleware, sandboxProxy.middleware)
 
     const proxies = proxyEndpoints(app)
-    const server = app.listen(port)
+    // Read only once listening: a gui starting meanwhile is then caught by this read or by its /gui/started.
+    const server = app.listen(port, () => guiVersion.refresh({untilReachable: true}))
 
     const wss = new WebSocketServer({
         noServer: true,
@@ -181,7 +188,7 @@ const main = async () => {
     server.setMaxListeners(30)
 
     initializeGoogleAccessTokenRefresher({userStore, event$})
-    initializeWebSocketServer({wss, userStore, event$})
+    initializeWebSocketServer({wss, userStore, event$, guiVersion})
 
     sandboxSessionManager.start()
     log.info('Sandbox session manager started')

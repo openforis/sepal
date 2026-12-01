@@ -37,6 +37,28 @@ script and owns protection until it succeeds and the remote deployment record is
 or interrupted runs leave their marker for manual review. Successful provisioning/AMI builds remove
 their marker without creating a deployment record. Run these operations through `bin/deploy`.
 
+## Unchanged module images
+
+Every build builds and pushes every image. Images carry no build number, commit or timestamp, so a module whose
+sources are unchanged builds, from the cache, an image identical to the previous one. Deployments run each image by
+the digest of its build tag (`hosting-services/aws/sepal/images.py`), so they leave the containers of unchanged
+images running. At the end, a build lists the images identical to those of its job's previous build. Clean builds
+rebuild on the latest base images, so their images all change.
+
+The deployed build number and commit live outside the images and the env file: each deploy writes them to
+`/var/lib/sepal/release/release.json` just before running the gui, which serves that folder as `/release.json` for
+its footer.
+
+A deploy prepares every host at once, without touching a running container, and only then recreates containers, on
+every host at once, then the gui on its own (`deploy-run-gui.yml`). When the gui starts, the gateway tells browsers
+running another gui to reload, and their reload must find every other module back. A failed prepare leaves the
+deployed release running, and a failed run leaves the deployed gui running.
+
+Provisioning creates the shared security groups, then every instance, and a worker AMI when none matches the build, at
+once, then the EFS security group and mounts. `in_parallel` (`hosting-services/aws/sepal/common.sh`) runs a step's
+jobs with GNU parallel; a failed job lets the others end before the script stops. `bin/deploy --sequential` runs one
+job at a time instead, stopping at the first failure, for output that reads in order.
+
 ## Build console and logs
 
 Build scripts from the checked-out branch provide the console feedback; changing them needs a push, not an ops

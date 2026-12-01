@@ -29,13 +29,11 @@ services:
     build:
       context: ../..
       dockerfile: ./modules/gateway/Dockerfile
-      args:
-        BUILD_NUMBER: "${BUILD_NUMBER:-}"
       ulimits:
         nofile:
           soft: 65536
           hard: 65536
-    image: "${DOCKER_REGISTRY_HOST:-localhost}/openforis/gateway:${SEPAL_VERSION:-latest}"
+    image: "${GATEWAY_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/gateway:${SEPAL_VERSION:-latest}}"
     container_name: gateway
     init: true
     environment:

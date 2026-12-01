@@ -129,6 +129,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y parallel
       - run: python3 -m unittest discover -s hosting-services/aws/sepal/test -p '*_test.py' -v
 
   shell:
@@ -148,3 +149,4 @@ jobs:
       - run: python3 -m unittest discover -s modules/ops/test -p '*_test.py'
       - run: python3 -m unittest discover -s ci/test -p '*_test.py'
       - run: modules/app-manager/test/run-all.sh
+      - run: bash modules/ops/test/image-pinning.test.sh

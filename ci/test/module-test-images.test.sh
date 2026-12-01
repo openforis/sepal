@@ -53,8 +53,6 @@ ESC=$'\e'
 
 function has { docker run --rm --entrypoint sh "$1" -c "$2"; }
 
-function env_of { docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$1"; }
-
 for suite in gateway gui; do
     first=$(test_image $suite)
     second=$(BUILD_NUMBER=2 GIT_COMMIT=bbbbbbb test_image $suite)
@@ -67,10 +65,65 @@ check "a code change changes the GUI test image" 'changes_test_image gui modules
 check "a library change changes the GUI test image" 'changes_test_image gui lib/js/shared/src/log.js'
 check "a test change changes the GUI test image" 'changes_test_image gui modules/gui/src/apps.test.js'
 
-gateway=$(BUILD_NUMBER=7 production gateway)
-gui=$(BUILD_NUMBER=7 GIT_COMMIT=ccccccc production gui)
-check "release metadata still reaches the production images" \
-    'env_of "$gateway" | grep -qx BUILD_NUMBER=7 && env_of "$gui" | grep -qx GIT_COMMIT=ccccccc'
+function image_id { docker image inspect --format '{{.Id}}' "$1"; }
+
+gateway=$(production gateway)
+gui=$(production gui)
+first_gateway=$(image_id "$gateway"); first_gui=$(image_id "$gui")
+docker image rm "$gateway" "$gui" > /dev/null
+gateway=$(BUILD_NUMBER=2 GIT_COMMIT=bbbbbbb production gateway)
+gui=$(BUILD_NUMBER=2 GIT_COMMIT=bbbbbbb production gui)
+check "release metadata leaves the production images unchanged, so deploys leave unchanged modules running" \
+    '[[ $(image_id "$gateway") == "$first_gateway" && $(image_id "$gui") == "$first_gui" ]]'
+page_version=$(has "$gui" 'grep -oE "version: .[0-9a-f]{12}." "$MODULE/dist/index.html"' | cut -c11-22)
+served_version=$(has "$gui" 'cat "$MODULE/dist/version.json"')
+check "the GUI's production image carries its version in the page and in version.json" \
+    '[[ -n $page_version && $served_version == "{\"version\": \"$page_version\"}" ]]' "page: $page_version, served: $served_version"
+
+# The GUI serving the release a deploy writes into the folder it mounts, as a deploy replaces the file: by renaming
+release_volume=module-test-images-release-$$
+release_gui=module-test-images-gui-$$
+function write_release { docker run --rm --volume "$release_volume:/release" alpine:3 sh -c \
+    "printf '%s' '$1' > /release/.new && mv /release/.new /release/release.json"; }
+function served_release { docker exec "$release_gui" wget -q -S -O - http://127.0.0.1/release.json 2>&1 || true; }
+docker volume create "$release_volume" > /dev/null
+docker run --detach --name "$release_gui" --volume "$release_volume:/usr/local/share/sepal/release:ro" "$gui" > /dev/null
+for _ in $(seq 50); do docker exec "$release_gui" nc -z 127.0.0.1 80 2> /dev/null && break; sleep 0.2; done
+missing_release=$(served_release)
+write_release '{"buildNumber": "1", "gitCommit": "aaaaaaa"}'
+first_release=$(served_release)
+write_release '{"buildNumber": "2", "gitCommit": "bbbbbbb"}'
+second_release=$(served_release)
+docker rm --force "$release_gui" > /dev/null; docker volume rm "$release_volume" > /dev/null
+check "the GUI serves no release until a deploy writes one" '[[ $missing_release == *" 404 "* ]]' "$missing_release"
+check "the GUI serves the release a deploy writes, uncached, and the next one without being recreated" \
+    '[[ $first_release == *"no-cache"* && $first_release == *"\"buildNumber\": \"1\""* \
+        && $second_release == *"\"buildNumber\": \"2\""* ]]' "first: $first_release; second: $second_release"
+
+# The GUI telling the gateway it started, to a stand-in gateway that prints what it receives
+notify_network=module-test-images-notify-$$
+gateway_stand_in=module-test-images-gateway-$$
+notifying_gui=module-test-images-notifying-gui-$$
+docker network create "$notify_network" > /dev/null
+docker run --detach --name "$gateway_stand_in" --network "$notify_network" --network-alias gateway alpine:3 \
+    sh -c "printf 'HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n' | nc -l -p 80" > /dev/null
+docker run --detach --name "$notifying_gui" --network "$notify_network" "$gui" > /dev/null
+timeout 30 docker wait "$gateway_stand_in" > /dev/null || true
+announcement=$(docker logs "$gateway_stand_in" 2>&1)
+docker rm --force "$gateway_stand_in" "$notifying_gui" > /dev/null
+check "the GUI tells the gateway it started, once it serves its version" \
+    '[[ $announcement == "POST /gui/started "* ]]' "$announcement"
+
+alone_gui=module-test-images-alone-gui-$$
+docker run --detach --name "$alone_gui" --network "$notify_network" "$gui" > /dev/null
+served_alone=''
+for _ in $(seq 50); do
+    served_alone=$(docker exec "$alone_gui" wget -q -O - http://127.0.0.1/version.json 2> /dev/null) && break
+    sleep 0.2
+done
+docker rm --force "$alone_gui" > /dev/null; docker network rm "$notify_network" > /dev/null
+check "the GUI starts and serves its version with no gateway reachable" \
+    '[[ $served_alone == *"\"version\""* ]]' "$served_alone"
 
 "$WORKSPACE/ci/test-images.sh" build worker gee gui > "$WORK/out" 2>&1 || { tail -20 "$WORK/out"; exit 1; }
 worker=$(production worker)

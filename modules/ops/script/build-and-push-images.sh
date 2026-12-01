@@ -50,8 +50,7 @@ function build {
     [[ " ${LOCAL_BASE} " == *" $1 "* ]] || options+=(--pull)
   fi
   if [[ -n ${CLEAN} && ${SKIP_TESTS:-true} != true ]]; then
-    logged "$1" build env BUILD_NUMBER="${SEPAL_VERSION}" GIT_COMMIT="${GIT_COMMIT}" \
-      "${TESTS}" build-module "$1" "${options[@]}"
+    logged "$1" build "${TESTS}" build-module "$1" "${options[@]}"
   else
     logged "$1" build compose "$1" build "${options[@]}"
   fi
@@ -65,8 +64,11 @@ function tests {
   fi
 }
 
+# The images this build pushed, in order
+PUSHED=()
+
 function push {
-  logged "$1" push publish "$1"
+  logged "$1" push publish "$1" && PUSHED+=("$1")
 }
 
 function start {
@@ -79,8 +81,7 @@ function restart {
 
 # module arguments... → Compose for the module, from its directory
 function compose {
-  cd "${WORKSPACE}/modules/$1" && BUILD_NUMBER=${SEPAL_VERSION} GIT_COMMIT=${GIT_COMMIT} \
-    docker compose --file "${WORKSPACE}/modules/$1/docker-compose.yml" "${@:2}"
+  cd "${WORKSPACE}/modules/$1" && docker compose --file "${WORKSPACE}/modules/$1/docker-compose.yml" "${@:2}"
 }
 
 function recompose {
@@ -123,19 +124,53 @@ function publish {
 function verify {
   local MODULE=$1
   local IMAGE="${DOCKER_REGISTRY_HOST}/openforis/${MODULE}"
-  local HEADERS DIGESTS SERVED
-  HEADERS=$(curl --fail --silent --show-error --head \
-    --header "Accept: application/vnd.docker.distribution.manifest.v2+json" \
-    --header "Accept: application/vnd.docker.distribution.manifest.list.v2+json" \
-    --header "Accept: application/vnd.oci.image.manifest.v1+json" \
-    --header "Accept: application/vnd.oci.image.index.v1+json" \
-    "${REGISTRY_API_URL}/v2/openforis/${MODULE}/manifests/${SEPAL_VERSION}") || return
-  SERVED=$(tr -d '\r' <<< "${HEADERS}" | awk 'tolower($1) == "docker-content-digest:" {print $2}')
+  local DIGESTS SERVED
+  SERVED=$(digest "${MODULE}" "${SEPAL_VERSION}")
   DIGESTS=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "${IMAGE}:${SEPAL_VERSION}")
   if ! grep -qxF "${IMAGE}@${SERVED}" <<< "${DIGESTS}"; then
     echo "The registry does not serve ${IMAGE}:${SEPAL_VERSION} as built (registry digest: ${SERVED:-none})"
     return 1
   fi
+}
+
+# Lists the pushed images identical to those of this job's previous build, which deploys of this build after that one
+# leave running. Images build identically from unchanged sources: they carry no release metadata.
+function report_unchanged {
+  local number=${SEPAL_VERSION%%-*} suffix='' image previous served
+  local -A unchanged=()
+  local changed=()
+  [[ ${SEPAL_VERSION} != *-* ]] || suffix=-${SEPAL_VERSION#*-}
+  for image in "${PUSHED[@]}"; do
+    previous=$(previous_tag "${image}" "${number}" "${suffix}")
+    served=$(digest "${image}" "${SEPAL_VERSION}")
+    if [[ -n ${previous} && -n ${served} && $(digest "${image}" "${previous}") == "${served}" ]]; then
+      unchanged[${previous}]+=" ${image}"
+    else
+      changed+=("${image}")
+    fi
+  done
+  for previous in "${!unchanged[@]}"; do
+    echo "Identical to build ${previous}:${unchanged[${previous}]}"
+  done
+  echo "Changed: ${changed[*]:-none}"
+}
+
+# image number suffix → the image's latest tag of this job before the build number
+function previous_tag {
+  curl --fail --silent --show-error "${REGISTRY_API_URL}/v2/openforis/$1/tags/list" | grep -oE '"[0-9]+(-[a-z]+)?"' \
+    | tr -d '"' | awk -v number="$2" -v suffix="$3" '
+      { tag_number = $0; sub(/-.*/, "", tag_number); tag_suffix = substr($0, length(tag_number) + 1) }
+      tag_suffix == suffix && tag_number + 0 < number + 0 && tag_number + 0 > latest + 0 { latest = tag_number; tag = $0 }
+      END { print tag }'
+}
+
+function digest {
+  curl --fail --silent --show-error --head \
+    --header "Accept: application/vnd.docker.distribution.manifest.v2+json" \
+    --header "Accept: application/vnd.docker.distribution.manifest.list.v2+json" \
+    --header "Accept: application/vnd.oci.image.manifest.v1+json" \
+    --header "Accept: application/vnd.oci.image.index.v1+json" \
+    "${REGISTRY_API_URL}/v2/openforis/$1/manifests/$2" | tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" {print $2}'
 }
 
 function registry_login {
@@ -237,6 +272,8 @@ push task-manager
 push terminal
 push caddy
 push scene
+
+report_unchanged || warn "cannot compare the images with the previous build's"
 
 logged registry logout docker logout "${DOCKER_REGISTRY_HOST}"
 

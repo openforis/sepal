@@ -6,7 +6,7 @@ services:
     build:
       context: ../..
       dockerfile: ./modules/postgres/Dockerfile
-    image: "${DOCKER_REGISTRY_HOST:-localhost}/openforis/postgres:${SEPAL_VERSION:-latest}"
+    image: "${POSTGRES_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/postgres:${SEPAL_VERSION:-latest}}"
     container_name: postgres
     ports:
       - "127.0.0.1:5432:5432"
@@ -41,7 +41,7 @@ services:
     build:
       context: ../..
       dockerfile: ./modules/postgres/Dockerfile.pgadmin
-    image: "${DOCKER_REGISTRY_HOST:-localhost}/openforis/pgadmin:${SEPAL_VERSION:-latest}"
+    image: "${PGADMIN_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/pgadmin:${SEPAL_VERSION:-latest}}"
     container_name: pgadmin
     user: root # the bind-mounted data directory is created root-owned
     environment:

@@ -10,7 +10,7 @@ services:
         nofile:
           soft: 65536
           hard: 65536
-    image: "${DOCKER_REGISTRY_HOST:-localhost}/openforis/gee:${SEPAL_VERSION:-latest}"
+    image: "${GEE_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/gee:${SEPAL_VERSION:-latest}}"
     container_name: gee
     init: true
     environment:
