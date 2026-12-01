@@ -13,6 +13,19 @@
     host_images: [logger, app-launcher]
 
   pre_tasks:
+    - ec2_instance_info:
+        region: "{{ lookup('env', 'AWS_REGION') }}"
+        filters:
+          tag:Type: "Sepal"
+          tag:Environment: "{{ lookup('env', 'DEPLOY_ENVIRONMENT') }}"
+          instance-state-name: running
+      delegate_to: localhost
+      register: ec2_sepal
+
+    # The main host collects the logs, Docker's included (daemon.json)
+    - set_fact:
+        syslog_address: "udp://{{ ec2_sepal.instances[0].private_ip_address }}"
+
     # bash prompt
     - name: Set bash prompt
       blockinfile:
@@ -137,19 +150,6 @@
         state: "{{ 'restarted' if daemon_json.changed else 'started' }}"
         enabled: yes
         masked: no
-
-    - ec2_instance_info:
-        region: "{{ lookup('env', 'AWS_REGION') }}"
-        filters:
-          tag:Type: "Sepal"
-          tag:Environment: "{{ lookup('env', 'DEPLOY_ENVIRONMENT') }}"
-          instance-state-name: running
-      delegate_to: localhost
-      register: ec2_sepal
-
-    # The main host collects the logs
-    - set_fact:
-        syslog_address: "udp://{{ ec2_sepal.instances[0].private_ip_address }}"
 
     # A fixed subnet: Docker picks free ones from the networks it knows, which may not yet include the swarm's sepal.
     # The apps get addresses from the upper half, which the apps firewall filters; app-launcher is pinned below it.

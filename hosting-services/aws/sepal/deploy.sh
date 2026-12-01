@@ -25,9 +25,12 @@ function playbook {  # type playbook [ansible-playbook option...] → the playbo
 }
 
 function labelled {  # label command... → the command, each line of its output prefixed with the label
-    local label=$1
+    local label=$1 status=0
     shift
-    (set -o pipefail; "$@" 2>&1 | sed -u "s/^/[$label] /")
+    (set -o pipefail; "$@" 2>&1 | sed -u "s/^/[$label] /") || status=$?
+    # Left running, the other hosts' playbooks would otherwise go on with no sign the deploy is about to stop
+    (( status == 0 )) || echo "[$label] Failed: the deploy stops once the other hosts finish this step"
+    return $status
 }
 
 function succeed_all {  # pid... → waits for every process, and fails when any did

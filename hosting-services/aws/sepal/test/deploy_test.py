@@ -61,6 +61,13 @@ class DeployTest(unittest.TestCase):
         events = self.deploy.events()
         self.assertEqual([playbook for _, playbook in events if playbook.startswith('deploy-run-')], [], events)
 
+    def test_a_failed_host_says_the_deploy_stops_once_the_others_finish(self):
+        self.deploy.failing('deploy-prepare-sepal-storage.yml')
+
+        result = self.deploy.run('1234')
+
+        self.assertIn('[storage] Failed: the deploy stops once the other hosts finish this step', result.stdout)
+
     def test_a_failed_apps_or_storage_run_leaves_the_main_host_unchanged(self):
         self.deploy.failing('deploy-run-sepal-apps.yml')
 
