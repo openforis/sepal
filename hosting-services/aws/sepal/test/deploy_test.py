@@ -79,7 +79,7 @@ class DeployTest(unittest.TestCase):
 
         result = self.deploy.run('1234')
 
-        self.assertIn('[storage] Failed: the deploy stops once the other hosts finish this step', result.stdout)
+        self.assertIn('[storage] Failed: the deploy stops once every host running this step finishes', result.stdout)
 
     def test_a_failed_apps_or_storage_run_leaves_the_main_host_unchanged(self):
         self.deploy.failing('deploy-run-sepal-apps.yml')
@@ -99,11 +99,22 @@ class DeployTest(unittest.TestCase):
         for playbook in started:
             self.assertIn('{"module":"gateway"},{"module":"gui"}', self.deploy.arguments(playbook))
 
-    def test_each_output_line_of_a_parallel_playbook_names_its_host(self):
+    def test_each_output_line_of_a_playbook_names_its_host(self):
         result = self.deploy.run('1234')
 
-        self.assertIn('[storage] ran deploy-prepare-sepal-storage.yml', result.stdout)
-        self.assertIn('[apps] ran deploy-run-sepal-apps.yml', result.stdout)
+        for line in ['[main] ran amazon-linux-release.yml', '[apps] ran amazon-linux-release.yml',
+                     '[storage] ran amazon-linux-release.yml', '[storage] ran deploy-prepare-sepal-storage.yml',
+                     '[apps] ran deploy-run-sepal-apps.yml', '[main] ran deploy-run-sepal.yml']:
+            self.assertIn(line, result.stdout.splitlines())
+
+    def test_a_host_behind_the_amazon_linux_release_prepares_nothing(self):
+        self.deploy.failing('amazon-linux-release.yml')
+
+        result = self.deploy.run('1234')
+
+        self.assertNotEqual(result.returncode, 0)
+        events = self.deploy.events()
+        self.assertEqual([playbook for _, playbook in events if playbook.startswith('deploy-')], [], events)
 
 
 SWARM_TOKEN = 'SWMTKN-1-test'

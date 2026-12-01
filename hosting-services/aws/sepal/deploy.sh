@@ -17,7 +17,7 @@ set +a
 
 export ANSIBLE_HOST_KEY_CHECKING=False
 export ANSIBLE_CONFIG=../ansible.cfg
-# Ansible colors only a terminal, and labelled pipes the playbooks run in parallel
+# Ansible colors only a terminal, and labelled pipes the playbooks
 if [ -t 1 ]; then
     export ANSIBLE_FORCE_COLOR=true
 fi
@@ -33,7 +33,7 @@ function labelled {  # label command... → the command, each line of its output
     shift
     (set -o pipefail; "$@" 2>&1 | sed -u "s/^/[$label] /") || status=$?
     # Left running, the other hosts' playbooks would otherwise go on with no sign the deploy is about to stop
-    (( status == 0 )) || echo "[$label] Failed: the deploy stops once the other hosts finish this step"
+    (( status == 0 )) || echo "[$label] Failed: the deploy stops once every host running this step finishes"
     return $status
 }
 
@@ -45,11 +45,17 @@ function succeed_all {  # pid... → waits for every process, and fails when any
     return $failed
 }
 
-# Before anything changes, on every host. The inventory template takes the Type tags as a YAML list. YAML results
-# keep the package list readable.
-ANSIBLE_CALLBACK_RESULT_FORMAT=yaml ANSIBLE_CALLBACK_FORMAT_PRETTY=true ansible-playbook amazon-linux-release.yml \
-    -i "$(../inventory.sh '[Sepal, SepalApps, SepalStorage]')" \
-    --private-key="$PRIVATE_KEY"
+# Before anything changes, on every host, even for a subset deploy. YAML results keep the package list readable.
+export ANSIBLE_CALLBACK_RESULT_FORMAT=yaml ANSIBLE_CALLBACK_FORMAT_PRETTY=true
+pids=()
+labelled main playbook Sepal amazon-linux-release.yml &
+pids+=($!)
+labelled apps playbook SepalApps amazon-linux-release.yml &
+pids+=($!)
+labelled storage playbook SepalStorage amazon-linux-release.yml &
+pids+=($!)
+succeed_all "${pids[@]}"
+unset ANSIBLE_CALLBACK_RESULT_FORMAT ANSIBLE_CALLBACK_FORMAT_PRETTY
 
 WORKER_AMI_HASH=$(python3 worker-ami/worker_ami.py hash "$VERSION")
 WORKER_AMI_VERSION=$(python3 worker-ami/worker_ami.py lookup "$WORKER_AMI_HASH")
@@ -102,4 +108,4 @@ if [ ${#ONLY_MODULES[@]} -eq 0 ]; then
     pids+=($!)
     succeed_all "${pids[@]}"
 fi
-playbook Sepal deploy-run-sepal.yml --extra-vars "version=$VERSION" "${SUBSET_VARS[@]}"
+labelled main playbook Sepal deploy-run-sepal.yml --extra-vars "version=$VERSION" "${SUBSET_VARS[@]}"
