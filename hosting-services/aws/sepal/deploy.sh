@@ -7,6 +7,7 @@ export CONFIG_HOME=$2
 ONLY_MODULES=("${@:3}")
 export PRIVATE_KEY=$CONFIG_HOME/certificates/aws.pem
 cd "$( dirname "${BASH_SOURCE[0]}" )"
+source output.sh
 export AWS_COMMON=$(realpath -m "${AWS_COMMON:-$CONFIG_HOME/../aws-common}")
 
 # Export all in the environment's env file, and in the aws-common/env all environments share
@@ -17,11 +18,6 @@ set +a
 
 export ANSIBLE_HOST_KEY_CHECKING=False
 export ANSIBLE_CONFIG=../ansible.cfg
-# Ansible colors only a terminal, and labelled pipes the playbooks
-if [ -t 1 ]; then
-    export ANSIBLE_FORCE_COLOR=true
-fi
-
 function playbook {  # type playbook [ansible-playbook option...] → the playbook run on the hosts of that type
     local type=$1 playbook=$2
     shift 2
@@ -37,17 +33,6 @@ function labelled {  # label command... → the command, each line of its output
     return $status
 }
 
-function log {  # message → the message, prefixed with the time
-    echo "$1" | timed
-}
-
-function timed {  # [prefix] → each line of the input, prefixed with the time and the prefix, as it comes
-    local prefix=${1:-} line
-    while IFS= read -r line || [[ -n $line ]]; do
-        printf '%(%F %T)T %s%s\n' -1 "$prefix" "$line"
-    done
-}
-
 function succeed_all {  # pid... → waits for every process, and fails when any did
     local pid failed=0
     for pid in "$@"; do
@@ -57,16 +42,11 @@ function succeed_all {  # pid... → waits for every process, and fails when any
 }
 
 function finish {  # → the deploy's total time, once it ends, successfully or not
-    local status=$? elapsed
-    elapsed=$(printf '%dm%02ds' $((SECONDS / 60)) $((SECONDS % 60)))
+    local status=$?
     if [ -n "${SWARM_TOKEN_FILE:-}" ]; then
         rm -f "$SWARM_TOKEN_FILE"
     fi
-    if (( status == 0 )); then
-        log "Deployed in $elapsed"
-    else
-        log "Deploy failed after $elapsed"
-    fi
+    report_time $status Deployed "Deploy failed"
 }
 trap finish EXIT
 

@@ -140,6 +140,14 @@ class DeployTest(unittest.TestCase):
 
         self.assertRegex(untimed(result.stdout.splitlines()[-1]), r'^Deploy failed after \d+m\d\ds$')
 
+    def test_on_a_terminal_each_time_is_cyan(self):
+        result = self.deploy.run('1234', terminal=True)
+
+        lines = result.stdout.splitlines()
+        self.assertTrue(lines)
+        for line in lines:
+            self.assertRegex(line, r'^\x1b\[36m\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\x1b\[0m ')
+
     def test_the_failure_of_a_host_starts_with_its_time(self):
         self.deploy.failing('deploy-prepare-sepal-storage.yml')
 
@@ -248,7 +256,8 @@ def run_on_terminal(command, env):
 def deploy_copy(root):
     deploy = DeployCopy(root)
     os.makedirs(os.path.join(deploy.sepal, 'worker-ami'))
-    shutil.copy(os.path.join(SEPAL_DIR, 'deploy.sh'), deploy.sepal)
+    for script in ['deploy.sh', 'output.sh']:
+        shutil.copy(os.path.join(SEPAL_DIR, script), deploy.sepal)
     write(os.path.join(deploy.sepal, 'worker-ami', 'worker_ami.py'),
           'import sys\nprint("ami-hash" if sys.argv[1] == "hash" else "1200")\n')
     write(os.path.join(root, 'aws', 'inventory.sh'), 'echo "inventory-$1"\n', executable=True)
