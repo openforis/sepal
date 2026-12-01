@@ -2,57 +2,41 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
+import {EventShield} from './eventShield'
+import {ScrollableWindowedList} from './windowedList'
+
 // A long list of options as the windowed list shows them: only some rendered at a time, every one still reached by
 // the keyboard or as the one selected, and the heading of the group in view kept rendered. There is no layout here:
 // rows are placed by estimated heights, and measured at the heights a test reports for them, as ResizeObserver would.
 
-const keymaps = vi.hoisted(() => [])
-vi.mock('~/widget/elementResizeDetector', () => ({ElementResizeDetector: ({children}) => children}))
-vi.mock('~/widget/keybinding', () => ({Keybinding: ({keymap, children}) => {
-    keymaps.push(keymap)
-    return children
-}}))
-const viewport = vi.hoisted(() => ({scrollTop: 0, clientHeight: 400, clientWidth: 400, getBoundingClientRect: () => ({top: 0})}))
-const observers = vi.hoisted(() => [])
-vi.stubGlobal('ResizeObserver', class {
-    constructor(callback) {
-        this.callback = callback
-        observers.push(this)
-    }
-
-    observe() {}
-
-    unobserve() {}
-
-    disconnect() {}
-})
-vi.mock('~/widget/scrollable', async () => {
-    const {NEVER} = await import('rxjs')
-    const scrollable = {
-        clientHeight: 400,
-        mouseAway$: NEVER,
-        getElement: () => viewport,
-        setScrollTop: top => viewport.scrollTop = top,
-        centerElement: () => {},
-        scrollElement: () => {}
-    }
-    return {Scrollable: ({children}) => <div>{children(scrollable)}</div>}
-})
-vi.mock('~/widget/button', () => ({
-    Button: ({label, children, hook, onClick}) => <button data-hook={hook} onClick={onClick}>{label}{children}</button>
-}))
-
-import {ScrollableWindowedList} from './windowedList'
-
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-let container, root
+let container, root, observers
 
 beforeEach(() => {
-    keymaps.length = 0
-    observers.length = 0
     viewport.scrollTop = 0
     viewport.clientWidth = 400
+    observers = []
+    vi.stubGlobal('ResizeObserver', class {
+        targets = new Set()
+
+        constructor(callback) {
+            this.callback = callback
+            observers.push(this)
+        }
+
+        observe(target) {
+            this.targets.add(target)
+        }
+
+        unobserve(target) {
+            this.targets.delete(target)
+        }
+
+        disconnect() {
+            this.targets.clear()
+        }
+    })
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -61,38 +45,39 @@ beforeEach(() => {
 afterEach(() => {
     act(() => root.unmount())
     container.remove()
+    vi.unstubAllGlobals()
 })
 
 describe('a windowed list of many options', () => {
-    it('renders a few of them', () => {
-        show({})
+    it('renders a few of them', async () => {
+        await show({})
 
         expect(renderedOptions().length).toBeGreaterThan(0)
         expect(renderedOptions().length).toBeLessThanOrEqual(40)
     })
 
-    it('reaches the last by End and selects it with Enter', () => {
+    it('reaches the last by End and selects it with Enter', async () => {
         const onSelect = vi.fn()
-        show({onSelect})
+        await show({onSelect})
 
-        act(() => keymap().End())
-        act(() => keymap().Enter())
+        await press('End')
+        await press('Enter')
 
         expect(renderedOptions()).toContain(LAST.label)
         expect(onSelect).toHaveBeenCalledWith(LAST)
         expect(renderedOptions().length).toBeLessThanOrEqual(40)
     })
 
-    it('renders the option selected, however far down it is', () => {
-        show({selectedValue: DEEP.value})
+    it('renders the option selected, however far down it is', async () => {
+        await show({selectedValue: DEEP.value})
 
         expect(renderedOptions()).toContain(DEEP.label)
     })
 
-    it('keeps the heading of the group in view rendered after a jump', () => {
-        show({})
+    it('keeps the heading of the group in view rendered after a jump', async () => {
+        await show({})
 
-        act(() => keymap().End())
+        await press('End')
 
         expect(container.textContent).toContain('Assets')
     })
@@ -101,38 +86,38 @@ describe('a windowed list of many options', () => {
 // Heights measured of what is rendered changing what was estimated keep in view what the view was brought to.
 describe('a windowed list whose rows measure otherwise than estimated', () => {
     // The view starts most of the way into that row: a part of it no shorter estimate of its height would hold.
-    it('keeps the row at the top of the view when narrowing makes rows taller', () => {
-        show({})
-        measureRows(80)
-        scrollTo(60070)
-        measureRows(80)
+    it('keeps the row at the top of the view when narrowing makes rows taller', async () => {
+        await show({})
+        await measureRows(80)
+        await scrollTo(60070)
+        await measureRows(80)
         const top = topRow()
 
-        narrowTo(200)
-        measureRows(100)
+        await resizeTo(200)
+        await measureRows(100)
 
         expect(topRow()).toBe(top)
     })
 
-    it('keeps the row at the top of the view when widening makes rows shorter', () => {
-        show({})
-        measureRows(100)
-        scrollTo(75090)
-        measureRows(100)
+    it('keeps the row at the top of the view when widening makes rows shorter', async () => {
+        await show({})
+        await measureRows(100)
+        await scrollTo(75090)
+        await measureRows(100)
         const top = topRow()
 
-        widenTo(600)
-        measureRows(40)
+        await resizeTo(600)
+        await measureRows(40)
 
         expect(topRow()).toBe(top)
     })
 
-    it('keeps the last option in view after End, though its rows are taller than estimated', () => {
-        show({})
-        measureRows(40)
+    it('keeps the last option in view after End, though its rows are taller than estimated', async () => {
+        await show({})
+        await measureRows(40)
 
-        act(() => keymap().End())
-        measureRows(100)
+        await press('End')
+        await measureRows(100)
 
         expect(bottomOf(OPTIONS.length - 1)).toBeLessThanOrEqual(viewport.scrollTop + viewport.clientHeight)
     })
@@ -145,40 +130,76 @@ const OPTIONS = [
 const LAST = OPTIONS.at(-1)
 const DEEP = OPTIONS[1500]
 
-const show = ({selectedValue, onSelect = () => {}}) =>
-    act(() => root.render(
-        <ScrollableWindowedList
-            options={OPTIONS}
-            selectedValue={selectedValue}
-            autoHighlight
-            keyboard
-            onSelect={onSelect}
-        />
+const show = async ({selectedValue, onSelect = () => {}}) => {
+    await act(async () => root.render(
+        <EventShield>
+            <ScrollableWindowedList
+                options={OPTIONS}
+                selectedValue={selectedValue}
+                autoHighlight
+                keyboard
+                onSelect={onSelect}
+            />
+        </EventShield>
     ))
+    sizeViewport()
+    await settle()
+}
+
+// What the scrollable does a tick after it changes: observing its content, reporting its size.
+const settle = () => act(() => new Promise(resolve => setImmediate(resolve)))
+
+// The viewport has no layout: it is as large as a test says, and reports it as the scrollable measures it.
+const viewport = {scrollTop: 0, clientHeight: 400, clientWidth: 400, scrollHeight: 100000}
+
+const sizeViewport = () => {
+    const element = viewportElement()
+    Object.defineProperties(element, {
+        clientHeight: {configurable: true, get: () => viewport.clientHeight},
+        clientWidth: {configurable: true, get: () => viewport.clientWidth},
+        scrollHeight: {configurable: true, get: () => viewport.scrollHeight},
+        scrollTop: {configurable: true, get: () => viewport.scrollTop, set: top => {
+            viewport.scrollTop = top
+        }}
+    })
+}
+
+const viewportElement = () => container.querySelector('ul').parentElement
+
+const press = key =>
+    act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true}))
+    })
+
+const notifyViewport = () =>
+    act(async () => {
+        viewportElement().dispatchEvent(new Event('scroll'))
+    })
 
 const renderedOptions = () => [...container.querySelectorAll('[data-hook="option"]')].map(({textContent}) => textContent)
 
 const scrollTo = top => {
     viewport.scrollTop = top
-    show({})
+    return notifyViewport()
 }
 
-const narrowTo = width => {
+const resizeTo = width => {
     viewport.clientWidth = width
-    show({})
+    return notifyViewport()
 }
-
-const widenTo = narrowTo
 
 // Rows now this high, the heading its own height: those rendered measured as ResizeObserver reports them.
 const measureRows = height => {
     geometry.rowHeight = height
-    act(() => observers.at(-1).callback(
+    return act(async () => rowObserver().callback(
         renderedRows().map(target => ({target, borderBoxSize: [{blockSize: rowHeight(target)}]}))
     ))
 }
 
 const geometry = {rowHeight: null}
+
+const rowObserver = () =>
+    observers.findLast(({targets}) => [...targets].some(({dataset}) => dataset.windowIndex !== undefined))
 
 const HEADING_HEIGHT = 34
 
@@ -212,6 +233,3 @@ const bottomOf = index => {
 const rowHeight = row => row.dataset.windowIndex === undefined
     ? Number(row.style.getPropertyValue('--height'))
     : Number(row.dataset.windowIndex) === 0 ? HEADING_HEIGHT : geometry.rowHeight
-
-// The list's own keymap, as last rendered.
-const keymap = () => keymaps.findLast(map => map.End)

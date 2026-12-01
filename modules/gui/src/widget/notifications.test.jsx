@@ -4,25 +4,19 @@ import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/eventPublisher', () => ({publishError: () => {}}))
-
-const clipboard = vi.hoisted(() => ({copied: []}))
-vi.mock('~/clipboard', () => ({
-    copyToClipboard: value => {
-        clipboard.copied.push(value)
-        return Promise.resolve(true)
-    }
-}))
-
+import * as clipboard from '~/clipboard'
+import * as eventPublisher from '~/eventPublisher'
 import {initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 import {EventShield} from './eventShield'
 import {Notifications} from './notifications'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-let root, container
+stubMessages(key => key)
+
+let root, container, restoreStore, copyToClipboard, publishError
 
 describe('publishing with an id already on screen', () => {
     it('updates that notification in place instead of stacking or dropping', () => {
@@ -48,7 +42,7 @@ describe('copying an error notification', () => {
 
         await act(() => copyButton().click())
 
-        expect(clipboard.copied).toEqual(['widget.notification.error.title\nSaving failed\nTry again\nHTTP 500'])
+        expect(copyToClipboard).toHaveBeenCalledWith('widget.notification.error.title\nSaving failed\nTry again\nHTTP 500', expect.anything())
         expect(container.querySelector('[class*="removing"]')).toBeNull()
     })
 
@@ -57,7 +51,7 @@ describe('copying an error notification', () => {
 
         await act(() => copyButton().click())
 
-        expect(clipboard.copied).toEqual(['widget.notification.warning.title\nPartial result\nQuota exceeded'])
+        expect(copyToClipboard).toHaveBeenCalledWith('widget.notification.warning.title\nPartial result\nQuota exceeded', expect.anything())
     })
 
     it('is not offered on a notification without an error', () => {
@@ -74,9 +68,10 @@ const copyButton = () =>
     container.querySelector('button')
 
 beforeEach(() => {
-    clipboard.copied = []
+    copyToClipboard = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(true)
+    publishError = vi.spyOn(eventPublisher, 'publishError').mockImplementation(() => {})
     const store = createStore((state = {dimensions: {width: 1000, height: 1000}}, action) => action.reduce ? action.reduce(state) : state)
-    initStore(store)
+    restoreStore = initStore(store)
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -92,4 +87,7 @@ beforeEach(() => {
 afterEach(() => {
     act(() => root.unmount())
     container.remove()
+    restoreStore()
+    copyToClipboard.mockRestore()
+    publishError.mockRestore()
 })

@@ -1,58 +1,23 @@
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
+import {Subject} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-// Dragging an item, with Hammer replaced by one the test drives: what the item's drag$ is told, and where its preview
-// is drawn. The item measures at left 40, top 50; frames and timers are the test's.
+import {watchHammer} from '~/hammer.test.fixtures'
 
-const hammers = vi.hoisted(() => [])
-vi.mock('hammerjs', () => {
-    class Hammer {
-        handlers = {}
-        destroyed = false
+import {ListItem, useDragPreview} from './listItem'
+import {PortalContainer} from './portal'
 
-        constructor(element) {
-            this.element = element
-            hammers.push(this)
-        }
-
-        get() {
-            return {set: () => {}}
-        }
-
-        on(events, handler) {
-            events.split(' ').forEach(type => (this.handlers[type] = this.handlers[type] || []).push(handler))
-        }
-
-        off(events, handler) {
-            events.split(' ').forEach(type => this.handlers[type] = (this.handlers[type] || []).filter(h => h !== handler))
-        }
-
-        emit(type, event) {
-            (this.handlers[type] || []).forEach(handler => handler({type, ...event}))
-        }
-
-        destroy() {
-            this.destroyed = true
-        }
-    }
-    Hammer.DIRECTION_HORIZONTAL = 6
-    Hammer.DIRECTION_VERTICAL = 24
-    Hammer.DIRECTION_ALL = 30
-    return {default: Hammer}
-})
-
-const {Subject} = await import('rxjs')
-const {ListItem, useDragPreview} = await import('./listItem')
-const {PortalContainer} = await import('./portal')
+// Dragging an item, with the gestures Hammer would recognise emitted by the test: what the item's drag$ is told, and
+// where its preview is drawn. The item measures at left 40, top 50; frames and timers are the test's.
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-let root, container, drag$, told
+let root, container, drag$, told, hammers
 
 beforeEach(() => {
     vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'requestAnimationFrame', 'cancelAnimationFrame']})
-    hammers.length = 0
+    hammers = watchHammer()
     told = []
     drag$ = new Subject()
     drag$.subscribe(event => told.push(event))
@@ -63,6 +28,7 @@ afterEach(async () => {
     root = null
     container?.remove()
     vi.useRealTimers()
+    vi.restoreAllMocks()
 })
 
 describe('a dragged item', () => {

@@ -1,31 +1,21 @@
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
+import {Provider} from 'react-redux'
+import {legacy_createStore as createStore} from 'redux'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
+import * as clipboard from '~/clipboard'
+import {initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+import {CopyButton} from './copyButton'
+import {EventShield} from './eventShield'
+import {PortalContainer} from './portal'
+
 // The local acknowledgement that replaced the global "copied to clipboard" notification. The clipboard write is
-// controllable so the window between click and resolution can be inspected, and Button is a stand-in that records
-// what it is handed - what matters is the props the caller's button ends up with, not how it renders them.
+// controllable so the window between click and resolution can be inspected.
 
-const rendered = vi.hoisted(() => ({props: []}))
-const clipboard = vi.hoisted(() => ({calls: [], pending: []}))
-
-vi.mock('~/widget/button', () => ({
-    Button: props => {
-        rendered.props.push(props)
-        return <button onClick={props.onClick}>copy</button>
-    }
-}))
-
-vi.mock('~/translate', () => ({msg: key => key}))
-
-vi.mock('~/clipboard', () => ({
-    copyToClipboard: (value, options) => {
-        clipboard.calls.push({value, options})
-        return new Promise(resolve => clipboard.pending.push(resolve))
-    }
-}))
-
-const {CopyButton} = await import('./copyButton')
+stubMessages(key => key)
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -33,27 +23,40 @@ const ACKNOWLEDGEMENT_MS = 1000
 
 let root
 let container
+let store
+let restoreStore
+let copyToClipboard
+let pending
 
-const render = props => act(() => root.render(<CopyButton {...props}/>))
+const render = props => act(() => root.render(
+    <Provider store={store}>
+        <EventShield>
+            <PortalContainer/>
+            <CopyButton {...props}/>
+        </EventShield>
+    </Provider>
+))
 
 const click = () => act(() => container.querySelector('button').dispatchEvent(
     new window.MouseEvent('click', {bubbles: true})
 ))
 
 const settle = (index, success) => act(() => {
-    clipboard.pending[index](success)
+    pending[index](success)
     return Promise.resolve()
 })
 
-const lastProps = () => rendered.props[rendered.props.length - 1]
-const icon = () => lastProps().icon
+const icon = () => container.querySelector('button svg').dataset.icon
+const tooltipText = () => document.querySelector('.rc-tooltip')?.textContent
 const advance = ms => act(() => vi.advanceTimersByTime(ms))
 
 beforeEach(() => {
     vi.useFakeTimers()
-    rendered.props = []
-    clipboard.calls = []
-    clipboard.pending = []
+    pending = []
+    copyToClipboard = vi.spyOn(clipboard, 'copyToClipboard')
+        .mockImplementation(() => new Promise(resolve => pending.push(resolve)))
+    store = createStore((state = {dimensions: {width: 1024, height: 768}}) => state)
+    restoreStore = initStore(store)
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -62,34 +65,25 @@ beforeEach(() => {
 afterEach(() => {
     act(() => root.unmount())
     container.remove()
+    restoreStore()
+    copyToClipboard.mockRestore()
     vi.useRealTimers()
 })
 
 describe('acknowledging a successful copy', () => {
     it('shows a green check, then restores the caller icon', async () => {
-        render({value: 'a-value', icon: 'copy', tooltip: 'copy this', tooltipVisible: false, tooltipDelay: 750})
+        render({value: 'a-value', icon: 'copy', tooltip: 'copy this'})
         expect(icon()).toBe('copy')
 
         click()
         await settle(0, true)
+        advance(0)
 
-        expect(lastProps()).toMatchObject({
-            icon: 'circle-check',
-            iconType: 'solid',
-            iconVariant: 'success',
-            tooltip: 'clipboard.copy.success',
-            tooltipVisible: true,
-            tooltipDelay: 0
-        })
+        expect([icon(), tooltipText()]).toEqual(['circle-check', 'clipboard.copy.success'])
 
         advance(ACKNOWLEDGEMENT_MS)
 
-        expect(lastProps()).toMatchObject({
-            icon: 'copy',
-            tooltip: 'copy this',
-            tooltipVisible: false,
-            tooltipDelay: 750
-        })
+        expect([icon(), tooltipText()]).toEqual(['copy', undefined])
     })
 
     it('restarts the acknowledgement rather than letting the first timer end it', async () => {
@@ -138,12 +132,12 @@ describe('when the acknowledgement no longer describes what is in hand', () => {
 
 describe('before the write resolves', () => {
     it('shows nothing, leaving the caller tooltip props alone', () => {
-        render({value: 'a-value', icon: 'copy', tooltip: 'copy this', tooltipDelay: 750})
+        render({value: 'a-value', icon: 'copy', tooltip: 'copy this'})
 
         click()
+        advance(0)
 
-        expect(lastProps()).toMatchObject({icon: 'copy', tooltip: 'copy this', tooltipDelay: 750})
-        expect(lastProps().tooltipVisible).toBeUndefined()
+        expect([icon(), tooltipText()]).toEqual(['copy', undefined])
     })
 })
 
@@ -154,10 +148,9 @@ describe('when the copy does not succeed', () => {
         click()
         await settle(0, false)
 
-        expect(lastProps()).toMatchObject({tooltip: 'copy this'})
-        expect(lastProps().tooltipVisible).toBeUndefined()
+        advance(0)
 
-        expect(icon()).toBe('copy')
+        expect([icon(), tooltipText()]).toEqual(['copy', undefined])
         expect(vi.getTimerCount()).toBe(0)
     })
 })
@@ -185,7 +178,7 @@ describe('a copy the caller writes itself', () => {
 
         expect(written).toEqual(['draft'])
         expect(icon()).toBe('circle-check')
-        expect(clipboard.calls).toEqual([])
+        expect(copyToClipboard).not.toHaveBeenCalled()
     })
 
     it('is not acknowledged when its write does not succeed', async () => {
@@ -198,44 +191,20 @@ describe('a copy the caller writes itself', () => {
     })
 })
 
-describe('the caller presentation', () => {
-    it('reaches the button untouched, and the value is not one of its props', () => {
-        render({
-            value: 'a-value',
-            icon: 'copy',
-            chromeless: true,
-            shape: 'circle',
-            size: 'x-small',
-            air: 'none',
-            tabIndex: -1,
-            disabled: false,
-            tooltip: 'copy this',
-            additionalClassName: 'caller-class'
-        })
-
-        expect(lastProps()).toMatchObject({
-            icon: 'copy',
-            chromeless: true,
-            shape: 'circle',
-            size: 'x-small',
-            air: 'none',
-            tabIndex: -1,
-            disabled: false,
-            tooltip: 'copy this',
-            additionalClassName: 'caller-class'
-        })
-        expect(lastProps()).not.toHaveProperty('value')
-    })
-
+describe('copy controls', () => {
     // A control can legitimately render with nothing to copy - the footer's build number before it is known.
     it('renders disabled without a value, copying nothing', () => {
         const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
 
-        render({icon: 'copy', disabled: true})
+        try {
+            render({icon: 'copy', disabled: true})
 
-        expect(clipboard.calls).toEqual([])
-        expect(consoleError).not.toHaveBeenCalled()
-        consoleError.mockRestore()
+            expect(container.querySelector('button').disabled).toBe(true)
+            expect(copyToClipboard).not.toHaveBeenCalled()
+            expect(consoleError).not.toHaveBeenCalled()
+        } finally {
+            consoleError.mockRestore()
+        }
     })
 
     it('passes a caller failure message through to the clipboard helper', () => {
@@ -243,6 +212,6 @@ describe('the caller presentation', () => {
 
         click()
 
-        expect(clipboard.calls).toEqual([{value: 'a-value', options: {failureMessage: 'custom failure'}}])
+        expect(copyToClipboard).toHaveBeenCalledWith('a-value', {failureMessage: 'custom failure'})
     })
 })

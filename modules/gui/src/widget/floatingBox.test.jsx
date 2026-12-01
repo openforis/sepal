@@ -1,8 +1,10 @@
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
+import {Provider} from 'react-redux'
+import {legacy_createStore as createStore} from 'redux'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-vi.mock('~/connect', () => ({connect: () => Component => Component}))
+import {initStore} from '~/store'
 
 import {EventShield} from './eventShield'
 import {FloatingBox} from './floatingBox'
@@ -11,9 +13,11 @@ import {DEFAULT_PORTAL_CONTAINER_ID} from './portal'
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 describe('FloatingBox positioning', () => {
-    let container, portalContainer, root
+    let container, portalContainer, root, store, restoreStore
 
     beforeEach(() => {
+        store = createStore((state = {dimensions: {width: 1200, height: 800}}) => state)
+        restoreStore = initStore(store)
         portalContainer = document.createElement('div')
         portalContainer.id = DEFAULT_PORTAL_CONTAINER_ID
         container = document.createElement('div')
@@ -25,6 +29,7 @@ describe('FloatingBox positioning', () => {
         act(() => root.unmount())
         container.remove()
         portalContainer.remove()
+        restoreStore()
         vi.restoreAllMocks()
     })
 
@@ -33,11 +38,13 @@ describe('FloatingBox positioning', () => {
         simulateLayout({element, viewportWidth: 1000, naturalWidth: 300})
 
         act(() => root.render(
-            <EventShield>
-                <FloatingBox element={element} hPlacement='center' viewportDimensions={{width: 1200, height: 800}}>
-                    <div/>
-                </FloatingBox>
-            </EventShield>
+            <Provider store={store}>
+                <EventShield>
+                    <FloatingBox element={element} hPlacement='center'>
+                        <div/>
+                    </FloatingBox>
+                </EventShield>
+            </Provider>
         ))
 
         const box = portalContainer.querySelector('[style*="--left"]')

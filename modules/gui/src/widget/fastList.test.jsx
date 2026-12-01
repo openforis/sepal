@@ -4,27 +4,19 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import lookStyles from '~/style/look.module.css'
 
-const scrollable = vi.hoisted(() => ({
-    clientHeight: 100,
-    scrollTop: 0,
-    setScrollTop: offset => scrollable.scrollTop = offset
-}))
-
-vi.mock('./scrollable', () => {
-    return {
-        Scrollable: ({children}) => <div>{children}</div>,
-        withScrollable: () => Component => props => <Component {...props} scrollable={scrollable}/>
-    }
-})
-
+import {EventShield} from './eventShield'
 import {FastList} from './fastList'
 import styles from './fastList.module.css'
 import {Keybinding} from './keybinding'
 import {ListItem} from './listItem'
+import scrollableStyles from './scrollable.module.css'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const ITEM_HEIGHT = 20
+
+// The viewport has no layout: it is as tall as the test says, and scrolls as the browser does, telling of it.
+const viewport = {clientHeight: 100, scrollTop: 0}
 
 describe('FastList hover', () => {
     let container, root
@@ -34,7 +26,12 @@ describe('FastList hover', () => {
         vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () {
             return {height: this.querySelectorAll('[data-item]').length * ITEM_HEIGHT}
         })
-        scrollable.scrollTop = 0
+        viewport.scrollTop = 0
+        vi.stubGlobal('MutationObserver', class {
+            observe() {}
+
+            disconnect() {}
+        })
         container = document.createElement('div')
         document.body.appendChild(container)
         root = createRoot(container)
@@ -44,6 +41,7 @@ describe('FastList hover', () => {
         act(() => root.unmount())
         container.remove()
         vi.restoreAllMocks()
+        vi.unstubAllGlobals()
         vi.useRealTimers()
     })
 
@@ -75,14 +73,17 @@ describe('FastList hover', () => {
         const onEscape = vi.fn()
         const otherRoot = createRoot(document.createElement('div'))
         act(() => otherRoot.render(<Keybinding keymap={{Escape: onEscape}}/>))
-        renderList()
-        press('ArrowDown')
+        try {
+            renderList()
+            press('ArrowDown')
 
-        press('Escape')
+            press('Escape')
 
-        expect(hover()).toEqual({a: 'keyboard', b: 'off', c: 'off'})
-        expect(onEscape).toHaveBeenCalled()
-        act(() => otherRoot.unmount())
+            expect(hover()).toEqual({a: 'keyboard', b: 'off', c: 'off'})
+            expect(onEscape).toHaveBeenCalled()
+        } finally {
+            act(() => otherRoot.unmount())
+        }
     })
 
     it('a change of items hands hovering back to the mouse', () => {
@@ -99,13 +100,13 @@ describe('FastList hover', () => {
         const items = manyItems()
         renderList({items, onEnter})
         press('End')
-        const scrollTop = scrollable.scrollTop
+        const scrollTop = viewport.scrollTop
         const updatedItems = items.map(item => ({...item, progress: 50}))
 
         renderList({items: updatedItems, onEnter})
         press('Enter')
 
-        expect(scrollable.scrollTop).toEqual(scrollTop)
+        expect(viewport.scrollTop).toEqual(scrollTop)
         expect(onEnter).toHaveBeenCalledWith(updatedItems.at(-1))
     })
 
@@ -117,7 +118,7 @@ describe('FastList hover', () => {
         renderList({items: items.toReversed()})
 
         expect(mouseShield()).toBeNull()
-        expect(scrollable.scrollTop).toEqual(0)
+        expect(viewport.scrollTop).toEqual(0)
     })
 
     it('moving the mouse over the list cancels keyboard hover', () => {
@@ -173,7 +174,7 @@ describe('FastList hover', () => {
 
         times(6, () => press('ArrowDown'))
 
-        expect(scrollable.scrollTop).toEqual(6 * ITEM_HEIGHT - scrollable.clientHeight)
+        expect(viewport.scrollTop).toEqual(6 * ITEM_HEIGHT - viewport.clientHeight)
     })
 
     it('an arrow key scrolls up just enough to show an item above the view', () => {
@@ -183,7 +184,7 @@ describe('FastList hover', () => {
 
         times(6, () => press('ArrowUp'))
 
-        expect(scrollable.scrollTop).toEqual((lastHovered - 6) * ITEM_HEIGHT)
+        expect(viewport.scrollTop).toEqual((lastHovered - 6) * ITEM_HEIGHT)
     })
 
     it('an arrow key does not scroll when the item is already in view', () => {
@@ -191,17 +192,17 @@ describe('FastList hover', () => {
 
         times(5, () => press('ArrowDown'))
 
-        expect(scrollable.scrollTop).toEqual(0)
+        expect(viewport.scrollTop).toEqual(0)
     })
 
     it('an arrow key brings back an item scrolled out of the rendered items', () => {
         renderList({items: manyItems(), overflow: 2})
         press('ArrowDown')
-        scrollable.scrollTop = 80 * ITEM_HEIGHT
+        scrollTo(80 * ITEM_HEIGHT)
 
         press('ArrowDown')
 
-        expect(scrollable.scrollTop).toEqual(ITEM_HEIGHT)
+        expect(viewport.scrollTop).toEqual(ITEM_HEIGHT)
     })
 
     it('ArrowDown starts from the mouse hovered item', () => {
@@ -242,7 +243,7 @@ describe('FastList hover', () => {
         press('Enter')
 
         expect(onEnter).toHaveBeenCalledWith({id: 'item-8'})
-        expect(scrollable.scrollTop).toEqual(9 * ITEM_HEIGHT - scrollable.clientHeight)
+        expect(viewport.scrollTop).toEqual(9 * ITEM_HEIGHT - viewport.clientHeight)
     })
 
     it('PageUp moves a page up, keeping the item it left in view', () => {
@@ -255,7 +256,7 @@ describe('FastList hover', () => {
         press('Enter')
 
         expect(onEnter).toHaveBeenCalledWith({id: 'item-12'})
-        expect(scrollable.scrollTop).toEqual(12 * ITEM_HEIGHT)
+        expect(viewport.scrollTop).toEqual(12 * ITEM_HEIGHT)
     })
 
     it('PageDown stops at the last item', () => {
@@ -297,7 +298,7 @@ describe('FastList hover', () => {
         press('Enter')
 
         expect(onEnter).toHaveBeenCalledWith(items.at(-1))
-        expect(scrollable.scrollTop).toEqual(items.length * ITEM_HEIGHT - scrollable.clientHeight)
+        expect(viewport.scrollTop).toEqual(items.length * ITEM_HEIGHT - viewport.clientHeight)
     })
 
     it('Home moves to the first item and scrolls it into view', () => {
@@ -310,7 +311,7 @@ describe('FastList hover', () => {
         press('Enter')
 
         expect(onEnter).toHaveBeenCalledWith(items[0])
-        expect(scrollable.scrollTop).toEqual(0)
+        expect(viewport.scrollTop).toEqual(0)
     })
 
     const manyItems = () =>
@@ -321,14 +322,41 @@ describe('FastList hover', () => {
 
     const renderList = props => {
         act(() => root.render(
-            <FastList
-                items={[{id: 'a'}, {id: 'b'}, {id: 'c'}]}
-                itemKey={({id}) => id}
-                itemRenderer={({id}, hovered) => <div data-item><ListItem hovered={hovered} onClick={() => {}}>{id}</ListItem></div>}
-                {...props}
-            />
+            <EventShield>
+                <FastList
+                    items={[{id: 'a'}, {id: 'b'}, {id: 'c'}]}
+                    itemKey={({id}) => id}
+                    itemRenderer={({id}, hovered) => <div data-item><ListItem hovered={hovered} onClick={() => {}}>{id}</ListItem></div>}
+                    {...props}
+                />
+            </EventShield>
         ))
+        sizeViewport()
+        scrollTo(viewport.scrollTop)
         act(() => vi.advanceTimersByTime(100))
+    }
+
+    const viewportElement = () => container.querySelector(`.${scrollableStyles.scrollable}`)
+
+    const sizeViewport = () => {
+        const element = viewportElement()
+        Object.defineProperties(element, {
+            clientHeight: {configurable: true, get: () => viewport.clientHeight},
+            scrollHeight: {configurable: true, get: () => 100000},
+            scrollTop: {
+                configurable: true,
+                get: () => viewport.scrollTop,
+                set: top => {
+                    viewport.scrollTop = top
+                    element.dispatchEvent(new Event('scroll'))
+                }
+            }
+        })
+    }
+
+    const scrollTo = top => {
+        viewport.scrollTop = top
+        act(() => viewportElement().dispatchEvent(new Event('scroll')))
     }
 
     const press = key =>

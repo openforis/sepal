@@ -5,93 +5,93 @@ import {legacy_createStore as createStore} from 'redux'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {withActivatable} from '~/widget/activation/activatable'
+import {ActivationContext} from '~/widget/activation/activationContext'
+import {withActivators} from '~/widget/activation/activator'
 import {EventShield} from '~/widget/eventShield'
 import {PanelContent} from '~/widget/panel/panelContent'
+import {PanelWizard} from '~/widget/panelWizard'
+
+import {FormButtons} from './buttons'
+import {withForm} from './form'
+import {FormPanel} from './panel'
+import {FormPanelButtons} from './panelButtons'
+import {FormField} from './property'
 
 // A panel the wizard is walking through is a step in a sequence, and its buttons say so: Next and Done, not
 // Apply. Submitting it from the keyboard has to mean the same thing, and going back has to stay possible
 // while what the panel holds cannot be committed.
 //
-// The wizard is the context this panel is handed; these exercise what it does with it, over a real form.
+// The wizard is the real one, walking the panel under test and stand-in steps, over a real form.
 
-const wizard = vi.hoisted(() => ({context: undefined}))
-
-vi.mock('~/widget/panelWizard', () => ({
-    withPanelWizard: () => Component => props => <Component {...props} panelWizard={wizard.context}/>
-}))
-vi.mock('~/translate', () => ({msg: key => key}))
-
-// Imported piecemeal rather than through the ~/widget/form barrel, which this module is itself part of.
-const {FormButtons} = await import('./buttons')
-const {withForm} = await import('./form')
-const {FormPanel} = await import('./panel')
-const {FormPanelButtons} = await import('./panelButtons')
-const {FormField} = await import('./property')
+stubMessages(key => key)
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const PANEL = 'panel-under-test'
-const ANOTHER_PANEL = 'another-panel'
+const BEFORE = 'step-before'
+const AFTER = 'step-after'
 
 describe('submitting a panel the wizard is walking through', () => {
     it('takes the wizard to the next step', async () => {
-        await open(steps({next: vi.fn()}))
+        await open({wizard: [BEFORE, PANEL, AFTER]})
         await choose(VALID)
 
         await submitForm()
 
-        expect(wizard.context.next).toHaveBeenCalled()
+        expect(openStep()).toBe(AFTER)
         expect(applied).toEqual([{choice: VALID}])
     })
 
     it('finishes the wizard when there is no next step', async () => {
-        await open(steps({back: vi.fn()}))
+        await open({wizard: [BEFORE, PANEL]})
         await choose(VALID)
 
         await submitForm()
 
-        expect(wizard.context.done).toHaveBeenCalled()
+        expect(done).toHaveBeenCalledTimes(1)
         expect(applied).toEqual([{choice: VALID}])
     })
 
     it('neither applies nor moves on while what it holds is invalid', async () => {
-        await open(steps({next: vi.fn()}))
+        await open({wizard: [BEFORE, PANEL, AFTER]})
         await choose(INVALID)
 
         await submitForm()
 
-        expect(wizard.context.next).not.toHaveBeenCalled()
+        expect(openStep()).toBe(PANEL)
         expect(applied).toEqual([])
     })
 })
 
 describe('going back from a panel the wizard is walking through', () => {
     it('applies what it holds', async () => {
-        await open(steps({back: vi.fn(), next: vi.fn()}))
+        await open({wizard: [BEFORE, PANEL, AFTER]})
         await choose(VALID)
 
         await click('button.back')
 
-        expect(wizard.context.back).toHaveBeenCalled()
+        expect(openStep()).toBe(BEFORE)
         expect(applied).toEqual([{choice: VALID}])
     })
 
     // The button is offered whenever there is a panel behind this one, and it is the way out of a step that
     // cannot be completed. Refusing to navigate would leave it enabled and inert.
     it('still goes back when what it holds is invalid, applying nothing', async () => {
-        await open(steps({back: vi.fn(), next: vi.fn()}))
+        await open({wizard: [BEFORE, PANEL, AFTER]})
         await choose(INVALID)
 
         await click('button.back')
 
-        expect(wizard.context.back).toHaveBeenCalled()
+        expect(openStep()).toBe(BEFORE)
         expect(applied).toEqual([])
     })
 })
 
 describe('submitting a panel outside a wizard', () => {
     it('applies it', async () => {
-        await open(undefined)
+        await open()
         await choose(VALID)
 
         await submitForm()
@@ -101,12 +101,12 @@ describe('submitting a panel outside a wizard', () => {
 
     // A wizard may be running over other panels, and this one then offers Apply, not Next.
     it('applies a panel the running wizard does not include', async () => {
-        await open(steps({wizard: [ANOTHER_PANEL], next: vi.fn()}))
+        await open({wizard: [BEFORE, AFTER], current: BEFORE})
         await choose(VALID)
 
         await submitForm()
 
-        expect(wizard.context.next).not.toHaveBeenCalled()
+        expect(openStep()).toBe(BEFORE)
         expect(applied).toEqual([{choice: VALID}])
     })
 })
@@ -141,7 +141,7 @@ describe('pressing Escape in a panel outside a wizard', () => {
         ['unedited', INITIAL],
         ['edited', VALID]
     ])('cancels an %s panel', async (_state, choice) => {
-        await open(undefined)
+        await open()
         await choose(choice)
 
         await pressEscape()
@@ -189,8 +189,16 @@ const Harness = withForm({fields})(({form, inputs, disabledEscape, accepts}) =>
     </FormPanel>
 )
 
-// The wizard hands a panel its neighbours: a missing one means there is nothing that way.
-const steps = ({wizard = [PANEL], back = false, next = false, done = vi.fn()}) => ({wizard, back, next, done})
+// A step of the wizard, shown while it is the open one.
+const Step = withActivatable({id: ({id}) => id, policy: () => ({_: 'allow'}), alwaysAllow: true})(
+    ({id}) => <span data-step={id}/>
+)
+
+// Hands the test the activation of the steps, to open the one the wizard starts from.
+const Steps = withActivators()(({activator}) => {
+    activation = activator.activatables
+    return null
+})
 
 const choose = value => click(value)
 
@@ -210,35 +218,60 @@ const submitForm = () => act(async () => {
     form.requestSubmit ? form.requestSubmit() : form.dispatchEvent(new Event('submit', {cancelable: true}))
 })
 
-let root, container, store, applied, cancelled, closed
+const openStep = () => document.querySelector('[data-step]')?.dataset.step
+
+let root, container, store, restoreStore, activation, applied, cancelled, closed, done
 
 beforeEach(() => {
     applied = []
     cancelled = 0
     closed = 0
-    wizard.context = undefined
+    done = vi.fn()
 })
 
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
-    vi.restoreAllMocks()
+    restoreStore?.()
+    restoreStore = null
 })
 
-const open = (context, {disabledEscape, accepts} = {}) => {
-    wizard.context = context
+// The panel under test, in the wizard walking `wizard` when it is given, else outside any. The wizard starts from
+// `current`, which is the panel unless told otherwise.
+const open = async (steps, {disabledEscape, accepts} = {}) => {
     store = createStore((state = {dimensions: {width: 1024, height: 768}}, action) =>
         action.reduce ? action.reduce(state) : state)
-    initStore(store)
+    restoreStore = initStore(store)
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
-    return act(async () => root.render(
+    const panel = <Harness values={{choice: INITIAL}} disabledEscape={disabledEscape} accepts={accepts}/>
+    await act(async () => root.render(
         <Provider store={store}>
             <EventShield>
-                <Harness values={{choice: INITIAL}} disabledEscape={disabledEscape} accepts={accepts}/>
+                <ActivationContext id='root'>
+                    {steps ? walked(steps, panel) : panel}
+                </ActivationContext>
             </EventShield>
         </Provider>
     ))
+    if (steps) {
+        await startAt(steps.current || PANEL, steps.wizard)
+    }
+}
+
+const walked = ({wizard}, panel) =>
+    <PanelWizard panels={wizard} initialized={false} onDone={done}>
+        <Steps/>
+        {[...new Set([...wizard, PANEL])].map(id => <Step key={id} id={id}/>)}
+        {panel}
+    </PanelWizard>
+
+// The wizard opens its first step by itself; the test moves it to the one it means to start from.
+const startAt = async (id, wizard) => {
+    await act(async () => {
+        wizard.filter(step => step !== id).forEach(step => activation[step]?.active && activation[step].deactivate())
+        activation[id]?.activate()
+    })
 }

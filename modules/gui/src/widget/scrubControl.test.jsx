@@ -1,21 +1,16 @@
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
+import {legacy_createStore as createStore} from 'redux'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-// Capture what ScrubControl hands to the shared Tooltip (a passthrough avoids the real Tooltip's store deps).
-const {tooltipProps} = vi.hoisted(() => ({tooltipProps: []}))
-vi.mock('~/widget/tooltip', () => ({
-    Tooltip: ({msg, placement, children}) => {
-        tooltipProps.push({msg, placement})
-        return children
-    }
-}))
-const tooltipMsgs = () => tooltipProps.map(({msg}) => msg)
+import {initStore} from '~/store'
 
+import {PortalContainer} from './portal'
 import {ScrubControl} from './scrubControl'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
+const TOOLTIP_DELAY_MS = 750
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 // Let the preview stream's animationFrames() sampler tick.
 const frame = () => sleep(30)
@@ -29,7 +24,7 @@ const pointerEvent = (type, {clientY = 0, pointerId = 1, button = 0} = {}) => {
 }
 
 describe('ScrubControl', () => {
-    let mounted
+    let mounted, restoreStore
 
     const mount = (props = {}) => {
         const container = document.createElement('div')
@@ -38,7 +33,7 @@ describe('ScrubControl', () => {
         const onChange = vi.fn()
         const onPreview = vi.fn()
         act(() => {
-            root.render(<ScrubControl value={0.5} tooltip='scrub' onChange={onChange} onPreview={onPreview} {...props}/>)
+            root.render(<><PortalContainer/><ScrubControl value={0.5} tooltip='scrub' onChange={onChange} onPreview={onPreview} {...props}/></>)
         })
         const button = container.querySelector('button')
         let unmounted = false
@@ -51,7 +46,7 @@ describe('ScrubControl', () => {
         }
         // Rerendering on the same root keeps the instance, which is where a remembered value lives.
         const rerender = nextProps => act(() => {
-            root.render(<ScrubControl value={0.5} tooltip='scrub' onChange={onChange} onPreview={onPreview} {...props} {...nextProps}/>)
+            root.render(<><PortalContainer/><ScrubControl value={0.5} tooltip='scrub' onChange={onChange} onPreview={onPreview} {...props} {...nextProps}/></>)
         })
         mounted.push(unmount)
         return {button, container, onChange, onPreview, rerender, unmount}
@@ -59,10 +54,13 @@ describe('ScrubControl', () => {
 
     beforeEach(() => {
         mounted = []
+        restoreStore = initStore(createStore((state = {dimensions: {width: 1024, height: 768}}) => state))
     })
 
     afterEach(() => {
         mounted.forEach(unmount => unmount())
+        restoreStore()
+        vi.useRealTimers()
     })
 
     const down = (button, clientY) => act(() => button.dispatchEvent(pointerEvent('pointerdown', {clientY})))
@@ -70,6 +68,10 @@ describe('ScrubControl', () => {
     const up = button => act(() => button.dispatchEvent(pointerEvent('pointerup')))
     const cancel = button => act(() => button.dispatchEvent(pointerEvent('pointercancel')))
     const lostCapture = button => act(() => button.dispatchEvent(pointerEvent('lostpointercapture')))
+    const hover = button => {
+        act(() => button.dispatchEvent(new MouseEvent('mouseover', {bubbles: true})))
+        act(() => vi.advanceTimersByTime(TOOLTIP_DELAY_MS))
+    }
     const keydown = (button, key) => act(() => button.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true})))
 
     it('previews the live value while dragging without committing', async () => {
@@ -214,30 +216,40 @@ describe('ScrubControl', () => {
 
     })
 
-    it('renders the formatted value, sets an accessible label, and feeds the shared tooltip the live value', () => {
-        tooltipProps.length = 0
+    it('renders the formatted value and labels the button with the tooltip for the live value', () => {
         const tooltip = vi.fn(value => `v=${value}`)
         const {button} = mount({value: 0.5, formatValue: value => Math.round(value * 100), tooltip})
         expect(button.textContent).toBe('50')
-        // No native title tooltip; accessible label instead, and the shared Tooltip gets the same string.
         expect(button.getAttribute('title')).toBeNull()
         expect(button.getAttribute('aria-label')).toBe('v=0.5')
         expect(tooltip).toHaveBeenCalledWith(0.5)
-        expect(tooltipMsgs()).toContain('v=0.5')
     })
 
-    it('forwards tooltipPlacement to the shared tooltip (default top)', () => {
-        tooltipProps.length = 0
-        mount({value: 0.5, tooltip: 'tip'})
-        expect(tooltipProps.at(-1).placement).toBe('top')
-        tooltipProps.length = 0
-        mount({value: 0.5, tooltip: 'tip', tooltipPlacement: 'left'})
-        expect(tooltipProps.at(-1).placement).toBe('left')
+    it('places its tooltip on top unless told otherwise', () => {
+        vi.useFakeTimers()
+        const placements = ['top', 'left'].map(placement => {
+            const {button, unmount} = mount({value: 0.5, tooltip: 'tip', tooltipPlacement: placement === 'top' ? undefined : placement})
+            hover(button)
+            const shown = document.querySelector('.rc-tooltip')?.className
+            unmount()
+            return shown
+        })
+        expect(placements.map(name => name?.match(/rc-tooltip-placement-(\w+)/)?.[1])).toEqual(['top', 'left'])
     })
 
-    it('supports a custom min/max range for the displayed value', () => {
-        const {button} = mount({value: 5, min: 0, max: 10, formatValue: value => `${value}`})
-        expect(button.textContent).toBe('5')
+    it('scrubs across a custom min/max range', () => {
+        const {button, onChange} = mount({value: 5, min: 0, max: 10})
+        down(button, 100)
+        move(button, 80) // up 20px -> +2 of a 0..10 range
+        up(button)
+        expect(onChange).toHaveBeenCalledTimes(1)
+        expect(onChange.mock.calls[0][0]).toBeCloseTo(7)
+    })
+
+    it('toggles a custom range between its own endpoints', () => {
+        const {button, onChange} = mount({value: 0, min: 0, max: 10})
+        keydown(button, 'Enter')
+        expect(onChange).toHaveBeenCalledWith(10)
     })
 
     // Labels shows a scrubber for row symmetry only: its layer has no opacity control, so the element has

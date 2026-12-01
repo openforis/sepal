@@ -2,41 +2,28 @@ import React, {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
 import {Enabled} from '~/enabled'
 import {initStore, select} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {Combo} from '~/widget/combo'
 import {EventShield} from '~/widget/eventShield'
+import {FloatingBox} from '~/widget/floatingBox'
 import {Keybinding} from '~/widget/keybinding'
+import {published$} from '~/widget/notificationPublisher'
+import {ModalScope} from '~/widget/panel/modalScope'
+import {Panel} from '~/widget/panel/panel'
+import {DEFAULT_PORTAL_CONTAINER_ID, PortalContainer} from '~/widget/portal'
+
+import {selectTab} from './tabActions'
+import {Tabs} from './tabs'
 
 // A recipe's dialogs, as tabs own them: the real tabs, their content, modal panels and their outside-event detection,
 // over a store of two tabs whose content opens dialogs in its own recipe scope. What is asserted is where a dialog
 // belongs and what that tab holds of it; native inertness and focus movement are a browser's to show.
 
-const notifications = vi.hoisted(() => ({info: []}))
-
-vi.mock('~/widget/tooltip', () => ({Tooltip: ({children}) => children}))
-vi.mock('~/widget/scrollable', async () => {
-    const {NEVER} = await import('rxjs')
-    const scrollable = {clientHeight: 0, mouseAway$: NEVER, centerElement: () => {}, scrollElement: () => {}}
-    return {
-        Scrollable: ({children}) => <div>{typeof children === 'function' ? children(scrollable) : children}</div>,
-        withScrollable: () => Component =>
-            function WithScrollableStub(props) {
-                return <Component {...props} scrollable={{scrollElement: () => {}}}/>
-            }
-    }
-})
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/widget/notifications', () => ({Notifications: {info: notification => notifications.info.push(notification)}}))
-
-const {Tabs} = await import('./tabs')
-const {selectTab} = await import('./tabActions')
-const {Panel} = await import('~/widget/panel/panel')
-const {ModalScope} = await import('~/widget/panel/modalScope')
-const {Combo} = await import('~/widget/combo')
-const {FloatingBox} = await import('~/widget/floatingBox')
-const {PortalContainer, DEFAULT_PORTAL_CONTAINER_ID} = await import('~/widget/portal')
+stubMessages(key => key)
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -253,7 +240,7 @@ describe('closing a tab holding an open dialog', () => {
         expect(select('section.tabs').map(({id}) => id)).toEqual([A, B])
         expect(select('section.selectedTabId')).toBe(B)
         expect(draft(B)).toBe(input)
-        expect(notifications.info).toEqual([{message: 'widget.tabs.closeWithOpenDialog', timeout: 5}])
+        expect(published).toEqual([expect.objectContaining({level: 'info', message: 'widget.tabs.closeWithOpenDialog', timeout: 5})])
         expect(closed).toEqual([])
     })
 
@@ -270,13 +257,15 @@ describe('closing a tab holding an open dialog', () => {
 const A = 'tab-a'
 const B = 'tab-b'
 
-let root, container, store, setOpened, setSectionEnabled, backdropClicks, closed, chosen, shortcuts
+let root, container, store, restoreStore, published, notificationWatch, setOpened, setSectionEnabled, backdropClicks, closed, chosen, shortcuts
 
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
-    notifications.info = []
+    notificationWatch?.unsubscribe()
+    restoreStore?.()
+    restoreStore = notificationWatch = null
 })
 
 // The two tabs, A shown, with the dialogs each opens: its recipe dialog, one that dialog opens, or one given the
@@ -291,7 +280,9 @@ async function mount(opened) {
         (state = {dimensions: {width: 1024, height: 768}, section: {tabs, selectedTabId: A}}, action) =>
             action.reduce ? action.reduce(state) : state
     )
-    initStore(store)
+    restoreStore = initStore(store)
+    published = []
+    notificationWatch = published$.subscribe(notification => published.push(notification))
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)

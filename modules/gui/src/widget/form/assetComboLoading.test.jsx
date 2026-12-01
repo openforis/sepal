@@ -2,40 +2,37 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {of, Subject} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
+import {stubPanelApi} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {EventShield} from '~/widget/eventShield'
+import {Form} from '~/widget/form'
+import {withForm} from '~/widget/form/form'
+import {PortalContainer} from '~/widget/portal'
+
+import {hoveredTooltipLines} from './feedbackTooltip.test.fixtures'
 
 // An asset chosen while the metadata of the one before it is still loading, in a form, over a real store. What is no
 // longer selected is no longer loaded: giving up on it is not a failure, of it or of the asset chosen instead.
 
-const fake = vi.hoisted(() => ({requests: []}))
-vi.mock('~/apiRegistry', async () => {
-    const {of, Subject} = await import('rxjs')
-    return {default: {
-        gee: {
-            // Answered when a test answers, as Earth Engine answers: later.
-            assetMetadata$: ({asset}) => {
-                const answer$ = new Subject()
-                fake.requests.push({id: asset, answer$})
-                return answer$
-            },
-            datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}})
-        }
-    }}
-})
-vi.mock('~/translate', () => ({msg: key => `${key}`}))
-// A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
-    Tooltip: ({msg, disabled, children}) => msg && !disabled && typeof msg !== 'function'
-        ? <span data-tooltip={JSON.stringify([msg].flat().filter(Boolean))}>{children}</span>
-        : children
-}))
+stubMessages(key => key)
 
-const {Form} = await import('~/widget/form')
-const {withForm} = await import('~/widget/form/form')
-const {EventShield} = await import('~/widget/eventShield')
-const {PortalContainer} = await import('~/widget/portal')
+let requests = []
+
+stubPanelApi(() => ({
+    gee: {
+        // Answered when a test answers, as Earth Engine answers: later.
+        assetMetadata$: ({asset}) => {
+            const answer$ = new Subject()
+            requests.push({id: asset, answer$})
+            return answer$
+        },
+        datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}})
+    }
+}))
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -43,10 +40,10 @@ const LABEL = 'asset'
 const ASSET_X = 'users/x/image-x'
 const ASSET_Y = 'users/x/image-y'
 
-let root, container, loaded
+let root, container, loaded, restoreStore
 
 beforeEach(() => {
-    fake.requests = []
+    requests = []
     loaded = []
 })
 
@@ -54,6 +51,8 @@ afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    restoreStore?.()
+    restoreStore = null
 })
 
 describe('an asset chosen while the previous one loads', () => {
@@ -97,7 +96,7 @@ const editAsset = async asset => {
         dimensions: {width: 1024, height: 768}
     }
     const store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)
-    initStore(store)
+    restoreStore = initStore(store)
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -123,7 +122,7 @@ const selectAsset = async id => {
 }
 
 const answer = async id => {
-    const {answer$} = fake.requests.filter(request => request.id === id).at(-1)
+    const {answer$} = requests.filter(request => request.id === id).at(-1)
     await act(async () => {
         answer$.next({type: 'Image', bandNames: ['red'], bands: [{id: 'red'}], properties: {}})
         answer$.complete()
@@ -135,8 +134,8 @@ const field = () => document.querySelector(`[data-label="${LABEL}"]`)
 
 // What the field's label says of it as errors: the tooltip of the icon marking them.
 const errors = () => {
-    const tooltip = field().querySelector('[data-feedback="error"]')?.closest('[data-tooltip]')
-    return tooltip ? JSON.parse(tooltip.dataset.tooltip) : []
+    const icon = field().querySelector('[data-feedback="error"]')
+    return icon ? hoveredTooltipLines(icon) : []
 }
 
 const setValue = (input, text) => {

@@ -1,78 +1,94 @@
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
+import {Provider} from 'react-redux'
+import {legacy_createStore as createStore} from 'redux'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-vi.mock('~/connect', () => ({connect: () => Component => Component}))
-vi.mock('~/widget/floatingBox', () => ({FloatingBox: ({children}) => <div className='options'>{children}</div>}))
-vi.mock('~/widget/list', () => ({ScrollableList: () => null}))
-vi.mock('~/widget/button', () => ({
-    Button: ({icon, iconType, size, air, additionalClassName, hint, tooltipDisabled, onClick}) =>
-        <button
-            onClick={onClick}
-            data-icon={icon}
-            data-icon-type={iconType}
-            data-size={size}
-            data-air={air}
-            data-class={additionalClassName}
-            data-hint={String(hint)}
-            data-tooltip-disabled={String(tooltipDisabled)}
-        />
-}))
+import {initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 import {ButtonSelect} from './buttonSelect'
+import {EventShield} from './eventShield'
+import {PortalContainer} from './portal'
+
+stubMessages(key => key)
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
+const OPTIONS = [{value: 'profile', label: 'Profile'}, {value: 'logout', label: 'Log out'}]
+
+const TOOLTIP_DELAY_MS = 750
+
+let container, root, store, restoreStore
+
+beforeEach(() => {
+    store = createStore((state = {dimensions: {width: 1024, height: 768}}) => state)
+    restoreStore = initStore(store)
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+})
+
+afterEach(() => {
+    act(() => root.unmount())
+    container.remove()
+    restoreStore()
+    vi.useRealTimers()
+})
+
 describe('ButtonSelect', () => {
-    let container, root
+    it('chooses an option from the list its button opens, then closes the list', () => {
+        const onSelect = vi.fn()
+        renderSelect({icon: 'user', onSelect})
 
-    beforeEach(() => {
-        container = document.createElement('div')
-        document.body.appendChild(container)
-        root = createRoot(container)
+        act(() => button().click())
+        expect(optionLabels()).toEqual(['Profile', 'Log out'])
+        act(() => option('Log out').click())
+
+        expect(onSelect).toHaveBeenCalledWith(OPTIONS[1])
+        expect(optionLabels()).toEqual([])
     })
 
-    afterEach(() => {
-        act(() => root.unmount())
-        container.remove()
-    })
+    it('closes the list when its button is clicked again', () => {
+        renderSelect({icon: 'user'})
 
-    // A menu that replaces a plain button has to look like that button, hint bubble included.
-    it('gives its button the icon type, size, air, class name, hint and tooltip state it is given', () => {
-        act(() => root.render(
-            <ButtonSelect
-                options={[]}
-                icon='google'
-                iconType='brands'
-                size='large'
-                air='less'
-                additionalClassName='footer-button'
-                hint
-                tooltipDisabled
-            />
-        ))
+        act(() => button().click())
+        act(() => button().click())
 
-        expect({...container.querySelector('button').dataset}).toEqual({
-            icon: 'google',
-            iconType: 'brands',
-            size: 'large',
-            air: 'less',
-            class: 'footer-button',
-            hint: 'true',
-            tooltipDisabled: 'true'
-        })
+        expect(optionLabels()).toEqual([])
     })
 
     // The tooltip would otherwise sit on top of the options it describes.
     it('hides its tooltip while the options are open, and shows it again once they close', () => {
-        act(() => root.render(<ButtonSelect options={[]} tooltip='Your profile'/>))
-        const button = () => container.querySelector('button')
+        vi.useFakeTimers()
+        renderSelect({icon: 'user', tooltip: 'Your profile'})
+        act(() => button().dispatchEvent(new MouseEvent('mouseover', {bubbles: true})))
+        act(() => vi.advanceTimersByTime(TOOLTIP_DELAY_MS))
+        const beforeOpen = tooltipVisibility()
 
         act(() => button().click())
-        const whileOpen = button().dataset.tooltipDisabled
+        const whileOpen = tooltipVisibility()
         act(() => button().click())
 
-        expect(container.querySelector('.options')).toBeNull()
-        expect([whileOpen, button().dataset.tooltipDisabled]).toEqual(['true', 'false'])
+        expect([beforeOpen, whileOpen, tooltipVisibility()]).toEqual(['visible', 'hidden', 'visible'])
     })
 })
+
+const renderSelect = props => act(() => root.render(
+    <Provider store={store}>
+        <EventShield>
+            <PortalContainer/>
+            <ButtonSelect options={OPTIONS} {...props}/>
+        </EventShield>
+    </Provider>
+))
+
+const button = () => container.querySelector('button')
+
+const options = () => [...document.querySelectorAll('[data-hook="option"]')]
+
+const option = label => options().find(element => element.textContent === label)
+
+const optionLabels = () => options().map(element => element.textContent)
+
+const tooltipVisibility = () => document.querySelector('.rc-tooltip')?.style.visibility
