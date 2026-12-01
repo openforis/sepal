@@ -60,7 +60,7 @@ class _ButtonSelect extends React.Component {
 
     renderSingleButton() {
         const {noChevron, disabled, chromeless, shape, look, size, air, additionalClassName, icon, iconType, labelStyle, hint,
-            ariaLabel, tooltip, tooltipPlacement, width, onMouseOver, onMouseOut} = this.props
+            ariaLabel, keybinding, tooltip, tooltipPlacement, width, onMouseOver, onMouseOut} = this.props
         return (
             <Button
                 ref={this.input}
@@ -76,6 +76,7 @@ class _ButtonSelect extends React.Component {
                 label={this.getLabel()}
                 labelStyle={labelStyle}
                 hint={hint}
+                keybinding={keybinding}
                 tooltip={tooltip}
                 tooltipPlacement={tooltipPlacement}
                 tooltipDisabled={this.isTooltipDisabled()}
@@ -92,7 +93,7 @@ class _ButtonSelect extends React.Component {
     }
 
     renderMultiButton() {
-        const {disabled, chromeless, shape, look, icon, labelStyle, tooltip, tooltipPlacement, width, onMouseOver, onMouseOut} = this.props
+        const {disabled, chromeless, shape, look, icon, labelStyle, keybinding, tooltip, tooltipPlacement, width, onMouseOver, onMouseOut} = this.props
         return (
             <ButtonGroup
                 ref={this.input}
@@ -108,6 +109,7 @@ class _ButtonSelect extends React.Component {
                     icon={icon}
                     label={this.getLabel()}
                     labelStyle={labelStyle}
+                    keybinding={keybinding}
                     tooltip={tooltip}
                     tooltipPlacement={tooltipPlacement}
                     tooltipDisabled={this.isTooltipDisabled()}
@@ -296,6 +298,7 @@ ButtonSelect.propTypes = {
     icon: PropTypes.string,
     iconType: PropTypes.string,
     input: PropTypes.any,
+    keybinding: PropTypes.oneOfType([PropTypes.string, PropTypes.arrayOf(PropTypes.string)]),
     label: PropTypes.any,
     labelStyle: PropTypes.any,
     look: PropTypes.string,
