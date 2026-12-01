@@ -46,9 +46,13 @@ images running. At the end, a build lists the images identical to those of its j
 rebuild on the latest base images, so their images all change.
 
 The deployed build number and commit live outside the images and the env file: each deploy writes them to
-`/var/lib/sepal/release/release.json` once the other modules run, and the gui serves that folder as `/release.json`
-for its footer. A deploy runs the gui last, in `deploy-gui.yml` after the apps and storage hosts: when it starts, the
-gateway tells browsers running another gui to reload, and their reload must find every other module back.
+`/var/lib/sepal/release/release.json` before running the main host's modules, and the gui serves that folder as
+`/release.json` for its footer.
+
+A deploy prepares every host at once, without touching a running container, and only then recreates containers:
+the apps and storage hosts', then the main host's, the gui last (`deploy-run-sepal.yml`). When the gui starts, the
+gateway tells browsers running another gui to reload, and their reload must find every other module back. A failed
+prepare leaves the deployed release running.
 
 ## Build console and logs
 

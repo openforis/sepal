@@ -18,6 +18,26 @@ set +a
 export ANSIBLE_HOST_KEY_CHECKING=False
 export ANSIBLE_CONFIG=../ansible.cfg
 
+function playbook {  # type playbook [ansible-playbook option...] → the playbook run on the hosts of that type
+    local type=$1 playbook=$2
+    shift 2
+    ansible-playbook "$playbook" -i "$(../inventory.sh "$type")" --private-key="$PRIVATE_KEY" "$@"
+}
+
+function labelled {  # label command... → the command, each line of its output prefixed with the label
+    local label=$1
+    shift
+    (set -o pipefail; "$@" 2>&1 | sed -u "s/^/[$label] /")
+}
+
+function succeed_all {  # pid... → waits for every process, and fails when any did
+    local pid failed=0
+    for pid in "$@"; do
+        wait "$pid" || failed=1
+    done
+    return $failed
+}
+
 # Before anything changes, on every host. The inventory template takes the Type tags as a YAML list. YAML results
 # keep the package list readable.
 ANSIBLE_CALLBACK_RESULT_FORMAT=yaml ANSIBLE_CALLBACK_FORMAT_PRETTY=true ansible-playbook amazon-linux-release.yml \
@@ -44,31 +64,35 @@ if [ ${#ONLY_MODULES[@]} -gt 0 ]; then
     SUBSET_VARS=(--extra-vars "{\"modules\":[${MODULES_JSON%,}],\"images\":[],\"start_monit\":false}")
 fi
 
-ansible-playbook deploy.yml \
-    -i "$(../inventory.sh Sepal)" \
-    --private-key="$PRIVATE_KEY" \
-    --extra-vars "env_file=$CONFIG_HOME/env config_home=$CONFIG_HOME version=$VERSION worker_ami_version=$WORKER_AMI_VERSION" \
-    "${SUBSET_VARS[@]}"
+DEPLOY_VARS="env_file=$CONFIG_HOME/env config_home=$CONFIG_HOME version=$VERSION"
+# The main host's swarm join token, for the apps and storage hosts
+SWARM_TOKEN_FILE=$(mktemp)
+trap 'rm -f "$SWARM_TOKEN_FILE"' EXIT
 
+# Prepare: every host at once. Nothing running changes, so a failure leaves the deployed release running.
+pids=()
+labelled main playbook Sepal deploy-prepare-sepal.yml \
+    --extra-vars "$DEPLOY_VARS worker_ami_version=$WORKER_AMI_VERSION swarm_token_file=$SWARM_TOKEN_FILE" \
+    "${SUBSET_VARS[@]}" &
+pids+=($!)
 if [ ${#ONLY_MODULES[@]} -eq 0 ]; then
-    # use values defined by deploy,yml
-    SWARM_TOKEN="$(cat /tmp/swarm-token)"
-    SYSLOG_ADDRESS="$(cat /tmp/syslog-address)"
-
-    ansible-playbook deploy-sepal-apps.yml \
-        -i "$(../inventory.sh SepalApps)" \
-        --private-key="$PRIVATE_KEY" \
-        --extra-vars "env_file=$CONFIG_HOME/env config_home=$CONFIG_HOME version=$VERSION swarm_token=$SWARM_TOKEN syslog_address=$SYSLOG_ADDRESS"
-
-    ansible-playbook deploy-sepal-storage.yml \
-        -i "$(../inventory.sh SepalStorage)" \
-        --private-key="$PRIVATE_KEY" \
-        --extra-vars "env_file=$CONFIG_HOME/env config_home=$CONFIG_HOME version=$VERSION swarm_token=$SWARM_TOKEN syslog_address=$SYSLOG_ADDRESS"
+    labelled apps playbook SepalApps deploy-prepare-sepal-apps.yml --extra-vars "$DEPLOY_VARS" &
+    pids+=($!)
+    labelled storage playbook SepalStorage deploy-prepare-sepal-storage.yml --extra-vars "$DEPLOY_VARS" &
+    pids+=($!)
 fi
+succeed_all "${pids[@]}"
 
-# Last, on every path: the gui's start makes the gateway tell browsers running another gui to reload
-ansible-playbook deploy-gui.yml \
-    -i "$(../inventory.sh Sepal)" \
-    --private-key="$PRIVATE_KEY" \
-    --extra-vars "version=$VERSION" \
-    "${SUBSET_VARS[@]}"
+# Run: only containers change from here. The apps and storage hosts first, then the main host, whose gui comes last:
+# its start makes the gateway tell browsers running another gui to reload, and their reload must find every other
+# module back.
+if [ ${#ONLY_MODULES[@]} -eq 0 ]; then
+    SWARM_TOKEN="$(cat "$SWARM_TOKEN_FILE")"
+    pids=()
+    labelled apps playbook SepalApps deploy-run-sepal-apps.yml --extra-vars "swarm_token=$SWARM_TOKEN" &
+    pids+=($!)
+    labelled storage playbook SepalStorage deploy-run-sepal-storage.yml --extra-vars "swarm_token=$SWARM_TOKEN" &
+    pids+=($!)
+    succeed_all "${pids[@]}"
+fi
+playbook Sepal deploy-run-sepal.yml --extra-vars "version=$VERSION" "${SUBSET_VARS[@]}"

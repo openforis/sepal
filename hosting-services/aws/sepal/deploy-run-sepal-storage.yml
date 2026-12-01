@@ -1,0 +1,43 @@
+# Recreates the storage host's changed containers, once every host is prepared and before the main host's: see
+# deploy.sh. deploy-prepare-sepal-storage.yml has prepared the host: env file with the pinned images, images pulled.
+- name: Run Sepal-Storage instance
+  hosts: all
+  user: ec2-user
+  become: yes
+  gather_facts: false
+
+  pre_tasks:
+    # Its checks alert on containers being recreated
+    - name: Stop monit
+      systemd:
+        name: monit
+        state: stopped
+        enabled: yes
+        masked: no
+
+    - ec2_instance_info:
+        region: "{{ lookup('env', 'AWS_REGION') }}"
+        filters:
+          tag:Type: "Sepal"
+          tag:Environment: "{{ lookup('env', 'DEPLOY_ENVIRONMENT') }}"
+          instance-state-name: running
+      delegate_to: localhost
+      register: ec2_sepal
+
+    # Here rather than in the prepare step: the main host creates the swarm while this host is prepared
+    - name: Join the swarm as a worker
+      docker_swarm:
+        state: join
+        join_token: "{{ swarm_token }}"
+        remote_addrs: ["{{ ec2_sepal.instances[0].private_ip_address }}:2377"]
+
+  roles:
+    - { role: run-module, module: storage }
+
+  post_tasks:
+    - name: Start monit
+      systemd:
+        name: monit
+        state: started
+        enabled: yes
+        masked: no

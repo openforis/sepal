@@ -229,9 +229,13 @@ A deployed module's compose `image:` line must use
 `${<M>_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/<m>:${SEPAL_VERSION:-latest}}` so the deploy can pin
 it by digest, and deploys leave a module whose image is unchanged running. Images must therefore build
 identically from unchanged sources: keep build numbers, commits and timestamps out of them. Modules run by
-`deploy-sepal-apps.yml` or `deploy-sepal-storage.yml` must also be listed in that playbook's
-`images.py env {{ version }} …` arguments, and `deploy.yml` lists every other image its modules run in `images`;
-`modules/ops/test/image-pinning.test.sh` checks these.
+`deploy-run-sepal-apps.yml` or `deploy-run-sepal-storage.yml` must also be listed in the `host_images` of the matching
+`deploy-prepare-*.yml`, and `deploy-modules.yml` lists the main host's modules and every other image they run in
+`images`; `modules/ops/test/image-pinning.test.sh` checks these.
+
+`deploy.sh` first prepares every host at once (`deploy-prepare-*.yml`: packages, configuration, env files, image
+pulls), changing no running container, then recreates containers (`deploy-run-*.yml`): the apps and storage hosts,
+then the main host, the gui last.
 
 Jenkins tests are temporarily skipped by default while their runtime and reliability are improved. Set
 `SKIP_TESTS=false` (clear the job's checkbox) to enable them; skipped builds leave the saved test record unchanged.
