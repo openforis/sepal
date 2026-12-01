@@ -7,11 +7,30 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, openStoredRecipe} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider, useSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import {MapContext} from '~/app/home/map/mapContext'
+import * as events from '~/eventPublisher'
 import {select} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {Form} from '~/widget/form'
+import {Notifications} from '~/widget/notifications'
 import {PortalContainer, PortalContext} from '~/widget/portal'
+import {Toolbar} from '~/widget/toolbar/toolbar'
+import * as tooltip from '~/widget/tooltip'
+
+import ccdc from '../ccdc/ccdc'
+import * as graphView from '../ccdc/ccdcGraph'
+import {RecipeActions as CcdcActions} from '../ccdc/ccdcRecipe'
+import * as ccdcChart from '../ccdc/panels/chartPixel'
+import {ChartPixelButton} from '../charts/chartPixelButton'
+import classification from '../classification/classification'
+import opticalMosaic from '../opticalMosaic/opticalMosaic'
+import * as timeSeriesChart from '../timeSeries/panels/chartPixel'
+import timeSeries from '../timeSeries/timeSeries'
+import {RecipeActions as TimeSeriesActions} from '../timeSeries/timeSeriesRecipe'
 
 // The Classification a Time Series' or CCDC's Sources select is part of its analysis (type/timeSeries.js, ccdc.js): its
 // chart, whatever band it charts - one the Classification computes, or one of the images - is held to that
@@ -25,15 +44,15 @@ import {PortalContainer, PortalContext} from '~/widget/portal'
 // readiness, band catalogue, charts, their form and their action are real; Earth Engine, storage, the map, the graph
 // renderer and the toolbar's and band picker's widgets are replaced.
 
-const {loadTimeSeriesObservations$, loadCCDCSegments$, inputBands$, saveRecipe$} = vi.hoisted(() => ({
+const {loadTimeSeriesObservations$, loadCCDCSegments$, inputBands$, saveRecipe$} = {
     loadTimeSeriesObservations$: vi.fn(),
     loadCCDCSegments$: vi.fn(),
     inputBands$: vi.fn(),
     saveRecipe$: vi.fn()
-}))
+}
 // Storage as the recipe module answers (recipeStorage.test.fixtures.js), holding the case's records.
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', () => ({default: {
+const io = {storage: null}
+stubPanelApi(() => ({
     gee: {
         loadTimeSeriesObservations$,
         loadCCDCSegments$,
@@ -43,49 +62,21 @@ vi.mock('~/apiRegistry', () => ({default: {
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
     },
     recipe: {load$: id => io.storage.load$(id), loadAll$: () => of(LISTING), save$: request => saveRecipe$(request)}
-}}))
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/user', () => ({}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/widget/tooltip', () => ({Tooltip: ({children}) => children}))
-vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
-vi.mock('~/widget/icon', () => ({Icon: () => null}))
-vi.mock('~/widget/toolbar/toolbar', () => ({
-    Toolbar: {Button: ({onClick, disabled}) => <button aria-label='chart' disabled={disabled} onClick={onClick}/>}
 }))
-vi.mock('../ccdc/ccdcGraph', () => ({CCDCGraph: () => <output aria-label='graph'/>}))
-vi.mock('~/widget/form', async importOriginal => {
-    const {Form} = await importOriginal()
-    return {
-        Form: {
-            ...Form,
-            Combo: ({input, options}) =>
-                <select aria-label='band' value={input.value || ''} onChange={event => input.set(event.target.value)}>
-                    {options.map(({value}) => <option key={value} value={value}>{value}</option>)}
-                </select>
-        }
-    }
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
+stubPanelFunctions(events, {publishEvent: () => {}})
+stubPanelFunctions(Notifications, {error: () => {}})
+stubPanelFunctions(tooltip, {Tooltip: ({children}) => children})
+stubPanelFunctions(Toolbar, {Button: ({onClick, disabled}) => <button type='button' aria-label='chart' disabled={disabled} onClick={onClick}/>})
+stubPanelFunctions(graphView, {CCDCGraph: () => <output aria-label='graph'/>})
+stubPanelFunctions(Form, {
+    Combo: ({input, options}) =>
+        <select aria-label='band' value={input.value || ''} onChange={event => input.set(event.target.value)}>
+            {options.map(({value}) => <option key={value} value={value}>{value}</option>)}
+        </select>
 })
 
-const {addRecipeType} = await import('../../recipeTypeRegistry')
-const {default: timeSeries} = await import('../timeSeries/timeSeries')
-const {default: ccdc} = await import('../ccdc/ccdc')
-const {default: classification} = await import('../classification/classification')
-const {default: opticalMosaic} = await import('../opticalMosaic/opticalMosaic')
-const {RecipeActions: TimeSeriesActions} = await import('../timeSeries/timeSeriesRecipe')
-const {RecipeActions: CcdcActions} = await import('../ccdc/ccdcRecipe')
-const {ChartPixelButton} = await import('../charts/chartPixelButton')
-const {recipeStorage} = await import('~/app/home/body/process/recipeSession/recipeStorage.test.fixtures')
-const timeSeriesChart = await import('../timeSeries/panels/chartPixel')
-const ccdcChart = await import('../ccdc/panels/chartPixel')
-
-addRecipeType(timeSeries())
-addRecipeType(ccdc())
-addRecipeType(classification())
-addRecipeType(opticalMosaic())
-
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
+registerPanelRecipeTypes(() => [timeSeries(), ccdc(), classification(), opticalMosaic()])
 
 const CHARTS = [
     {type: 'TIME_SERIES', chart: timeSeriesChart, RecipeActions: TimeSeriesActions, operations: ['PIXEL_OBSERVATIONS']},
@@ -102,12 +93,11 @@ beforeEach(() => {
     watched.length = 0
 })
 
-afterEach(disposeInstalledSessions)
-
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    disposeInstalledSessions()
 })
 
 describe.each(CHARTS)('an open $type chart over the Classification its Sources select', chart => {

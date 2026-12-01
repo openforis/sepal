@@ -3,16 +3,41 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {of} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {isClassifiedOutput} from '#sepal/recipe/classifiedOutputs'
 import {actionBuilder} from '~/action-builder'
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import * as workspaceDestination from '~/app/home/body/process/recipe/retrieve/workspaceDestination'
+import {recipeActivationPath} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, openStoredRecipe} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as mapView from '~/app/home/map/map'
+import * as events from '~/eventPublisher'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import * as user from '~/user'
+import {ActivationContext} from '~/widget/activation/activationContext'
+import {activateIn} from '~/widget/activation/activator'
 import {EventShield} from '~/widget/eventShield'
+import {Form} from '~/widget/form'
+import {Notifications} from '~/widget/notifications'
 import {PortalContainer, PortalContext} from '~/widget/portal'
+import * as tooltip from '~/widget/tooltip'
+
+import ccdc from '../ccdc/ccdc'
+import * as graphView from '../ccdc/ccdcGraph'
+import * as ccdcToolbar from '../ccdc/panels/ccdcToolbar'
+import {ChartPixel as CcdcChartPixel} from '../ccdc/panels/chartPixel'
+import {Sources as CcdcSources} from '../ccdc/panels/sources/sources'
+import * as aoiLayer from '../map/aoi'
+import * as layerSources from '../map/recipeImageLayerSource'
+import {ChartPixel as TimeSeriesChartPixel} from '../timeSeries/panels/chartPixel'
+import {Retrieve} from '../timeSeries/panels/retrieve/retrieve'
+import {Sources as TimeSeriesSources} from '../timeSeries/panels/sources/sources'
+import * as timeSeriesToolbar from '../timeSeries/panels/timeSeriesToolbar'
+import timeSeries from '../timeSeries/timeSeries'
 
 // What a Time Series or CCDC chart, and Time Series Retrieve, offer of a Classification once Sources no longer select
 // one: nothing, though the session held the one selected before. The selection is cleared, kept or made again in the
@@ -20,8 +45,8 @@ import {PortalContainer, PortalContext} from '~/widget/portal'
 // root, panels, forms and submission are real; storage, Earth Engine, task submission, the root's map and toolbar, the
 // graph renderer, the workspace destination's check and the chart's band picker widget are replaced.
 
-const fake = vi.hoisted(() => ({storage: null, listing: [], requests: [], submitted: []}))
-vi.mock('~/apiRegistry', () => ({default: {
+const fake = {storage: null, listing: [], requests: [], submitted: []}
+stubPanelApi(() => ({
     gee: {
         loadTimeSeriesObservations$: ({bands}) => {
             fake.requests.push(bands)
@@ -45,26 +70,21 @@ vi.mock('~/apiRegistry', () => ({default: {
             return of(task)
         }
     }
-}}))
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/user', () => ({isGoogleAccount: () => false}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/widget/tooltip', () => ({Tooltip: ({children}) => children}))
-vi.mock('~/widget/form/assetCombo', () => ({FormAssetCombo: () => null}))
-vi.mock('../ccdc/ccdcGraph', () => ({CCDCGraph: () => null}))
-// The root's map and toolbar, so the panels it would open are the ones mounted beside it.
-vi.mock('~/app/home/map/map', async importOriginal => ({...await importOriginal(), Map: ({children}) => children}))
-vi.mock('../ccdc/panels/ccdcToolbar', () => ({CcdcToolbar: () => null}))
-vi.mock('../timeSeries/panels/timeSeriesToolbar', () => ({TimeSeriesToolbar: () => null}))
-vi.mock('../map/aoi', async importOriginal => ({...await importOriginal(), Aoi: () => null}))
-vi.mock('../map/recipeImageLayerSource', async importOriginal => ({...await importOriginal(), initializeLayers: () => {}}))
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: () => Component => props => (
-        <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-    )
 }))
-vi.mock('~/app/home/body/process/recipe/retrieve/workspaceDestination', () => ({
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
+stubPanelFunctions(user, {isGoogleAccount: () => false})
+stubPanelFunctions(events, {publishEvent: () => {}})
+stubPanelFunctions(Notifications, {error: () => {}})
+stubPanelFunctions(tooltip, {Tooltip: ({children}) => children})
+stubPanelFunctions(Form, {AssetCombo: () => null})
+stubPanelFunctions(graphView, {CCDCGraph: () => null})
+// The root's map and toolbar, so the panels it would open are the ones mounted beside it.
+stubPanelFunctions(mapView, {Map: ({children}) => children})
+stubPanelFunctions(ccdcToolbar, {CcdcToolbar: () => null})
+stubPanelFunctions(timeSeriesToolbar, {TimeSeriesToolbar: () => null})
+stubPanelFunctions(aoiLayer, {Aoi: () => null})
+stubPanelFunctions(layerSources, {initializeLayers: () => {}})
+stubPanelFunctions(workspaceDestination, {
     WorkspaceDestination: ({workspacePathInput, onValidityCheckChange}) => {
         useEffect(() => {
             workspacePathInput.set('downloads/series')
@@ -72,36 +92,23 @@ vi.mock('~/app/home/body/process/recipe/retrieve/workspaceDestination', () => ({
         }, [])
         return null
     }
-}))
+})
 // The chart's band picker, the one combo without a label, is a select its offer is read from; the Classification is
 // chosen in the real one.
-vi.mock('~/widget/form', async importOriginal => {
-    const original = await importOriginal()
-    const Combo = props => props.label
-        ? <original.Form.Combo {...props}/>
+const FormCombo = Form.Combo
+stubPanelFunctions(Form, {
+    Combo: props => props.label
+        ? <FormCombo {...props}/>
         : (
             <select aria-label='band' value={props.input.value || ''} onChange={event => props.input.set(event.target.value)}>
                 {props.options.map(({value}) => <option key={value} value={value}>{value}</option>)}
             </select>
         )
-    return {...original, Form: {...original.Form, Combo}}
 })
 
-const {addRecipeType} = await import('../../recipeTypeRegistry')
-const {default: ccdc} = await import('../ccdc/ccdc')
-const {default: timeSeries} = await import('../timeSeries/timeSeries')
-const {ChartPixel: CcdcChartPixel} = await import('../ccdc/panels/chartPixel')
-const {Sources: CcdcSources} = await import('../ccdc/panels/sources/sources')
-const {ChartPixel: TimeSeriesChartPixel} = await import('../timeSeries/panels/chartPixel')
-const {Retrieve} = await import('../timeSeries/panels/retrieve/retrieve')
-const {Sources: TimeSeriesSources} = await import('../timeSeries/panels/sources/sources')
+registerPanelRecipeTypes(() => [ccdc(), timeSeries()])
 
-addRecipeType(ccdc())
-addRecipeType(timeSeries())
-
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
-
-let root, store
+let root, container, store
 
 beforeEach(() => {
     fake.storage = recipeStorage({records: [RANDOM_FOREST_CLASSIFICATION]})
@@ -110,12 +117,11 @@ beforeEach(() => {
     fake.submitted = []
 })
 
-afterEach(disposeInstalledSessions)
-
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
-    document.body.innerHTML = ''
+    container?.remove()
+    disposeInstalledSessions()
 })
 
 describe.each([
@@ -298,23 +304,35 @@ let chart
 
 const openChart = async ({type, Sources, ChartPixel}) => {
     chart = {Sources, ChartPixel}
-    await mount(type, chartPanels('opened'))
+    await mount(type, chartPanels())
+    await openPanel(ID, 'sources')
     await act(async () => actionBuilder('CHART_PIXEL').set(['process.loadedRecipes', ID, 'ui.chartPixel'], {lat: 1, lng: 2}).dispatch())
     await settled()
 }
 
-const chartPanels = opening => {
+const chartPanels = () => {
     const {Sources, ChartPixel} = chart
-    return <><Sources key={opening}/><ChartPixel values={{selectedBand: 'regression'}}/></>
+    return <><Sources/><ChartPixel values={{selectedBand: 'regression'}}/></>
 }
 
 // Sources closed by Apply, and opened again beside the open chart, from what was applied.
 const reopenSources = async () => {
-    await act(async () => root.render(rendered(chartPanels('reopened'))))
+    await openPanel(ID, 'sources')
     await settled()
 }
 
-const openRetrieve = retrieveBands => mount('TIME_SERIES', <><TimeSeriesSources/><Retrieve/></>, retrieveBands)
+// Keep the two consumers mounted in separate activation scopes while Sources commits its edit.
+const openRetrieve = async retrieveBands => {
+    await mount('TIME_SERIES', <>
+        <ActivationContext id='source-editor'><TimeSeriesSources/></ActivationContext>
+        <ActivationContext id='export-editor'><Retrieve/></ActivationContext>
+    </>, retrieveBands)
+    const recipePath = recipeActivationPath(['activation', 'contexts', 'root'], ID)
+    for (const [scope, id] of [['source-editor', 'sources'], ['export-editor', 'retrieve']]) {
+        await act(async () => expect(activateIn([...recipePath, 'contexts', scope], id)).toBe(true))
+    }
+    await settled()
+}
 
 const ROOTS = {CCDC: ccdc().components.recipe, TIME_SERIES: timeSeries().components.recipe}
 
@@ -338,7 +356,8 @@ const mount = async (type, panels, retrieveBands = ['regression']) => {
     store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)
     installStore(store)
     openStoredRecipe(store, fake.storage, ID, {ui: recipe.ui})
-    const container = document.createElement('div')
+    container?.remove()
+    container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
     await act(async () => root.render(rendered(panels)))
@@ -352,10 +371,10 @@ const rendered = panels => (
             <PortalContainer id='test-portal'/>
             <PortalContext id='test-portal'>
                 <EventShield>
-                    <Recipe id={ID}>
+                    <PanelRecipe id={ID}>
                         <Root/>
                         {panels}
-                    </Recipe>
+                    </PanelRecipe>
                 </EventShield>
             </PortalContext>
         </SourceRuntimeProvider>
