@@ -1,67 +1,80 @@
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
+import {Provider} from 'react-redux'
+import {legacy_createStore as createStore} from 'redux'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-// Button is a passthrough that shows the label and look it would render.
-vi.mock('~/widget/button', () => ({
-    Button: ({label, look, onClick}) => <button data-look={look} onClick={onClick}>{label}</button>
-}))
-
-import {getLanguage, setLanguage, TranslationProvider} from '~/translate'
+import {useEnglishCatalog} from '~/scopedCatalog.test.fixtures'
+import {initStore} from '~/store'
+import lookStyles from '~/style/look.module.css'
+import {getLanguage, setLanguage} from '~/translate'
 
 import {LanguageSelector} from './languageSelector'
 
+useEnglishCatalog()
+
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
+const LANGUAGE_KEY = 'sepal:language'
+
 describe('the landing language selector', () => {
-    let unmount, reload
+    let root, container, restoreStore, storedLanguage, reload
 
     beforeEach(() => {
+        storedLanguage = localStorage.getItem(LANGUAGE_KEY)
         setLanguage('en')
         reload = vi.fn()
         vi.stubGlobal('location', {...window.location, reload})
     })
     afterEach(() => {
-        unmount()
+        act(() => root.unmount())
+        container.remove()
+        restoreStore()
         vi.unstubAllGlobals()
+        storedLanguage === null ? localStorage.removeItem(LANGUAGE_KEY) : localStorage.setItem(LANGUAGE_KEY, storedLanguage)
     })
 
-    const render = () => {
-        const container = document.createElement('div')
-        document.body.appendChild(container)
-        const root = createRoot(container)
-        act(() => root.render(<TranslationProvider><LanguageSelector/></TranslationProvider>))
-        unmount = () => {
-            act(() => root.unmount())
-            container.remove()
-        }
-        return container
-    }
-
     it('highlights the active language', () => {
-        const container = render()
+        setLanguage('fr')
+        render()
 
-        expect(languageButton(container, 'en').dataset.look).toBe('highlight')
-        expect(languageButton(container, 'fr').dataset.look).toBe('default')
+        expect(isHighlighted(languageButton('fr'))).toBe(true)
+        expect(isHighlighted(languageButton('en'))).toBe(false)
+        expect(isHighlighted(languageButton('es'))).toBe(false)
     })
 
     it('stores another language and reloads the page to apply it', () => {
-        const container = render()
+        render()
 
-        act(() => languageButton(container, 'es').click())
+        act(() => languageButton('es').click())
 
         expect(getLanguage()).toBe('es')
         expect(reload).toHaveBeenCalled()
     })
 
     it('does not reload when the active language is chosen again', () => {
-        const container = render()
+        render()
 
-        act(() => languageButton(container, 'en').click())
+        act(() => languageButton('en').click())
 
         expect(reload).not.toHaveBeenCalled()
     })
+
+    const render = () => {
+        const store = createStore((state = {dimensions: {width: 1280, height: 800}}) => state)
+        restoreStore = initStore(store)
+        container = document.createElement('div')
+        document.body.appendChild(container)
+        root = createRoot(container)
+        act(() => root.render(
+            <Provider store={store}>
+                <LanguageSelector/>
+            </Provider>
+        ))
+    }
+
+    const languageButton = code =>
+        [...container.querySelectorAll('button')].find(button => button.textContent === code)
 })
 
-const languageButton = (container, code) =>
-    [...container.querySelectorAll('button')].find(button => button.textContent === code)
+const isHighlighted = button => button.classList.contains(lookStyles.highlight)

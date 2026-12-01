@@ -3,7 +3,7 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {of, Subject} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {stubPanelApi} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {initStore} from '~/store'
@@ -45,6 +45,7 @@ let root, container, loaded, restoreStore
 beforeEach(() => {
     requests = []
     loaded = []
+    vi.useFakeTimers()
 })
 
 afterEach(async () => {
@@ -53,6 +54,7 @@ afterEach(async () => {
     container?.remove()
     restoreStore?.()
     restoreStore = null
+    vi.useRealTimers()
 })
 
 describe('an asset chosen while the previous one loads', () => {

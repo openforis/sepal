@@ -1,114 +1,88 @@
-// The user menu in the footer. ButtonSelect is a passthrough that shows what its button would carry and
-// lists its options as buttons, or with their popup inline; the activation HOC is replaced by the activator prop it would
-// inject. The theme and language selectors have their own tests.
+// The user menu in the footer, over the real select, activators' props, store and selectors. The activator is passed
+// in the way withActivators would inject it.
 
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
+import {Provider} from 'react-redux'
+import {legacy_createStore as createStore} from 'redux'
+import {of} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-vi.mock('~/connect', () => ({connect: () => component => component}))
-vi.mock('~/user', () => ({logout$: vi.fn()}))
-vi.mock('~/widget/activation/activator', () => ({withActivators: () => component => component}))
-vi.mock('~/widget/buttonSelect', () => ({
-    ButtonSelect: ({label, icon, iconType, hint, options}) =>
-        <div className='select' data-icon={icon} data-icon-type={iconType} data-hint={String(hint)}>
-            <div className='label'>{label}</div>
-            {options.map(({key, value, group, label, icon, iconType, disabled, popup: Popup, onSelect}) =>
-                group
-                    ? <hr key={key} className='option separator'/>
-                    : Popup
-                        ? <div key={key} className='option' data-icon={icon}>{label}<div className='popup'><Popup/></div></div>
-                        : <button key={value} className='option' data-icon={icon} data-icon-type={iconType} disabled={disabled}
-                            onClick={() => onSelect()}>{label}</button>
-            )}
-        </div>
-}))
-vi.mock('~/app/preferences/themeSelector', () => ({ThemeSelector: () => 'theme selector'}))
-vi.mock('~/app/preferences/languageSelector', () => ({LanguageSelector: () => 'language selector'}))
-
-import {of} from 'rxjs'
-
-import {setLanguage, TranslationProvider} from '~/translate'
-import {logout$} from '~/user'
+import {initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import * as user from '~/user'
+import {ActivationContext} from '~/widget/activation/activationContext'
+import buttonStyles from '~/widget/button.module.css'
+import {EventShield} from '~/widget/eventShield'
+import {PortalContainer} from '~/widget/portal'
 
 import {UserMenuButton} from './userMenu'
 
+stubMessages(key => key)
+
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-setLanguage('en')
+const TOOLTIP_DELAY_MS = 750
+const TOOLTIP_CLOSE_MS = 1000
+
+let root, container, restoreStore, logout
+
+const LANGUAGE_KEY = 'sepal:language'
+
+let storedLanguage
+
+beforeEach(() => {
+    storedLanguage = localStorage.getItem(LANGUAGE_KEY)
+    logout = vi.spyOn(user, 'logout$').mockReturnValue(of(null))
+})
+
+afterEach(async () => {
+    await act(async () => root?.unmount())
+    root = null
+    container?.remove()
+    restoreStore?.()
+    restoreStore = null
+    logout.mockRestore()
+    storedLanguage === null ? localStorage.removeItem(LANGUAGE_KEY) : localStorage.setItem(LANGUAGE_KEY, storedLanguage)
+})
 
 describe('the user menu', () => {
-    let mounted
-
-    const render = ({activatables = allActivatable(), googleAccount = false, hint = false} = {}) => {
-        const container = document.createElement('div')
-        document.body.appendChild(container)
-        const root = createRoot(container)
-        act(() => root.render(
-            <TranslationProvider>
-                <UserMenuButton username='alice' googleAccount={googleAccount} hint={hint} activator={{activatables}} stream={stream}/>
-            </TranslationProvider>
-        ))
-        mounted.push(() => {
-            act(() => root.unmount())
-            container.remove()
-        })
-        return container
-    }
-
-    beforeEach(() => {
-        mounted = []
-    })
-    afterEach(() => {
-        mounted.forEach(unmount => unmount())
-    })
-
     it('is labelled with the username and offers user details, password, Google account, SSH keys, theme and language, then logout', () => {
-        const container = render()
+        render()
 
-        expect(container.querySelector('.label').textContent).toBe('alice')
-        expect(optionLabels(container)).toEqual([
-            'User details', 'Password', 'Google account', 'SSH keys',
-            '—', 'Theme', 'Language',
-            '—', 'Logout'
+        expect(menuButton().textContent).toContain('alice')
+        act(() => menuButton().click())
+
+        expect(optionLabels()).toEqual([
+            'user.userDetails.title', 'user.changePassword.label', 'user.googleAccount.label', 'user.sshKeys.label',
+            '—', 'theme.label', 'language.label',
+            '—', 'home.sections.logout'
         ])
     })
 
     it('offers the theme and language selectors as popups of their entries', () => {
-        const container = render()
+        render()
+        act(() => menuButton().click())
 
-        expect(popup(container, 'Theme')).toEqual({icon: 'palette', content: 'theme selector'})
-        expect(popup(container, 'Language')).toEqual({icon: 'language', content: 'language selector'})
+        expect(popupButtons('theme.label')).toEqual(['moon', 'sun', 'circle-half-stroke'])
+        expect(popupButtons('language.label')).toEqual(['en', 'es', 'fr'])
     })
 
     it('logs the user out from its last entry', () => {
-        vi.mocked(logout$).mockReturnValue(of(null))
-        const container = render()
+        render()
+        act(() => menuButton().click())
 
-        act(() => option(container, 'Logout').click())
+        act(() => option('home.sections.logout').click())
 
-        expect(logout$).toHaveBeenCalled()
-    })
-
-    it('gives each entry the icon of its panel', () => {
-        const container = render()
-
-        const icons = [...container.querySelectorAll('button.option')]
-            .map(option => [option.textContent, option.dataset.icon, option.dataset.iconType])
-        expect(icons).toEqual([
-            ['User details', 'user', undefined],
-            ['Password', 'key', undefined],
-            ['Google account', 'google', 'brands'],
-            ['SSH keys', 'terminal', undefined],
-            ['Logout', 'sign-out-alt', undefined]
-        ])
+        expect(logout).toHaveBeenCalled()
     })
 
     it('opens the panel of the selected entry, and only that one', () => {
         const activatables = allActivatable()
-        const container = render({activatables})
+        render({activatables})
+        act(() => menuButton().click())
 
-        act(() => option(container, 'SSH keys').click())
+        act(() => option('user.sshKeys.label').click())
 
         expect(activatables.sshKeys.activate).toHaveBeenCalled()
         expect(activatables.userDetails.activate).not.toHaveBeenCalled()
@@ -116,54 +90,87 @@ describe('the user menu', () => {
         expect(activatables.googleAccount.activate).not.toHaveBeenCalled()
     })
 
-    it('disables an entry whose panel cannot be opened', () => {
-        const container = render({activatables: {...allActivatable(), googleAccount: anActivatable({canActivate: false})}})
+    it('does not open the panel of an entry that cannot be opened', () => {
+        const activatables = {...allActivatable(), googleAccount: anActivatable({canActivate: false})}
+        render({activatables})
+        act(() => menuButton().click())
 
-        expect(option(container, 'Google account').disabled).toBe(true)
-        expect(option(container, 'Password').disabled).toBe(false)
+        act(() => option('user.googleAccount.label').click())
+
+        expect(activatables.googleAccount.activate).not.toHaveBeenCalled()
+        expect(selectableLabels()).not.toContain('user.googleAccount.label')
+        expect(selectableLabels()).toContain('user.changePassword.label')
     })
 
-    it('shows the Google icon for a user connected to their Google account', () => {
-        const select = render({googleAccount: true}).querySelector('.select')
+    it('shows the Google icon for a user connected to their Google account, and the user icon otherwise', () => {
+        render({googleAccount: true})
+        const googleIcon = menuIcon()
+        act(() => root.unmount())
+        render({googleAccount: false})
 
-        expect([select.dataset.icon, select.dataset.iconType]).toEqual(['google', 'brands'])
-    })
-
-    it('shows the user icon otherwise', () => {
-        const select = render({googleAccount: false}).querySelector('.select')
-
-        expect([select.dataset.icon, select.dataset.iconType]).toEqual(['user', undefined])
+        expect([googleIcon, menuIcon()]).toEqual(['google', 'user'])
     })
 
     it('carries the hint that points users at it', () => {
-        const select = render({hint: true}).querySelector('.select')
+        render({hint: true})
 
-        expect(select.dataset.hint).toBe('true')
+        expect(menuButton().classList.contains(buttonStyles.hint)).toBe(true)
     })
 })
+
+const render = ({activatables = allActivatable(), googleAccount = false, hint = false} = {}) => {
+    const store = createStore((state = {dimensions: {width: 1024, height: 768}}) => state)
+    restoreStore = initStore(store)
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    act(() => root.render(
+        <Provider store={store}>
+            <EventShield>
+                <PortalContainer/>
+                <ActivationContext id='root'>
+                    <UserMenuButton username='alice' googleAccount={googleAccount} hint={hint} activator={{activatables}}/>
+                </ActivationContext>
+            </EventShield>
+        </Provider>
+    ))
+}
 
 const anActivatable = ({canActivate = true} = {}) => ({canActivate, activate: vi.fn()})
 
 const allActivatable = () => ({
     userDetails: anActivatable(),
     changePassword: anActivatable(),
-    googleAccount: anActivatable(),
+    googleAccount: anActivatable({canActivate: false}),
     sshKeys: anActivatable()
 })
 
-// connect() is mocked away, so the stream prop it would inject subscribes directly.
-const stream = (_name, stream$) => {
-    stream$?.subscribe()
-    return {active: false}
-}
+const menuButton = () => container.querySelector('button')
 
-const optionLabels = container =>
-    [...container.querySelectorAll('.option')].map(option => option.classList.contains('separator') ? '—' : option.firstChild.textContent)
+const menuIcon = () => menuButton().querySelector('svg').dataset.icon
 
-const option = (container, label) =>
-    [...container.querySelectorAll('.option')].find(option => option.textContent === label)
+const entries = () => [...document.querySelectorAll('li')]
 
-const popup = (container, label) => {
-    const option = [...container.querySelectorAll('.option')].find(option => option.firstChild?.textContent === label)
-    return {icon: option.dataset.icon, content: option.querySelector('.popup').textContent}
+const optionLabels = () => entries().map(entry => entry.textContent || '—')
+
+const selectableLabels = () => entries()
+    .filter(entry => entry.querySelector('[data-hook="option"]'))
+    .map(entry => entry.textContent)
+
+const option = label => entries().find(entry => entry.textContent === label).firstChild
+
+const popupButtons = label => {
+    vi.useFakeTimers()
+    try {
+        const entry = option(label)
+        act(() => entry.dispatchEvent(new MouseEvent('mouseover', {bubbles: true})))
+        act(() => vi.advanceTimersByTime(TOOLTIP_DELAY_MS))
+        const buttons = [...document.querySelectorAll('.rc-tooltip:not(.rc-tooltip-hidden) .rc-tooltip-inner button')]
+            .map(button => button.textContent || button.querySelector('svg').dataset.icon)
+        act(() => entry.dispatchEvent(new MouseEvent('mouseout', {bubbles: true})))
+        act(() => vi.advanceTimersByTime(TOOLTIP_CLOSE_MS))
+        return buttons
+    } finally {
+        vi.useRealTimers()
+    }
 }

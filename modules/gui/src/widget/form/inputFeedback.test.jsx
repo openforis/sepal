@@ -2,7 +2,7 @@ import {act, useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, describe, expect, it} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {initStore} from '~/store'
 import {stubMessages} from '~/stubMessages.test.fixtures'
@@ -24,12 +24,15 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 let root, container, input, store, restoreStore
 
+beforeEach(() => vi.useFakeTimers())
+
 afterEach(() => {
     act(() => root?.unmount())
     root = null
     container?.remove()
     restoreStore?.()
     restoreStore = null
+    vi.useRealTimers()
 })
 
 describe('an input told about beyond its own constraints', () => {

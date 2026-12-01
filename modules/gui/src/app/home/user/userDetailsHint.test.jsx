@@ -5,33 +5,36 @@ import {legacy_createStore as createStore} from 'redux'
 import {of, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
+import {stubPanelApi} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {loadUser$} from '~/user'
 import {ActivationContext} from '~/widget/activation/activationContext'
 import buttonStyles from '~/widget/button.module.css'
+import {EventShield} from '~/widget/eventShield'
+import {Notifications} from '~/widget/notifications'
+import {PortalContainer} from '~/widget/portal'
+
+import {UserDetailsButton} from './userDetails'
+import {userDetailsHint} from './userDetailsHint'
 
 // The hint drawing the user to their account: raised by what finds the account needs them, shown on the user button,
 // and withdrawn as the notification saying why is dismissed. The session service, the user panels and the
 // notifications are real; only the user and Earth Engine services answer from here.
 
-const fake = vi.hoisted(() => ({users: []}))
+stubMessages(key => key)
 
-vi.mock('~/apiRegistry', () => ({default: {
+let users = []
+
+stubPanelApi(() => ({
     user: {
-        loadCurrentUser$: () => of(fake.users.shift()),
+        loadCurrentUser$: () => of(users.shift()),
         revokeGoogleAccess$: () => of(null)
     },
     gee: {
         healthcheck$: () => throwError(() => ({response: {errorCode: 'MISSING_GOOGLE_TOKENS'}}))
     }
-}}))
-vi.mock('~/translate', () => ({msg: key => key, getLanguage: () => 'en'}))
-
-const {loadUser$} = await import('~/user')
-const {userDetailsHint} = await import('./userDetailsHint')
-const {UserDetailsButton} = await import('./userDetails')
-const {Notifications} = await import('~/widget/notifications')
-const {EventShield} = await import('~/widget/eventShield')
-const {PortalContainer} = await import('~/widget/portal')
+}))
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -39,9 +42,10 @@ const USERNAME = 'someone'
 const GOOGLE_USER = {username: USERNAME, googleTokens: {projectId: 'some-project'}}
 const REVOKED_USER = {username: USERNAME}
 
-let root, container
+let root, container, restoreStore
 
 beforeEach(() => {
+    users = []
     vi.stubGlobal('gtag', () => {})
 })
 
@@ -49,13 +53,15 @@ afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    restoreStore?.()
+    restoreStore = null
     vi.unstubAllGlobals()
 })
 
 describe('the user-details hint', () => {
     it('is shown when the session finds the Google tokens missing, and withdrawn as the notification is dismissed', async () => {
         await mount(GOOGLE_USER)
-        fake.users = [GOOGLE_USER, REVOKED_USER]
+        users = [GOOGLE_USER, REVOKED_USER]
 
         await act(async () => loadUser$().subscribe())
         expect(hinted()).toBe(true)
@@ -89,7 +95,7 @@ const notification = title => {
 
 async function mount(user) {
     const store = createStore((state = {dimensions: {width: 1024, height: 768}, user: {currentUser: user}}, action) => action.reduce ? action.reduce(state) : state)
-    initStore(store)
+    restoreStore = initStore(store)
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
