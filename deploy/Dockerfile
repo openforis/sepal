@@ -10,7 +10,8 @@ RUN apt-get update && apt-get install -y \
   packer \
   procps \
   python3 \
-  python3-pip
+  python3-pip \
+  rsync
 RUN pip3 install --break-system-packages \
   ansible==14.6.0 \
   boto3 \
