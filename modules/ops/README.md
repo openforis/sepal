@@ -54,6 +54,11 @@ every host at once, then the gui on its own (`deploy-run-gui.yml`). When the gui
 running another gui to reload, and their reload must find every other module back. A failed prepare leaves the
 deployed release running, and a failed run leaves the deployed gui running.
 
+Provisioning creates the shared security groups, then every instance, and a worker AMI when none matches the build, at
+once, then the EFS security group and mounts. `in_parallel` (`hosting-services/aws/sepal/common.sh`) runs a step's
+jobs with GNU parallel; a failed job lets the others end before the script stops. `bin/deploy --sequential` runs one
+job at a time instead, stopping at the first failure, for output that reads in order.
+
 ## Build console and logs
 
 Build scripts from the checked-out branch provide the console feedback; changing them needs a push, not an ops

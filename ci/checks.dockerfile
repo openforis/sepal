@@ -1,7 +1,7 @@
 # The test images of the ci/tests.yml suites that no module image holds, one target each
 FROM node:26-trixie AS base
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends gdal-bin python3 python3-gdal shellcheck systemd zstd \
+    && apt-get install -y --no-install-recommends gdal-bin parallel python3 python3-gdal shellcheck systemd zstd \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 

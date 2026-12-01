@@ -8,6 +8,7 @@ RUN apt-get update && apt-get install -y \
   git \
   nano \
   packer \
+  parallel \
   procps \
   python3 \
   python3-pip \

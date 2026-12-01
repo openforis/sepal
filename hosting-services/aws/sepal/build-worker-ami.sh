@@ -10,7 +10,7 @@ source $CONFIG_HOME/env
 set +a
 
 cd "$( dirname "${BASH_SOURCE[0]}" )"
-source output.sh
+source common.sh
 trap 'report_time $? "Built the worker AMI" "Worker AMI build failed"' EXIT
 
 CONTENT_HASH=$(python3 worker-ami/worker_ami.py hash "$VERSION")

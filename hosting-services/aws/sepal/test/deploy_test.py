@@ -2,9 +2,11 @@ import os
 import pty
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import textwrap
+import time
 import unittest
 
 # deploy.sh run against a stand-in ansible-playbook, which records each playbook as it starts and ends
@@ -91,7 +93,37 @@ class DeployTest(unittest.TestCase):
 
         result = self.deploy.run('1234')
 
-        self.assertIn('[storage] Failed: the deploy stops once every host running this step finishes', result.stdout)
+        self.assertIn('[storage] Failed: stopping once the rest of this step ends', result.stdout)
+
+    def test_ctrl_c_lets_the_running_playbooks_stop_and_runs_no_container(self):
+        self.deploy.hanging('deploy-prepare-sepal.yml')
+
+        result = self.deploy.interrupt('1234', once_started='deploy-prepare-sepal.yml')
+
+        events = self.deploy.events()
+        self.assertIn(('interrupted', 'deploy-prepare-sepal.yml'), events)
+        self.assertIn('[main] deploy-prepare-sepal.yml stopped', [untimed(line) for line in result.stdout.splitlines()])
+        self.assertEqual([playbook for _, playbook in events if playbook.startswith('deploy-run-')], [], events)
+        self.assertRegex(untimed(result.stdout.splitlines()[-1]), r'^Deploy failed after \d+m\d\ds$')
+
+    def test_a_sequential_deploy_runs_one_playbook_at_a_time(self):
+        self.deploy.sequential()
+
+        result = self.deploy.run('1234')
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        events = self.deploy.events()
+        self.assertEqual([event for event, _ in events], ['start', 'end'] * (len(events) // 2), events)
+        self.assertEqual(events[-2:], [('start', RUN_GUI), ('end', RUN_GUI)])
+
+    def test_a_sequential_deploy_stops_at_the_first_failure(self):
+        self.deploy.sequential()
+        self.deploy.failing('deploy-prepare-sepal.yml')
+
+        result = self.deploy.run('1234')
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn(('start', 'deploy-prepare-sepal-apps.yml'), self.deploy.events())
 
     def test_a_failed_run_on_any_host_leaves_the_gui_unchanged(self):
         self.deploy.failing('deploy-run-sepal-apps.yml')
@@ -148,6 +180,18 @@ class DeployTest(unittest.TestCase):
         for line in lines:
             self.assertRegex(line, r'^\x1b\[36m\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\x1b\[0m ')
 
+    def test_on_a_terminal_a_deploy_ends_green(self):
+        result = self.deploy.run('1234', terminal=True)
+
+        self.assertRegex(result.stdout.splitlines()[-1], r'\x1b\[32mDeployed in \d+m\d\ds\x1b\[0m$')
+
+    def test_on_a_terminal_a_failed_deploy_ends_red(self):
+        self.deploy.failing('deploy-run-sepal-apps.yml')
+
+        result = self.deploy.run('1234', terminal=True)
+
+        self.assertRegex(result.stdout.splitlines()[-1], r'\x1b\[31mDeploy failed after \d+m\d\ds\x1b\[0m$')
+
     def test_the_failure_of_a_host_starts_with_its_time(self):
         self.deploy.failing('deploy-prepare-sepal-storage.yml')
 
@@ -183,13 +227,18 @@ ANSIBLE_PLAYBOOK = textwrap.dedent('''\
     step=$(grep -oE '^deploy-(prepare|run)-' <<< "$playbook")
     if [[ -n $step && $playbook != deploy-run-gui.yml ]]; then
         for _ in $(seq 100); do
-            (( $(grep -v '^start deploy-run-gui' "$EVENTS" | grep -c "^start $step") == HOSTS )) && break
+            (( $(grep -v '^start deploy-run-gui' "$EVENTS" | grep -c "^start $step") >= HOSTS )) && break
             sleep 0.05
         done
     fi
     if [[ $playbook == deploy-prepare-sepal.yml ]]; then
         token_file=$(grep -oE 'swarm_token_file=[^ ]+' <<< "$*" | cut -d= -f2)
         printf '%s' "$SWARM_TOKEN" > "$token_file"
+    fi
+    # Stops when interrupted, as Ansible does
+    if [[ $playbook == "$HANGING" ]]; then
+        trap 'echo "interrupted $playbook" >> "$EVENTS"; echo "$playbook stopped"; exit 1' INT
+        while true; do sleep 0.1; done
     fi
     echo "ran $playbook"
     echo "end $playbook" >> "$EVENTS"
@@ -208,23 +257,53 @@ class DeployCopy:
         self.events_file = os.path.join(root, 'events')
         self.arguments_dir = os.path.join(root, 'arguments')
         self.failing_playbook = ''
+        self.hanging_playbook = ''
+        self.one_at_a_time = False
 
     def failing(self, playbook):
         self.failing_playbook = playbook
 
+    def hanging(self, playbook):
+        self.hanging_playbook = playbook
+
+    def sequential(self):
+        self.one_at_a_time = True
+
+    def interrupt(self, *args, once_started):
+        """Ctrl-C, as a terminal sends it to its foreground process group, once a playbook started"""
+        process = subprocess.Popen(self.command(args), env=self.env(args), stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, text=True, start_new_session=True)
+        for _ in range(200):
+            if os.path.exists(self.events_file) and ('start', once_started) in self.events():
+                break
+            time.sleep(0.05)
+        time.sleep(0.2)
+        os.killpg(process.pid, signal.SIGINT)
+        stdout, _ = process.communicate(timeout=30)
+        return subprocess.CompletedProcess(process.args, process.returncode, stdout)
+
     def run(self, *args, terminal=False):
+        if terminal:
+            return run_on_terminal(self.command(args), self.env(args))
+        return subprocess.run(self.command(args), env=self.env(args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, timeout=60)
+
+    def command(self, args):
+        return ['bash', os.path.join(self.sepal, 'deploy.sh'), args[0], self.config, *args[1:]]
+
+    def env(self, args):
         env = {name: value for name, value in os.environ.items()
-               if name not in ['AWS_COMMON', 'ANSIBLE_FORCE_COLOR']}
+               if name not in ['AWS_COMMON', 'ANSIBLE_FORCE_COLOR', 'SEPAL_COLOR', 'SEPAL_TIMED', 'SEPAL_SEQUENTIAL']}
         env.update(PATH=f'{self.bin}:{os.environ["PATH"]}',
                    EVENTS=self.events_file,
                    ARGUMENTS=self.arguments_dir,
                    SWARM_TOKEN=SWARM_TOKEN,
                    FAILING=self.failing_playbook,
-                   HOSTS='1' if len(args) > 1 else '3')
-        command = ['bash', os.path.join(self.sepal, 'deploy.sh'), args[0], self.config, *args[1:]]
-        if terminal:
-            return run_on_terminal(command, env)
-        return subprocess.run(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+                   HANGING=self.hanging_playbook,
+                   HOSTS='1' if len(args) > 1 or self.one_at_a_time else '3')
+        if self.one_at_a_time:
+            env.update(SEPAL_SEQUENTIAL='true')
+        return env
 
     def events(self):
         with open(self.events_file) as file:
@@ -256,7 +335,7 @@ def run_on_terminal(command, env):
 def deploy_copy(root):
     deploy = DeployCopy(root)
     os.makedirs(os.path.join(deploy.sepal, 'worker-ami'))
-    for script in ['deploy.sh', 'output.sh']:
+    for script in ['deploy.sh', 'common.sh']:
         shutil.copy(os.path.join(SEPAL_DIR, script), deploy.sepal)
     write(os.path.join(deploy.sepal, 'worker-ami', 'worker_ami.py'),
           'import sys\nprint("ami-hash" if sys.argv[1] == "hash" else "1200")\n')

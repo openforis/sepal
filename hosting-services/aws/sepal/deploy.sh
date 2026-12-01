@@ -7,7 +7,7 @@ export CONFIG_HOME=$2
 ONLY_MODULES=("${@:3}")
 export PRIVATE_KEY=$CONFIG_HOME/certificates/aws.pem
 cd "$( dirname "${BASH_SOURCE[0]}" )"
-source output.sh
+source common.sh
 export AWS_COMMON=$(realpath -m "${AWS_COMMON:-$CONFIG_HOME/../aws-common}")
 
 # Export all in the environment's env file, and in the aws-common/env all environments share
@@ -18,28 +18,6 @@ set +a
 
 export ANSIBLE_HOST_KEY_CHECKING=False
 export ANSIBLE_CONFIG=../ansible.cfg
-function playbook {  # type playbook [ansible-playbook option...] → the playbook run on the hosts of that type
-    local type=$1 playbook=$2
-    shift 2
-    ansible-playbook "$playbook" -i "$(../inventory.sh "$type")" --private-key="$PRIVATE_KEY" "$@"
-}
-
-function labelled {  # label command... → the command, each line of its output prefixed with the time and the label
-    local label=$1 status=0
-    shift
-    (set -o pipefail; "$@" 2>&1 | timed "[$label] ") || status=$?
-    # Left running, the other hosts' playbooks would otherwise go on with no sign the deploy is about to stop
-    (( status == 0 )) || log "[$label] Failed: the deploy stops once every host running this step finishes"
-    return $status
-}
-
-function succeed_all {  # pid... → waits for every process, and fails when any did
-    local pid failed=0
-    for pid in "$@"; do
-        wait "$pid" || failed=1
-    done
-    return $failed
-}
 
 function finish {  # → the deploy's total time, once it ends, successfully or not
     local status=$?
@@ -52,14 +30,10 @@ trap finish EXIT
 
 # Before anything changes, on every host, even for a subset deploy. YAML results keep the package list readable.
 export ANSIBLE_CALLBACK_RESULT_FORMAT=yaml ANSIBLE_CALLBACK_FORMAT_PRETTY=true
-pids=()
-labelled main playbook Sepal amazon-linux-release.yml &
-pids+=($!)
-labelled apps playbook SepalApps amazon-linux-release.yml &
-pids+=($!)
-labelled storage playbook SepalStorage amazon-linux-release.yml &
-pids+=($!)
-succeed_all "${pids[@]}"
+in_parallel \
+    "$(job main playbook Sepal amazon-linux-release.yml)" \
+    "$(job apps playbook SepalApps amazon-linux-release.yml)" \
+    "$(job storage playbook SepalStorage amazon-linux-release.yml)"
 unset ANSIBLE_CALLBACK_RESULT_FORMAT ANSIBLE_CALLBACK_FORMAT_PRETTY
 
 WORKER_AMI_HASH=$(python3 worker-ami/worker_ami.py hash "$VERSION")
@@ -87,31 +61,23 @@ DEPLOY_VARS="env_file=$CONFIG_HOME/env config_home=$CONFIG_HOME version=$VERSION
 SWARM_TOKEN_FILE=$(mktemp)
 
 # Prepare: every host at once. Nothing running changes, so a failure leaves the deployed release running.
-pids=()
-labelled main playbook Sepal deploy-prepare-sepal.yml \
+jobs=("$(job main playbook Sepal deploy-prepare-sepal.yml \
     --extra-vars "$DEPLOY_VARS worker_ami_version=$WORKER_AMI_VERSION swarm_token_file=$SWARM_TOKEN_FILE" \
-    "${SUBSET_VARS[@]}" &
-pids+=($!)
+    "${SUBSET_VARS[@]}")")
 if [ ${#ONLY_MODULES[@]} -eq 0 ]; then
-    labelled apps playbook SepalApps deploy-prepare-sepal-apps.yml --extra-vars "$DEPLOY_VARS" &
-    pids+=($!)
-    labelled storage playbook SepalStorage deploy-prepare-sepal-storage.yml --extra-vars "$DEPLOY_VARS" &
-    pids+=($!)
+    jobs+=("$(job apps playbook SepalApps deploy-prepare-sepal-apps.yml --extra-vars "$DEPLOY_VARS")")
+    jobs+=("$(job storage playbook SepalStorage deploy-prepare-sepal-storage.yml --extra-vars "$DEPLOY_VARS")")
 fi
-succeed_all "${pids[@]}"
+in_parallel "${jobs[@]}"
 
 # Run: only containers change from here, on every host at once
-pids=()
-labelled main playbook Sepal deploy-run-sepal.yml "${SUBSET_VARS[@]}" &
-pids+=($!)
+jobs=("$(job main playbook Sepal deploy-run-sepal.yml "${SUBSET_VARS[@]}")")
 if [ ${#ONLY_MODULES[@]} -eq 0 ]; then
     SWARM_TOKEN="$(cat "$SWARM_TOKEN_FILE")"
-    labelled apps playbook SepalApps deploy-run-sepal-apps.yml --extra-vars "swarm_token=$SWARM_TOKEN" &
-    pids+=($!)
-    labelled storage playbook SepalStorage deploy-run-sepal-storage.yml --extra-vars "swarm_token=$SWARM_TOKEN" &
-    pids+=($!)
+    jobs+=("$(job apps playbook SepalApps deploy-run-sepal-apps.yml --extra-vars "swarm_token=$SWARM_TOKEN")")
+    jobs+=("$(job storage playbook SepalStorage deploy-run-sepal-storage.yml --extra-vars "swarm_token=$SWARM_TOKEN")")
 fi
-succeed_all "${pids[@]}"
+in_parallel "${jobs[@]}"
 # The gui last: its start makes the gateway tell browsers running another gui to reload, and their reload must find
 # every other module back
 labelled main playbook Sepal deploy-run-gui.yml --extra-vars "version=$VERSION" "${SUBSET_VARS[@]}"
