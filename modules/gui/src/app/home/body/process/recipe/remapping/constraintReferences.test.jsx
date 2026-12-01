@@ -85,8 +85,6 @@ const {buildMapDependencyGraph} = await import('../outputs/mapDependencyGraph')
 
 registerPanelRecipeTypes(() => [remapping(), bandMath(), indexChange(), stack(), classification(), regression(), unsupervised()])
 
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
-
 let root, container, store, runtime
 let sourceBands = {}
 let bandResponses = {}
@@ -523,52 +521,6 @@ describe('restoring a Remapping input by its exact source', () => {
         await expectMappingReady()
     })
 
-    it('retains the source identity through saving and reopening after removal', async () => {
-        await open(opticalRadarRecipe(), <RemappingToolbar/>)
-        await press(IMAGERY)
-        await removeInput(RADAR)
-        const persisted = await savedDraft(store, io.storage, 'remapping-1')
-        await act(async () => root.unmount())
-        container.remove()
-        await open(persisted, <RemappingToolbar/>)
-        await expectMappingBlocked(['B'], 'MISSING_CONSTRAINT_INPUT')
-
-        await press(IMAGERY)
-        await addAssetInput(RADAR, 'VV_med')
-
-        expect(constraint('radar-rule')).toMatchObject({band: 'VV_med', operator: '<', value: -7})
-        await expectMappingReady()
-    })
-
-    it('reconnects without changing the band, and stays blocked until that band is included', async () => {
-        await open(opticalRadarRecipe(), <RemappingToolbar/>)
-        await press(IMAGERY)
-        await removeInput(RADAR)
-        await addAssetInput(RADAR, 'VH_med')
-        expect(constraint('radar-rule')).toEqual({
-            ...RADAR_RULE, image: savedImages().find(image => image.id === RADAR).imageId, imageSource: `ASSET:${RADAR}`
-        })
-        await expectMappingBlocked(['B'], 'CONSTRAINT_BAND_NOT_INCLUDED')
-
-        await press(IMAGERY)
-        await click(innermost(RADAR))
-        await click(document.querySelector('svg[data-icon="plus"]').closest('button'))
-        await click(option('VV_med'))
-        expect(retrieveOffered()).toBe(false)
-        await press('button.apply')
-        await expectMappingReady()
-    })
-
-    it('does not reconnect a different asset offering the same band names', async () => {
-        await open(opticalRadarRecipe(), <RemappingToolbar/>)
-        await press(IMAGERY)
-        await removeInput(RADAR)
-        await addAssetInput(OTHER_RADAR, 'VV_med')
-
-        expect(constraint('radar-rule')).toEqual({...RADAR_RULE, imageSource: `ASSET:${RADAR}`})
-        await expectMappingBlocked(['B'], 'MISSING_CONSTRAINT_INPUT')
-    })
-
     it('does not repair the applied recipe when re-adding the source is cancelled', async () => {
         await open(opticalRadarRecipe(), <RemappingToolbar/>)
         await press(IMAGERY)
@@ -578,34 +530,6 @@ describe('restoring a Remapping input by its exact source', () => {
         await press('button.cancel')
 
         expect(model()).toEqual(removed)
-        await expectMappingBlocked(['B'], 'MISSING_CONSTRAINT_INPUT')
-    })
-
-    it('uses the same identity rule for recipe references, preserving all constraint settings', async () => {
-        const saved = recipeInputMapping()
-        const original = saved.model.legend.entries[1].constraints
-        await open(saved, <RemappingToolbar/>)
-        await press(IMAGERY)
-        await removeInput('Radar recipe')
-        await press('button.add')
-        await press('process.sourceType.RECIPE')
-        await choose('widget.recipeInput.label', 'Radar recipe')
-        await click(option('class'))
-        expect(constraint('radar-rule').image).toBe('radar-old')
-        await press('button.apply')
-
-        const added = savedImages().find(image => image.type === 'RECIPE_REF')
-        expect(entry('B').constraints).toEqual(original.map(rule => ({...rule, image: added.imageId, imageSource: `RECIPE_REF:${RADAR}`})))
-        await expectMappingReady()
-    })
-
-    it('does not confuse an asset with a recipe having the exact same ID and band', async () => {
-        await open(recipeInputMapping(), <RemappingToolbar/>)
-        await press(IMAGERY)
-        await removeInput('Radar recipe')
-        await addAssetInput(RADAR, 'class')
-
-        expect(constraint('radar-rule').image).toBe('radar-old')
         await expectMappingBlocked(['B'], 'MISSING_CONSTRAINT_INPUT')
     })
 
@@ -619,67 +543,6 @@ describe('restoring a Remapping input by its exact source', () => {
         expect(constraint('radar-rule').imageSource).toBe(`ASSET:${RADAR}`)
         await press('button.cancel')
         expect(model()).toEqual(saved.model)
-    })
-
-    it('refreshes retained identity when applying a changed input source', async () => {
-        const saved = opticalRadarRecipe()
-        saved.model.legend.entries[1].constraints[0].imageSource = `ASSET:${RADAR}`
-        await open(saved, <RemappingToolbar/>)
-        await press(IMAGERY)
-        await click(innermost(RADAR))
-        await selectAsset(OTHER_RADAR)
-        expect(constraint('radar-rule').imageSource).toBe(`ASSET:${RADAR}`)
-        expect(applyEnabled()).toBe(true)
-        await press('button.apply')
-        expect(constraint('radar-rule')).toEqual({...RADAR_RULE, imageSource: `ASSET:${OTHER_RADAR}`})
-        await removeInput(OTHER_RADAR)
-        await addAssetInput(RADAR, 'VV_med')
-        await expectMappingBlocked(['B'], 'MISSING_CONSTRAINT_INPUT')
-        await press(IMAGERY)
-        await addAssetInput(OTHER_RADAR, 'VV_med')
-        await expectMappingReady()
-    })
-
-    it.each([
-        ['no retained identity', {image: 'radar-old'}],
-        ['malformed retained identity', {image: 'radar-old', imageSource: {type: 'ASSET', id: RADAR}}],
-        ['malformed image reference', {image: null, imageSource: `ASSET:${RADAR}`}]
-    ])('leaves a legacy orphan with %s invalid', async (_case, reference) => {
-        const saved = opticalRadarRecipe()
-        saved.model.inputImagery.images.pop()
-        saved.model.legend.entries[1].constraints = [{...RADAR_RULE, ...reference}]
-        await open(saved, <RemappingToolbar/>)
-        await press(IMAGERY)
-        await addAssetInput(RADAR, 'VV_med')
-
-        expect(constraint('radar-rule').image).toBe(reference.image)
-        await expectMappingBlocked(['B'], 'MISSING_CONSTRAINT_INPUT')
-    })
-
-    it('does not retarget a removed duplicate source to its surviving sibling', async () => {
-        const saved = opticalRadarRecipe()
-        saved.model.inputImagery.images.push({...saved.model.inputImagery.images[1], imageId: 'radar-duplicate'})
-        saved.model.legend.entries[1].constraints[0].image = 'radar-duplicate'
-        await open(saved, <RemappingToolbar/>)
-        await press(IMAGERY)
-        await removeInput(RADAR)
-
-        expect(constraint('radar-rule').image).toBe('radar-duplicate')
-        expect(constraint('radar-rule').imageSource).toBeUndefined()
-        await expectMappingBlocked(['B'], 'MISSING_CONSTRAINT_INPUT')
-    })
-
-    it('does not choose between duplicate legacy sources when another input is applied', async () => {
-        const saved = opticalRadarRecipe()
-        saved.model.inputImagery.images.push({...saved.model.inputImagery.images[1], imageId: 'radar-duplicate'})
-        saved.model.inputImagery.images[1].imageId = 'radar-replacement'
-        saved.model.legend.entries[1].constraints[0] = {...RADAR_RULE, imageSource: `ASSET:${RADAR}`}
-        await open(saved, <RemappingToolbar/>)
-        await press(IMAGERY)
-        await addAssetInput(OTHER_RADAR, 'VV_med')
-
-        expect(constraint('radar-rule').image).toBe('radar-old')
-        await expectMappingBlocked(['B'], 'MISSING_CONSTRAINT_INPUT')
     })
 })
 
@@ -777,18 +640,6 @@ const sourceRecipe = id => ({
         legend: {entries: [{id: 'source-class', value: 1, label: 'Class', color: '#000000'}]}
     }
 })
-const recipeInputMapping = () => {
-    const saved = opticalRadarRecipe()
-    saved.model.inputImagery.images[1] = inputOf('radar-old', RADAR, 'class', 'RECIPE_REF')
-    saved.model.legend.entries[1].constraints = [
-        {...RADAR_RULE, band: 'class'},
-        {...RADAR_RULE, id: 'classes', band: 'class', operator: 'class', selectedClasses: [1, 4]},
-        {...RADAR_RULE, id: 'range', band: 'class', operator: 'range', from: -7, to: 2, fromInclusive: false, toInclusive: true,
-            bit: true, fromBit: 1, toBit: 3, extension: {keep: true}}
-    ]
-    return saved
-}
-
 const indexChangeRecipe = constraints => ({
     id: 'index-change-1',
     type: 'INDEX_CHANGE',
@@ -838,11 +689,6 @@ async function selectAsset(asset) {
     await click(input)
     await typeInto(input, asset)
     await click(option(asset))
-}
-
-async function addAssetInput(asset, band) {
-    await draftAssetInput(asset, band)
-    await press('button.apply')
 }
 
 // Forest's constraints opened from its row in Mapping.

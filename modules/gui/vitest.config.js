@@ -133,6 +133,7 @@ const REUSED = [
     'src/app/home/body/process/recipe/pyeoAlerts/sourcesRequirements.test.js',
     'src/app/home/body/process/recipe/pyeoAlerts/toDateString.test.js',
     'src/app/home/body/process/recipe/remapping/constraintReferences.test.jsx',
+    'src/app/home/body/process/recipe/remapping/inputReferences.test.js',
     'src/app/home/body/process/recipe/remapping/panelActivation.test.jsx',
     'src/app/home/body/process/recipe/remapping/remappingLayer.test.jsx',
     'src/app/home/body/process/recipe/remapping/remappingRequirements.test.js',
