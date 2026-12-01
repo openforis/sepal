@@ -1,23 +1,22 @@
 import {legacy_createStore as createStore} from 'redux'
-import {NEVER} from 'rxjs'
-import {afterEach, describe, expect, it} from 'vitest'
+import {beforeEach, describe, expect, it} from 'vitest'
 
-import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
-import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
-import * as formatter from '~/translate'
+import {appliedInputImageUpdates, removeInputImage} from '~/app/home/body/process/inputImages'
+import {bandMathDerivations} from '~/app/home/body/process/recipe/bandMath/derivations'
+import {bandMathInputReferences} from '~/app/home/body/process/recipe/bandMath/inputReferences'
+import {submittedRecipe} from '~/app/home/body/process/recipe/editing/formSubmission'
+import {remappingInputReferences} from '~/app/home/body/process/recipe/remapping/inputReferences'
+import {addRecipeType} from '~/app/home/body/process/recipeTypeRegistry'
+import {initStore} from '~/store'
 
-// What the adapters commit over a real store, for a recipe holding two inputs of one imageId (as saved recipes of
-// older versions may): the inputs and references each recipe type was left with.
-stubPanelApi(() => ({recipe: {save$: () => NEVER, load$: () => NEVER, loadAll$: () => NEVER}}))
-stubPanelFunctions(formatter, {msg: key => key})
-const {default: bandMath} = await import('./recipe/bandMath/bandMath')
-const {default: remapping} = await import('./recipe/remapping/remapping')
-const {default: stack} = await import('./recipe/stack/stack')
-registerPanelRecipeTypes(() => [bandMath(), remapping(), stack()])
-const {appliedInputImageUpdates, removeInputImage} = await import('./inputImages')
-const {submittedRecipe} = await import('./recipe/editing/formSubmission')
-
-afterEach(disposeInstalledSessions)
+beforeEach(() => {
+    const release = [
+        {id: 'BAND_MATH', imageSource: true, derivedResults: bandMathDerivations, inputReferences: bandMathInputReferences},
+        {id: 'REMAPPING', imageSource: true, inputReferences: remappingInputReferences},
+        {id: 'STACK', imageSource: true}
+    ].map(addRecipeType)
+    return () => release.reverse().forEach(remove => remove())
+})
 
 describe('removing an input of a shared imageId', () => {
     it('removes every match from Band Math', () => {
@@ -71,7 +70,7 @@ const SOLO = {...DUP, imageId: 'solo', name: 'i2', id: 'users/x/solo'}
 // Shares the source of the second input of the shared imageId, so that source is unambiguous only once both are edited.
 const TWIN = {...DUP, imageId: 'twin', name: 'i4', id: 'users/x/b'}
 
-const opened = type => {
+const withRecipeStore = (type, run) => {
     const model = {
         inputImagery: {images: [DUP_A, SOLO, DUP_B, TWIN]},
         calculations: {calculations: [{imageId: 'calc', name: 'c', type: 'EXPRESSION', expression: 'i1.red',
@@ -85,22 +84,25 @@ const opened = type => {
         dimensions: {width: 1, height: 1},
         process: {loadedRecipes: {r: {id: 'r', type, revision: 1, model, ui: {}}}, recipes: [], projects: [], tabs: []}
     })
-    installStore(store)
-    return store
+    const restore = initStore(store)
+    try {
+        return run(store)
+    } finally {
+        restore()
+    }
 }
 
-const removed = type => {
-    const store = opened(type)
+const removed = type => withRecipeStore(type, store => {
     removeInputImage('r', {imageId: 'dup'})
     return store.getState().process.loadedRecipes.r
-}
+})
 
-// As the form submits: its input first, at its own path, then the updates the adapter gives.
-const applied = type => {
-    const recipe = opened(type).getState().process.loadedRecipes.r
+// The submission reads the consequences of the input edit through the real store adapter.
+const applied = type => withRecipeStore(type, store => {
+    const recipe = store.getState().process.loadedRecipes.r
     const updates = appliedInputImageUpdates('r', DUP_C)
     return submittedRecipe(recipe, {path: ['inputImagery.images', {imageId: 'dup'}], model: DUP_C, updates})
-}
+})
 
 const sourcesOf = model => model.inputImagery.images.map(({imageId, id}) => `${imageId}:${id}`)
 const constraintsOf = model => model.legend.entries[0].constraints.map(({image, imageSource}) => [image, imageSource])
