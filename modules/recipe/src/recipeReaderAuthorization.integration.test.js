@@ -105,7 +105,7 @@ describe('reading a recipe as a named user', () => {
         return server.start({
             port: 0,
             routes: createRoutes({
-                recipeService: new RecipeService(repository),
+                recipeService: new RecipeService({recipeRepository: repository}),
                 requireAuth: createRequireAuth({log: getLogger('currentUser')})
             }),
             // The default collects process-wide Prometheus metrics, which this has nothing to say about.
