@@ -118,28 +118,16 @@
         group: "root"
         mode: "0600"
 
+    # One rsync keeps the checks' symlinks as links; a directory copy stats and copies each file separately
     - name: Configure monit/3
-      copy:
+      ansible.posix.synchronize:
         src: "monit/sepal/check/"
         dest: "/usr/local/bin/"
-        owner: "root"
-        group: "root"
-        mode: "0755"
-
-    - name: Remove the checks of retired containers
-      file:
-        path: "/usr/local/bin/{{ item }}"
-        state: absent
-      loop:
-        - dockercheck-postgres-backup
-        - dockercheck-mysql
-        - dockercheck-mysql-admin
-        - dockercheck-mysql-backup
-        - dockercheck-scene-metadata
-        - dockercheck-scene-metadata-redis
-        - redismemcheck-scene-metadata-redis
-        - dockercheck-scene-redis
-        - redismemcheck-scene-redis
+        checksum: yes
+        times: no
+        owner: no
+        group: no
+        rsync_opts: [--chmod=F755]
 
     - name: Configure monit/4
       template:
@@ -361,24 +349,6 @@
         | xargs -P 0 -I MODULE docker pull --quiet
         {{ lookup('env', 'DOCKER_REGISTRY_HOST') }}/openforis/MODULE:{{ version }}
       changed_when: false
-
-    # Their data stays under /data as an archive: /data/mysql holds the last MySQL state
-    - name: Remove the retired MySQL and scene-metadata containers
-      command: docker rm --force mysql mysql-admin mysql-backup scene-metadata scene-metadata-redis
-      changed_when: false
-      failed_when: false
-
-    # scene keeps its ingestion state in Postgres. /data/scene-redis is left behind
-    - name: Remove the retired scene-redis container
-      command: docker rm --force scene-redis
-      changed_when: false
-      failed_when: false
-
-    # backup took over its Postgres dumps
-    - name: Remove the retired postgres-backup container
-      command: docker rm --force postgres-backup
-      changed_when: false
-      failed_when: false
 
     # deploy-gui.yml runs the gui, after every other host: its start makes the gateway tell browsers running another
     # gui to reload, which must find every other module back.

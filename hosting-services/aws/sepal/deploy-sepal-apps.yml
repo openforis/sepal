@@ -57,13 +57,16 @@
         group: "root"
         mode: "0600"
 
+    # One rsync keeps the checks' symlinks as links; a directory copy stats and copies each file separately
     - name: Configure monit/3
-      copy:
+      ansible.posix.synchronize:
         src: "monit/sepal-apps/check/"
         dest: "/usr/local/bin/"
-        owner: "root"
-        group: "root"
-        mode: "0755"
+        checksum: yes
+        times: no
+        owner: no
+        group: no
+        rsync_opts: [--chmod=F755]
 
     - name: Configure monit/4
       template:
