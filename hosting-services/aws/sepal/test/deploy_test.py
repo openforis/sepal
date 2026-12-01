@@ -1,5 +1,6 @@
 import os
 import pty
+import re
 import shutil
 import subprocess
 import tempfile
@@ -117,7 +118,34 @@ class DeployTest(unittest.TestCase):
                      '[storage] ran amazon-linux-release.yml', '[storage] ran deploy-prepare-sepal-storage.yml',
                      '[apps] ran deploy-run-sepal-apps.yml', '[main] ran deploy-run-sepal.yml',
                      '[main] ran deploy-run-gui.yml']:
-            self.assertIn(line, result.stdout.splitlines())
+            self.assertIn(line, [untimed(output) for output in result.stdout.splitlines()])
+
+    def test_each_output_line_starts_with_its_time(self):
+        result = self.deploy.run('1234')
+
+        lines = result.stdout.splitlines()
+        self.assertTrue(lines)
+        for line in lines:
+            self.assertRegex(line, TIMESTAMP)
+
+    def test_a_deploy_ends_with_its_total_time(self):
+        result = self.deploy.run('1234')
+
+        self.assertRegex(untimed(result.stdout.splitlines()[-1]), r'^Deployed in \d+m\d\ds$')
+
+    def test_a_failed_deploy_ends_with_the_time_it_took(self):
+        self.deploy.failing('deploy-run-sepal-apps.yml')
+
+        result = self.deploy.run('1234')
+
+        self.assertRegex(untimed(result.stdout.splitlines()[-1]), r'^Deploy failed after \d+m\d\ds$')
+
+    def test_the_failure_of_a_host_starts_with_its_time(self):
+        self.deploy.failing('deploy-prepare-sepal-storage.yml')
+
+        result = self.deploy.run('1234')
+
+        self.assertRegex(result.stdout, TIMESTAMP.pattern.replace('^', '(?m)^') + r'\[storage\] Failed:')
 
     def test_a_host_behind_the_amazon_linux_release_prepares_nothing(self):
         self.deploy.failing('amazon-linux-release.yml')
@@ -130,6 +158,12 @@ class DeployTest(unittest.TestCase):
 
 
 SWARM_TOKEN = 'SWMTKN-1-test'
+TIMESTAMP = re.compile(r'^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ')
+
+
+def untimed(line):
+    return TIMESTAMP.sub('', line)
+
 
 ANSIBLE_PLAYBOOK = textwrap.dedent('''\
     #!/usr/bin/env bash

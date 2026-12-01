@@ -28,13 +28,24 @@ function playbook {  # type playbook [ansible-playbook option...] → the playbo
     ansible-playbook "$playbook" -i "$(../inventory.sh "$type")" --private-key="$PRIVATE_KEY" "$@"
 }
 
-function labelled {  # label command... → the command, each line of its output prefixed with the label
+function labelled {  # label command... → the command, each line of its output prefixed with the time and the label
     local label=$1 status=0
     shift
-    (set -o pipefail; "$@" 2>&1 | sed -u "s/^/[$label] /") || status=$?
+    (set -o pipefail; "$@" 2>&1 | timed "[$label] ") || status=$?
     # Left running, the other hosts' playbooks would otherwise go on with no sign the deploy is about to stop
-    (( status == 0 )) || echo "[$label] Failed: the deploy stops once every host running this step finishes"
+    (( status == 0 )) || log "[$label] Failed: the deploy stops once every host running this step finishes"
     return $status
+}
+
+function log {  # message → the message, prefixed with the time
+    echo "$1" | timed
+}
+
+function timed {  # [prefix] → each line of the input, prefixed with the time and the prefix, as it comes
+    local prefix=${1:-} line
+    while IFS= read -r line || [[ -n $line ]]; do
+        printf '%(%F %T)T %s%s\n' -1 "$prefix" "$line"
+    done
 }
 
 function succeed_all {  # pid... → waits for every process, and fails when any did
@@ -44,6 +55,20 @@ function succeed_all {  # pid... → waits for every process, and fails when any
     done
     return $failed
 }
+
+function finish {  # → the deploy's total time, once it ends, successfully or not
+    local status=$? elapsed
+    elapsed=$(printf '%dm%02ds' $((SECONDS / 60)) $((SECONDS % 60)))
+    if [ -n "${SWARM_TOKEN_FILE:-}" ]; then
+        rm -f "$SWARM_TOKEN_FILE"
+    fi
+    if (( status == 0 )); then
+        log "Deployed in $elapsed"
+    else
+        log "Deploy failed after $elapsed"
+    fi
+}
+trap finish EXIT
 
 # Before anything changes, on every host, even for a subset deploy. YAML results keep the package list readable.
 export ANSIBLE_CALLBACK_RESULT_FORMAT=yaml ANSIBLE_CALLBACK_FORMAT_PRETTY=true
@@ -60,11 +85,11 @@ unset ANSIBLE_CALLBACK_RESULT_FORMAT ANSIBLE_CALLBACK_FORMAT_PRETTY
 WORKER_AMI_HASH=$(python3 worker-ami/worker_ami.py hash "$VERSION")
 WORKER_AMI_VERSION=$(python3 worker-ami/worker_ami.py lookup "$WORKER_AMI_HASH")
 if [ -z "$WORKER_AMI_VERSION" ]; then
-    echo "No worker AMI for build $VERSION (hash $WORKER_AMI_HASH): run provision first"
+    log "No worker AMI for build $VERSION (hash $WORKER_AMI_HASH): run provision first"
     exit 1
 fi
 
-echo "Deploying Sepal on AWS [\
+log "Deploying Sepal on AWS [\
 CONFIG_HOME: $CONFIG_HOME, \
 VERSION: $VERSION, \
 WORKER_AMI_VERSION: $WORKER_AMI_VERSION]"
@@ -80,7 +105,6 @@ fi
 DEPLOY_VARS="env_file=$CONFIG_HOME/env config_home=$CONFIG_HOME version=$VERSION"
 # The main host's swarm join token, for the apps and storage hosts
 SWARM_TOKEN_FILE=$(mktemp)
-trap 'rm -f "$SWARM_TOKEN_FILE"' EXIT
 
 # Prepare: every host at once. Nothing running changes, so a failure leaves the deployed release running.
 pids=()
