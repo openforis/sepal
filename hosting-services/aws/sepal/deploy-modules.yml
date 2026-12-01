@@ -1,4 +1,4 @@
-# The main host's modules, in the order deploy-run-sepal.yml runs them, the gui after every other: see that playbook.
+# The main host's modules, in the order deploy-run-sepal.yml runs them; deploy-run-gui.yml runs the gui last.
 # bin/deploy verifies the images of the modules it finds as "module: <name>".
 modules:
   - {module: logger}

@@ -234,8 +234,8 @@ identically from unchanged sources: keep build numbers, commits and timestamps o
 `images`; `modules/ops/test/image-pinning.test.sh` checks these.
 
 `deploy.sh` first prepares every host at once (`deploy-prepare-*.yml`: packages, configuration, env files, image
-pulls), changing no running container, then recreates containers (`deploy-run-*.yml`): the apps and storage hosts,
-then the main host, the gui last.
+pulls), changing no running container, then recreates containers on every host at once (`deploy-run-*.yml`), and
+the gui last, on its own (`deploy-run-gui.yml`).
 
 Jenkins tests are temporarily skipped by default while their runtime and reliability are improved. Set
 `SKIP_TESTS=false` (clear the job's checkbox) to enable them; skipped builds leave the saved test record unchanged.

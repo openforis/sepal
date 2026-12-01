@@ -13,6 +13,8 @@ SEPAL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 PREPARE = ['deploy-prepare-sepal.yml', 'deploy-prepare-sepal-apps.yml', 'deploy-prepare-sepal-storage.yml']
 RUN_APPS_AND_STORAGE = ['deploy-run-sepal-apps.yml', 'deploy-run-sepal-storage.yml']
 RUN_MAIN = 'deploy-run-sepal.yml'
+RUN = [RUN_MAIN] + RUN_APPS_AND_STORAGE
+RUN_GUI = 'deploy-run-gui.yml'
 
 
 class DeployTest(unittest.TestCase):
@@ -37,13 +39,22 @@ class DeployTest(unittest.TestCase):
         self.assertLess(last_prepare_start, first_prepare_end, events)
         self.assertLess(last_prepare_end, first_run_start, events)
 
-    def test_the_main_host_runs_last_after_the_apps_and_storage_hosts(self):
+    def test_every_host_runs_its_containers_at_once(self):
         result = self.deploy.run('1234')
 
         self.assertEqual(result.returncode, 0, result.stdout)
         events = self.deploy.events()
-        self.assertEqual(events[-2:], [('start', RUN_MAIN), ('end', RUN_MAIN)])
-        for playbook in RUN_APPS_AND_STORAGE:
+        last_run_start = max(events.index(('start', playbook)) for playbook in RUN)
+        first_run_end = min(events.index(('end', playbook)) for playbook in RUN)
+        self.assertLess(last_run_start, first_run_end, events)
+
+    def test_the_gui_runs_last_once_every_host_runs_the_rest(self):
+        result = self.deploy.run('1234')
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        events = self.deploy.events()
+        self.assertEqual(events[-2:], [('start', RUN_GUI), ('end', RUN_GUI)])
+        for playbook in RUN:
             self.assertIn(('end', playbook), events)
 
     def test_the_apps_and_storage_hosts_join_the_swarm_with_the_main_hosts_token(self):
@@ -81,13 +92,13 @@ class DeployTest(unittest.TestCase):
 
         self.assertIn('[storage] Failed: the deploy stops once every host running this step finishes', result.stdout)
 
-    def test_a_failed_apps_or_storage_run_leaves_the_main_host_unchanged(self):
+    def test_a_failed_run_on_any_host_leaves_the_gui_unchanged(self):
         self.deploy.failing('deploy-run-sepal-apps.yml')
 
         result = self.deploy.run('1234')
 
         self.assertNotEqual(result.returncode, 0)
-        self.assertNotIn(('start', RUN_MAIN), self.deploy.events())
+        self.assertNotIn(('start', RUN_GUI), self.deploy.events())
 
     def test_a_subset_deploy_prepares_and_runs_the_main_host_only(self):
         result = self.deploy.run('1234', 'gateway', 'gui')
@@ -95,7 +106,7 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         started = [playbook for event, playbook in self.deploy.events()
                    if event == 'start' and playbook != 'amazon-linux-release.yml']
-        self.assertEqual(started, ['deploy-prepare-sepal.yml', RUN_MAIN])
+        self.assertEqual(started, ['deploy-prepare-sepal.yml', RUN_MAIN, RUN_GUI])
         for playbook in started:
             self.assertIn('{"module":"gateway"},{"module":"gui"}', self.deploy.arguments(playbook))
 
@@ -104,7 +115,8 @@ class DeployTest(unittest.TestCase):
 
         for line in ['[main] ran amazon-linux-release.yml', '[apps] ran amazon-linux-release.yml',
                      '[storage] ran amazon-linux-release.yml', '[storage] ran deploy-prepare-sepal-storage.yml',
-                     '[apps] ran deploy-run-sepal-apps.yml', '[main] ran deploy-run-sepal.yml']:
+                     '[apps] ran deploy-run-sepal-apps.yml', '[main] ran deploy-run-sepal.yml',
+                     '[main] ran deploy-run-gui.yml']:
             self.assertIn(line, result.stdout.splitlines())
 
     def test_a_host_behind_the_amazon_linux_release_prepares_nothing(self):
@@ -119,16 +131,17 @@ class DeployTest(unittest.TestCase):
 
 SWARM_TOKEN = 'SWMTKN-1-test'
 
-# Prepare playbooks wait for one another, so run one after the other they would never all have started
 ANSIBLE_PLAYBOOK = textwrap.dedent('''\
     #!/usr/bin/env bash
     playbook=$1
     echo "start $playbook" >> "$EVENTS"
     printf '%s\\n' "$@" > "$ARGUMENTS/$playbook"
     echo "color=${ANSIBLE_FORCE_COLOR:-}" >> "$ARGUMENTS/$playbook"
-    if [[ $playbook == deploy-prepare-* ]]; then
+    # The playbooks of a step wait for one another, so run one after the other they would never all have started
+    step=$(grep -oE '^deploy-(prepare|run)-' <<< "$playbook")
+    if [[ -n $step && $playbook != deploy-run-gui.yml ]]; then
         for _ in $(seq 100); do
-            (( $(grep -c '^start deploy-prepare-' "$EVENTS") == 3 )) && break
+            (( $(grep -v '^start deploy-run-gui' "$EVENTS" | grep -c "^start $step") == HOSTS )) && break
             sleep 0.05
         done
     fi
@@ -164,7 +177,8 @@ class DeployCopy:
                    EVENTS=self.events_file,
                    ARGUMENTS=self.arguments_dir,
                    SWARM_TOKEN=SWARM_TOKEN,
-                   FAILING=self.failing_playbook)
+                   FAILING=self.failing_playbook,
+                   HOSTS='1' if len(args) > 1 else '3')
         command = ['bash', os.path.join(self.sepal, 'deploy.sh'), args[0], self.config, *args[1:]]
         if terminal:
             return run_on_terminal(command, env)

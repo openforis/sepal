@@ -1,5 +1,5 @@
-# Prepares the main host while the deployed release keeps running: deploy-run-sepal.yml recreates its containers once
-# every host is prepared.
+# Prepares the main host while the deployed release keeps running: deploy-run-sepal.yml and deploy-run-gui.yml
+# recreate its containers once every host is prepared.
 - name: Prepare Sepal instance
   hosts: all
   user: ec2-user

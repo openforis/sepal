@@ -96,16 +96,18 @@ if [ ${#ONLY_MODULES[@]} -eq 0 ]; then
 fi
 succeed_all "${pids[@]}"
 
-# Run: only containers change from here. The apps and storage hosts first, then the main host, whose gui comes last:
-# its start makes the gateway tell browsers running another gui to reload, and their reload must find every other
-# module back.
+# Run: only containers change from here, on every host at once
+pids=()
+labelled main playbook Sepal deploy-run-sepal.yml "${SUBSET_VARS[@]}" &
+pids+=($!)
 if [ ${#ONLY_MODULES[@]} -eq 0 ]; then
     SWARM_TOKEN="$(cat "$SWARM_TOKEN_FILE")"
-    pids=()
     labelled apps playbook SepalApps deploy-run-sepal-apps.yml --extra-vars "swarm_token=$SWARM_TOKEN" &
     pids+=($!)
     labelled storage playbook SepalStorage deploy-run-sepal-storage.yml --extra-vars "swarm_token=$SWARM_TOKEN" &
     pids+=($!)
-    succeed_all "${pids[@]}"
 fi
-labelled main playbook Sepal deploy-run-sepal.yml --extra-vars "version=$VERSION" "${SUBSET_VARS[@]}"
+succeed_all "${pids[@]}"
+# The gui last: its start makes the gateway tell browsers running another gui to reload, and their reload must find
+# every other module back
+labelled main playbook Sepal deploy-run-gui.yml --extra-vars "version=$VERSION" "${SUBSET_VARS[@]}"

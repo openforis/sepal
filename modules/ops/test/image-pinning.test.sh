@@ -1,7 +1,8 @@
 #!/bin/bash
 # Tests that deployments can pin every image they run by digest. An image left on its build tag changes with every
 # build, so its containers would be recreated by every deploy, changed or not. Also that only the run playbooks
-# recreate containers, the gui last: its start prompts browsers to reload. deploy_test.py covers the order of the hosts.
+# recreate containers, the gui on its own: its start prompts browsers to reload. deploy_test.py covers the order of
+# the steps.
 set -u
 REPO=$(cd "$(dirname "$0")/../../.." && pwd)
 PLAYBOOKS=$REPO/hosting-services/aws/sepal
@@ -55,21 +56,20 @@ every_module_run_by_a_playbook_has_its_digest_pinned() {
 }
 
 only_the_run_playbooks_recreate_containers_the_gui_last() {
-    local run=$PLAYBOOKS/deploy-run-sepal.yml playbook release run_modules
+    local run=$PLAYBOOKS/deploy-run-sepal.yml gui=$PLAYBOOKS/deploy-run-gui.yml playbook release run_gui
     for playbook in "$PLAYBOOKS"/deploy-prepare-*.yml; do
         grep -qE 'run-module|docker_compose' "$playbook" &&
             fail "$(basename "$playbook") must leave containers to its run playbook"
     done
-    [[ $(grep -c 'run-module' "$run") == 1 ]] ||
-        fail "deploy-run-sepal.yml must run every module in its one Run modules loop"
-    sed -n '/- name: Run modules$/,/loop:/p' "$run" |
-        grep -qE "^ *loop: .*\\+ \\(modules \\| selectattr\\('module', 'equalto', 'gui'\\) \\| list\\) *\\}\\}\"$" ||
-        fail "deploy-run-sepal.yml's Run modules loop must run the gui last"
-    release=$(grep -n -- '- name: Write the release$' "$run" | cut -d: -f1)
-    run_modules=$(grep -n -- '- name: Run modules$' "$run" | cut -d: -f1)
-    [[ -n $release && -n $run_modules ]] && (( release < run_modules )) ||
-        fail "deploy-run-sepal.yml must write the release before running the modules"
-    pass "only the run playbooks recreate containers, the gui last, after the release"
+    sed -n '/- name: Run modules$/,/loop:/p' "$run" | grep -q "rejectattr('module', 'equalto', 'gui')" ||
+        fail "deploy-run-sepal.yml's Run modules loop must leave the gui to deploy-run-gui.yml"
+    [[ $(grep -c 'run-module' "$gui") == 1 ]] && grep -qE '^ +module: gui$' "$gui" ||
+        fail "deploy-run-gui.yml must run the gui only"
+    release=$(grep -n -- '- name: Write the release$' "$gui" | cut -d: -f1)
+    run_gui=$(grep -n -- '- name: Run gui$' "$gui" | cut -d: -f1)
+    [[ -n $release && -n $run_gui ]] && (( release < run_gui )) ||
+        fail "deploy-run-gui.yml must write the release before running the gui"
+    pass "only the run playbooks recreate containers, the gui on its own, after the release"
 }
 
 deployed_modules() {

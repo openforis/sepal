@@ -1,7 +1,6 @@
-# The last step of a deploy, after the apps and storage hosts: recreates the main host's changed containers, the gui
-# after every other. The gui's start makes the gateway tell browsers running another gui to reload, and their reload
-# must find every other module back. deploy-prepare-sepal.yml has prepared the host: env file with the pinned images,
-# images pulled, compose plugin installed.
+# Recreates the main host's changed containers, but the gui's, alongside the apps and storage hosts.
+# deploy-prepare-sepal.yml has prepared the host: env file with the pinned images, images pulled, compose plugin
+# installed. deploy-run-gui.yml follows, once every host runs.
 - name: Run Sepal instance
   hosts: all
   user: ec2-user
@@ -12,8 +11,8 @@
     - deploy-modules.yml
 
   tasks:
-    # Its checks alert on containers being recreated. A subset deploy leaves monit disabled too, so a reboot doesn't
-    # start it alerting on the modules left out.
+    # Its checks alert on containers being recreated; deploy-run-gui.yml starts it again. A subset deploy leaves monit
+    # disabled too, so a reboot doesn't start it alerting on the modules left out.
     - name: Stop monit
       systemd:
         name: monit
@@ -21,33 +20,12 @@
         enabled: "{{ start_monit | default(true) | bool }}"
         masked: no
 
-    # The footer's build number and commit, which the gui serves from this folder. Not in the env file, so the gui
-    # container keeps running across deploys of an unchanged gui.
-    - name: Create the release dir
-      file:
-        path: /var/lib/sepal/release
-        state: directory
-        mode: "0755"
-
-    - name: Write the release
-      copy:
-        dest: /var/lib/sepal/release/release.json
-        content: "{{ {'buildNumber': version | string, 'gitCommit': lookup('env', 'RELEASE_COMMIT')} | to_json }}\n"
-        mode: "0644"
-
-    # The gui last, even when a subset deploy names it first
     - name: Run modules
       include_role:
         name: run-module
       vars:
         module: "{{ entry.module }}"
-      loop: "{{ (modules | rejectattr('module', 'equalto', 'gui') | list) + (modules | selectattr('module', 'equalto', 'gui') | list) }}"
+      loop: "{{ modules | rejectattr('module', 'equalto', 'gui') | list }}"
       loop_control:
         loop_var: entry
         label: "{{ entry.module }}"
-
-    - name: Start monit
-      systemd:
-        name: monit
-        state: started
-      when: start_monit | default(true) | bool
