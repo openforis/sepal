@@ -5,7 +5,7 @@ import {catchError, defer, Observable, of, switchMap, throwError} from 'rxjs'
 // Recipe storage as the recipe module answers the GUI (modules/recipe/src/routes.js, recipeRepository.js), for tests
 // that stand in for it.
 //
-// A save expecting no revision creates the recipe at revision 1, placed in the project it names; one expecting the
+// A save expecting no revision creates the recipe at revision 1, placed in the folder it names; one expecting the
 // revision stored updates it to the next, where it is placed. Either answers the revision it wrote. Any other is refused
 // as the service refuses it, changing nothing: a recipe not stored is not found (404), one of another type is a mismatch
 // (409), and one at another revision, or created already, a conflict (412) naming the revision stored.
@@ -42,16 +42,16 @@ export const recipeStorage = ({records = [], answerReads = true} = {}) => {
         )
     })
 
-    const write = ({id, projectId, type, expectedRevision}, content) => {
+    const write = ({id, folderId, type, expectedRevision}, content) => {
         const current = rows.get(id)
         const revision = current ? expectedRevision + 1 : 1
-        rows.set(id, {type, projectId: current ? current.projectId : projectId || null, revision, content: stored(content)})
+        rows.set(id, {type, folderId: current ? current.folderId : folderId || null, revision, content: stored(content)})
         return revision
     }
 
     const readBack = id => {
         const row = rows.get(id)
-        return row && {..._.cloneDeep(row.content), projectId: row.projectId, revision: row.revision}
+        return row && {..._.cloneDeep(row.content), folderId: row.folderId, revision: row.revision}
     }
 
     const load$ = id => answerReads
@@ -125,12 +125,12 @@ const describeFailure = ({request: {id, expectedRevision}, failure: {status, res
     cause && `- ${cause.message}`
 ].filter(Boolean).join(' ')
 
-const rowOf = ({projectId = null, revision = 1, ...record}) =>
-    ({type: record.type, projectId, revision, content: stored(_.omit(record, 'ui'))})
+const rowOf = ({folderId = null, revision = 1, ...record}) =>
+    ({type: record.type, folderId, revision, content: stored(_.omit(record, 'ui'))})
 
 // What the service keeps of a document: JSON, without the placement and revision storage owns.
 const stored = content =>
-    _.omit(JSON.parse(JSON.stringify(content)), ['projectId', 'revision'])
+    _.omit(JSON.parse(JSON.stringify(content)), ['folderId', 'revision'])
 
 // The document a save sends, which the service stores only as a JSON object.
 const content$ = contents => defer(() => {

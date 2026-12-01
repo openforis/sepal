@@ -1,9 +1,10 @@
+import {of, Subject} from 'rxjs'
 import {beforeEach, describe, expect, it, test, vi} from 'vitest'
 
 const dispatched = []
 
-// The state the module reads, and the listings it asks storage for.
-const session = vi.hoisted(() => ({state: {}, listings: []}))
+// The state the module reads, and what it asks storage for.
+const session = vi.hoisted(() => ({state: {}, listings: [], folderLoads: []}))
 
 vi.mock('~/store', () => ({
     select: path => selectPath(session.state, path)
@@ -11,7 +12,13 @@ vi.mock('~/store', () => ({
 
 vi.mock('~/apiRegistry', async () => {
     const {Subject} = await import('rxjs')
-    return {default: {recipe: {
+    return {default: {folder: {
+        loadAll$: () => {
+            const response = new Subject()
+            session.folderLoads.push(response)
+            return response
+        }
+    }, recipe: {
         loadAll$: () => {
             const response = new Subject()
             session.listings.push(response)
@@ -48,7 +55,10 @@ vi.mock('~/widget/tabs/tabActions', () => ({
 
 vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
 
-const {duplicateRecipe, loadRecipes$, recipePath, saveRecipe} = await import('./recipe')
+const {folderWrites} = await import('./folderWrites')
+const {
+    duplicateRecipe, loadFolders$, loadRecipes$, recipePath, saveRecipe
+} = await import('./recipe')
 
 beforeEach(() => {
     dispatched.length = 0
@@ -117,4 +127,55 @@ const newRecipe = () => ({
 
 const withLoadedRecipes = (...recipes) => ({
     process: {loadedRecipes: Object.fromEntries(recipes.map(recipe => [recipe.id, recipe]))}
+})
+
+describe('loading the folder list', () => {
+    const shownFolders = () => dispatched
+        .map(sets => sets[JSON.stringify('process.folders')])
+        .filter(Boolean)
+
+    beforeEach(() => {
+        session.folderLoads = []
+    })
+
+    it('applies a folder list only if no folder write started while it was asked for', () => {
+        loadFolders$().subscribe()
+        const write = new Subject()
+        folderWrites.track(write).subscribe()
+        write.complete()
+
+        session.folderLoads[0].next([{id: 'stale'}])
+        expect(shownFolders()).toEqual([])
+
+        session.folderLoads[1].next([{id: 'fresh'}])
+        expect(shownFolders()).toEqual([[{id: 'fresh'}]])
+    })
+
+    // Each write answers the whole list and pushes another reload, so a list already shown can wait for that one.
+    it.each([
+        ['applies the last answer to a first load', undefined, [[{id: 'third'}]]],
+        ['drops the last answer when a folder list is shown', [{id: 'shown'}], []]
+    ])('asks three times at most while folder writes keep starting, and %s', (_case, shown, applied) => {
+        session.state = {process: {folders: shown}}
+        loadFolders$().subscribe()
+
+        ;['first', 'second', 'third'].forEach((id, asked) => {
+            folderWrites.track(of(null)).subscribe()
+            session.folderLoads[asked].next([{id}])
+        })
+
+        expect(session.folderLoads).toHaveLength(3)
+        expect(shownFolders()).toEqual(applied)
+    })
+
+    it('waits for a pending folder write before asking for the folder list', () => {
+        const write = new Subject()
+        folderWrites.track(write).subscribe()
+
+        loadFolders$().subscribe()
+        expect(session.folderLoads).toHaveLength(0)
+
+        write.complete()
+        expect(session.folderLoads).toHaveLength(1)
+    })
 })

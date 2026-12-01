@@ -1,0 +1,112 @@
+/* The path never scrolls: the folders above the ones the row holds gather behind one button, and only a
+   current folder too long for the row on its own is cut with an ellipsis. The root and that button keep
+   their size. The breadcrumb takes all the width it is given, and the containment keeps the path from
+   asking for more, even of a Layout that would grow to fit its content: that width is the room the path
+   is fitted to. Without the min-widths below a flex item would not shrink below its content. */
+.breadcrumb {
+    flex-grow: 1;
+    contain: inline-size;
+}
+
+.segments {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    overflow: hidden;
+}
+
+.fixed,
+.segment {
+    display: flex;
+    align-items: center;
+}
+
+.fixed {
+    flex-shrink: 0;
+}
+
+.segment {
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+/* The segments carry the spacing around the separator in their own padding, which the hover needs
+   anyway; adding more here would set them twice as far apart as the buttons beside them.
+   The chevron is centred as a box rather than set on a text baseline: its font size is not the links',
+   so their baselines meet only at some zoom levels, and the chevron drifts a pixel at the others.
+   The glyph is drawn about a pixel in from its box's left edge but flush with its right, so the padding
+   gives it the same room on both sides. */
+.separator {
+    display: flex;
+    align-items: center;
+    padding-right: 1px;
+}
+
+/* The root's house is centred as a box for the same reason: on the text baseline it sits lower in the link's
+   button than in the current segment, and leaving the root moves it by most of a pixel. */
+.separator svg,
+.home svg {
+    display: block;
+}
+
+/* The segment buttons are padded no wider than the separator needs, over the Button's own sizing whatever
+   order the style sheets load in, and the current folder sits in the same box on the same line. Both are as
+   tall as the smallest target WCAG 2.2 asks a pointer to hit (2.5.8). */
+.breadcrumb .button,
+.current {
+    min-width: 0;
+    min-height: 24px;
+    padding: .1rem .35rem;
+}
+
+.breadcrumb .button {
+    flex-shrink: 1;
+}
+
+/* The border stands in for the one the buttons' look draws. The line is low enough to keep the box at the
+   buttons' height: a taller current name would make the row taller than it is at the root, and move the
+   house when the path changes. */
+.current {
+    display: flex;
+    align-items: center;
+    white-space: nowrap;
+    font-size: .9rem;
+    line-height: 1.2;
+    border: 1px solid transparent;
+}
+
+/* Only marks where a drop lands, for the hit test to find, and leaves the layout to the segment. */
+.dropTarget {
+    display: contents;
+}
+
+.name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* The underline sits below the line, where the name's own overflow would cut it: the padding makes room
+   for it inside the name, and the margin takes that room back out of the row. */
+.label {
+    text-decoration: underline dotted;
+    text-underline-offset: .25em;
+    padding-bottom: .35em;
+    margin-bottom: -.35em;
+}
+
+/* The read-only path keeps the case of the names, even under a heading in capitals. Without the links'
+   padding, the gap is what spaces the separators. */
+.readOnly {
+    display: flex;
+    align-items: baseline;
+    gap: .35rem;
+    min-width: 0;
+    white-space: nowrap;
+    text-transform: none;
+}

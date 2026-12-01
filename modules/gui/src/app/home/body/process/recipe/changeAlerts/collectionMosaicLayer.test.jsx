@@ -463,7 +463,7 @@ const show = async ({layerConfig, inAnotherRecipe = false, model, shown, others 
             recipes: LISTING,
             recipeListing: {checkedAt: Date.now()},
             saveStates: {},
-            projects: [],
+            folders: [],
             tabs: inAnotherRecipe ? [{id: 'host-1'}] : []
         }
     }, action) => action.reduce ? action.reduce(state) : state)

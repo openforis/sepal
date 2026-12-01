@@ -11,9 +11,10 @@ import {ModalScope} from '~/widget/panel/modalScope'
 import {Content, SectionLayout} from '~/widget/sectionLayout'
 import {closeTab} from '~/widget/tabs/tabActions'
 
-import {duplicateRecipe$, moveRecipes$, openRecipeById$, removeRecipes$} from './recipe'
+import {duplicateRecipe$, openRecipeById$} from './recipe'
 import styles from './recipeHome.module.css'
 // import {publishEvent} from '~/eventPublisher'
+import {removeItems} from './recipeList/folderActions'
 import {RecipeList} from './recipeList/recipeList'
 
 const mapStateToProps = () => ({
@@ -32,7 +33,6 @@ class _RecipeHome extends React.Component {
                             recipeId={recipeId}
                             onClick={recipeId => this.openRecipe(recipeId)}
                             onDuplicate={recipeId => this.duplicateRecipe(recipeId)}
-                            onMove={(recipeIds, projectId) => this.moveRecipes(recipeIds, projectId)}
                             onRemove={recipeIds => this.removeRecipes(recipeIds)}
                         />
                     </Content>
@@ -56,20 +56,11 @@ class _RecipeHome extends React.Component {
     }
 
     removeRecipes(recipeIdOrIds) {
-        const recipeIds = _.castArray(recipeIdOrIds)
-        const {stream} = this.props
+        const {recipes} = this.props
         // publishEvent('remove_recipe', {recipe_type: type})
-        stream('REMOVE_RECIPES',
-            removeRecipes$(recipeIds),
-            () => recipeIds.forEach(recipeId => closeTab(recipeId, 'process'))
-        )
-    }
-
-    moveRecipes(recipeIds, projectId) {
-        const {stream} = this.props
-        stream('MOVE_RECIPES',
-            moveRecipes$(recipeIds, projectId)
-        )
+        removeItems(_.castArray(recipeIdOrIds).map(id => ({
+            kind: 'recipe', id, folderId: recipes?.find(recipe => recipe.id === id)?.folderId
+        })))
     }
 
     selectRecipe(recipe) {
