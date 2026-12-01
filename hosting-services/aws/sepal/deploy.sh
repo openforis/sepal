@@ -17,6 +17,10 @@ set +a
 
 export ANSIBLE_HOST_KEY_CHECKING=False
 export ANSIBLE_CONFIG=../ansible.cfg
+# Ansible colors only a terminal, and labelled pipes the playbooks run in parallel
+if [ -t 1 ]; then
+    export ANSIBLE_FORCE_COLOR=true
+fi
 
 function playbook {  # type playbook [ansible-playbook option...] → the playbook run on the hosts of that type
     local type=$1 playbook=$2

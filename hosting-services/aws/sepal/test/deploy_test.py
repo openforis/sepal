@@ -1,4 +1,5 @@
 import os
+import pty
 import shutil
 import subprocess
 import tempfile
@@ -61,6 +62,18 @@ class DeployTest(unittest.TestCase):
         events = self.deploy.events()
         self.assertEqual([playbook for _, playbook in events if playbook.startswith('deploy-run-')], [], events)
 
+    def test_on_a_terminal_parallel_playbooks_keep_their_colors(self):
+        self.deploy.run('1234', terminal=True)
+
+        for playbook in PREPARE + RUN_APPS_AND_STORAGE:
+            self.assertIn('color=true', self.deploy.arguments(playbook), playbook)
+
+    def test_off_a_terminal_playbooks_print_no_colors(self):
+        self.deploy.run('1234')
+
+        for playbook in PREPARE + RUN_APPS_AND_STORAGE:
+            self.assertNotIn('color=true', self.deploy.arguments(playbook), playbook)
+
     def test_a_failed_host_says_the_deploy_stops_once_the_others_finish(self):
         self.deploy.failing('deploy-prepare-sepal-storage.yml')
 
@@ -101,6 +114,7 @@ ANSIBLE_PLAYBOOK = textwrap.dedent('''\
     playbook=$1
     echo "start $playbook" >> "$EVENTS"
     printf '%s\\n' "$@" > "$ARGUMENTS/$playbook"
+    echo "color=${ANSIBLE_FORCE_COLOR:-}" >> "$ARGUMENTS/$playbook"
     if [[ $playbook == deploy-prepare-* ]]; then
         for _ in $(seq 100); do
             (( $(grep -c '^start deploy-prepare-' "$EVENTS") == 3 )) && break
@@ -132,15 +146,18 @@ class DeployCopy:
     def failing(self, playbook):
         self.failing_playbook = playbook
 
-    def run(self, *args):
-        env = {name: value for name, value in os.environ.items() if name != 'AWS_COMMON'}
+    def run(self, *args, terminal=False):
+        env = {name: value for name, value in os.environ.items()
+               if name not in ['AWS_COMMON', 'ANSIBLE_FORCE_COLOR']}
         env.update(PATH=f'{self.bin}:{os.environ["PATH"]}',
                    EVENTS=self.events_file,
                    ARGUMENTS=self.arguments_dir,
                    SWARM_TOKEN=SWARM_TOKEN,
                    FAILING=self.failing_playbook)
-        return subprocess.run(['bash', os.path.join(self.sepal, 'deploy.sh'), args[0], self.config, *args[1:]],
-                              env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+        command = ['bash', os.path.join(self.sepal, 'deploy.sh'), args[0], self.config, *args[1:]]
+        if terminal:
+            return run_on_terminal(command, env)
+        return subprocess.run(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
 
     def events(self):
         with open(self.events_file) as file:
@@ -149,6 +166,24 @@ class DeployCopy:
     def arguments(self, playbook):
         with open(os.path.join(self.arguments_dir, playbook)) as file:
             return file.read()
+
+
+def run_on_terminal(command, env):
+    controller, terminal = pty.openpty()
+    process = subprocess.Popen(command, env=env, stdout=terminal, stderr=terminal)
+    os.close(terminal)
+    output = b''
+    while True:
+        try:
+            chunk = os.read(controller, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        output += chunk
+    os.close(controller)
+    process.wait(timeout=60)
+    return subprocess.CompletedProcess(command, process.returncode, output.decode())
 
 
 def deploy_copy(root):
