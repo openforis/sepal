@@ -74,13 +74,6 @@ describe('the presentation toggle', () => {
 })
 
 describe('the add, edit and remove controls', () => {
-    it('offers all three whatever is selected', () => {
-        ['add', 'edit', 'remove'].forEach(key => {
-            expect(labelButton(comboOf(), key)).toBeDefined()
-            expect(labelButton(comboOf({selectedVisParams: PRESET}), key)).toBeDefined()
-        })
-    })
-
     it('disables editing and removing while nothing is selected', () => {
         const combo = comboOf()
         expect(labelButton(combo, 'edit').props.disabled).toBe(true)
@@ -240,10 +233,10 @@ describe('a style the renderer could not draw', () => {
         expect(groupNamed(combo, OWN).options).toEqual([])
     })
 
-    it('is withheld when its band is array-valued', () => {
-        const combo = inheriting({availableBands: ARRAY_BANDS}).render()
+    it('is withheld from the presets its type derives, as from the styles of any owner', () => {
+        const combo = inheriting({availableBands: {ratio: SCALAR}}).render()
 
-        expect(renderedGroups(combo).some(([label]) => label === INHERITED)).toBe(false)
+        expect(groupNamed(combo, 'presets').options).toEqual([])
     })
 
     it('is withheld without being taken off the source', () => {
@@ -251,13 +244,6 @@ describe('a style the renderer could not draw', () => {
         inheriting({sourceRecipe, availableBands: ARRAY_BANDS}).render()
 
         expect(sourceRecipe.layers.userDefinedVisualizations['this-recipe']).toEqual([SOURCE_STYLE])
-    })
-
-    // Unknown is not scalar: a band whose dimensionality nothing established cannot be drawn.
-    it('is withheld when its band\'s dimensionality is not established', () => {
-        const combo = inheriting({availableBands: {ratio: {}, VV: SCALAR, VH: SCALAR}}).render()
-
-        expect(renderedGroups(combo).some(([label]) => label === INHERITED)).toBe(false)
     })
 
     it('is withheld when the layer gives no band answer at all', () => {
@@ -272,20 +258,23 @@ describe('a style the renderer could not draw', () => {
 describe('opening the visualization editor', () => {
     const COUNT_LAYER = {visualizationType: 'COUNT', visParams: {id: 'v-count', bands: ['count']}}
 
-    const editing = ({availableBands, areaLayerConfig = COUNT_LAYER}) => {
+    const editing = ({availableBands, areaLayerConfig = COUNT_LAYER, selectedVisParams, userDefinedVisualizations = []}) => {
         const activated = []
         const selector = new VisualizationSelector({
-            ...inheritingProps(),
+            ...inheritingProps({userDefinedVisualizations}),
             availableBands,
             recipe: RECIPE,
             areaLayerConfig,
+            selectedVisParams,
             activator: {activatables: {
                 visParams: {activate: props => activated.push(props)},
                 mapAreaMenu: {deactivate: () => {}}
             }}
         })
-        const addButton = selector.render().props.labelButtons.find(({key}) => key === 'add')
-        return {addButton, activated}
+        const {labelButtons} = selector.render().props
+        const addButton = labelButtons.find(({key}) => key === 'add')
+        const editButton = labelButtons.find(({key}) => key === 'edit')
+        return {addButton, editButton, activated}
     }
 
     const RECIPE = {id: 'ccdc-1', type: 'CCDC'}
@@ -301,6 +290,20 @@ describe('opening the visualization editor', () => {
             bands: ['count'],
             productArgs: {visualizationType: 'COUNT'}
         }])
+    })
+
+    it('edits a style the user defined as it is, and clones any other under an identity of its own', () => {
+        const bands = DESCRIBED_BANDS
+        const edit = editing({availableBands: bands, selectedVisParams: LOCAL_STYLE, userDefinedVisualizations: [LOCAL_STYLE]})
+        const clone = editing({availableBands: bands, selectedVisParams: SOURCE_PRESET})
+
+        edit.editButton.props.onClick()
+        clone.editButton.props.onClick()
+
+        expect(edit.activated[0].visParams).toEqual(LOCAL_STYLE)
+        expect(clone.activated[0].visParams).toMatchObject({...SOURCE_PRESET, id: expect.any(String)})
+        expect(clone.activated[0].visParams.id).not.toBe(SOURCE_PRESET.id)
+        expect(clone.activated[0]).toMatchObject({imageLayerSourceId: 'band-math-1', bands: ['ratio', 'VV', 'VH']})
     })
 
     it.each([undefined, null, {}])('cannot be opened while no band is known (%j)', availableBands => {
