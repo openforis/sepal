@@ -24,6 +24,13 @@ services:
       BACKUP_CRON_EXP: "0 0 * * *"
     networks:
       - sepal
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 $$(cat /run/crond.pid)"]
+      start_period: 60s
+      start_interval: 1s
+      interval: 20s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped
     platform: linux/amd64 # Required for macOS builds
 
