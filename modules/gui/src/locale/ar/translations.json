@@ -335,6 +335,7 @@
   "footer": {
     "buildNumber": "",
     "gitCommit": "",
+    "sourceCode": "",
     "version": ""
   },
   "format": {

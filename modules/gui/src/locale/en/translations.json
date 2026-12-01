@@ -382,6 +382,7 @@
   "footer": {
     "buildNumber": "Build number",
     "gitCommit": "Git commit",
+    "sourceCode": "Source code",
     "version": "Version"
   },
   "format": {

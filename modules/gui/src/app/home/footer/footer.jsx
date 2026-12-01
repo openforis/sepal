@@ -7,6 +7,7 @@ import {Button} from '~/widget/button'
 import {ButtonGroup} from '~/widget/buttonGroup'
 import {CopyButton} from '~/widget/copyButton'
 import {Layout} from '~/widget/layout'
+import {isMobile} from '~/widget/userAgent'
 import {WebSocketConnectionIndicator} from '~/widget/webSocketIndicator'
 
 import {MessagesButton} from '../messages/messages'
@@ -14,6 +15,8 @@ import {UsageButton} from '../user/usage'
 import {UserDetailsButton} from '../user/userDetails'
 import styles from './footer.module.css'
 import {jenkinsBuildUrl, release$} from './release'
+
+const REPOSITORY_URL = 'https://github.com/openforis/sepal'
 
 export const Footer = ({className}) => {
     return (
@@ -39,7 +42,6 @@ export const Footer = ({className}) => {
 Footer.propTypes = {}
 
 const Title = () => {
-    const wikiURL = 'https://github.com/openforis/sepal'
     const {buildNumber, gitCommit} = useRelease()
     const gitShortCommit = gitCommit && `${gitCommit.substring(0, 10)}...`
     const version = guiVersion()
@@ -72,7 +74,7 @@ const Title = () => {
                     <Button
                         chromeless
                         shape='pill'
-                        linkUrl={`https://github.com/openforis/sepal/tree/${gitCommit}`}
+                        linkUrl={`${REPOSITORY_URL}/tree/${gitCommit}`}
                         linkTarget='github'
                         disabled={!gitCommit}
                         label={gitShortCommit || '?'}
@@ -99,6 +101,19 @@ const Title = () => {
                     />
                 </ButtonGroup>
             </Layout>
+            <Layout type='horizontal-nowrap'>
+                <div>{msg('footer.sourceCode')}</div>
+                <Button
+                    chromeless
+                    look='apply'
+                    shape='pill'
+                    icon='github'
+                    iconType='brands'
+                    linkUrl={REPOSITORY_URL}
+                    linkTarget='github'
+                    label='GitHub'
+                />
+            </Layout>
         </Layout>
 
     return (
@@ -107,8 +122,8 @@ const Title = () => {
             look='transparent'
             air='less'
             additionalClassName={styles.title}
-            linkUrl={wikiURL}
-            linkTarget='sepal-wiki'
+            linkUrl={isMobile() ? undefined : REPOSITORY_URL}
+            linkTarget='github'
             label='SEPAL'
             tooltip={tooltip}/>
     )
