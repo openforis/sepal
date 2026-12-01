@@ -130,21 +130,29 @@ class _CrudItem extends React.Component {
     }
 
     renderDescription() {
-        const {description, highlightDescription, descriptionClassName} = this.props
-        return description
+        const {description, highlightDescription, descriptionClassName, descriptionTooltip} = this.props
+        if (!description) {
+            return null
+        }
+        const descriptionElement = (
+            <div className={[styles.description, descriptionTooltip ? styles.tooltipped : null, descriptionClassName].join(' ')}>
+                {this.renderHighlight(description, highlightDescription)}
+            </div>
+        )
+        return descriptionTooltip
             ? (
-                <div className={[styles.description, descriptionClassName].join(' ')}>
-                    {this.renderHighlight(description, highlightDescription)}
-                </div>
+                <CutTextTooltip msg={descriptionTooltip}>
+                    {descriptionElement}
+                </CutTextTooltip>
             )
-            : null
+            : descriptionElement
     }
 
     renderInfo() {
-        const {title, description} = this.props
+        const {title, description, lines, singleLine} = this.props
         return title || description
             ? (
-                <div className={styles.info}>
+                <div className={[styles.info, singleLine ? styles.nowrap : null].join(' ')} style={{'--lines': lines}}>
                     {this.renderTitle()}
                     {this.renderDescription()}
                 </div>
@@ -329,6 +337,25 @@ class _CrudItem extends React.Component {
     }
 }
 
+// The tooltip asks to open only after the pointer has rested on the text, so the text is known by then.
+const CutTextTooltip = ({msg, children}) => {
+    const element = React.useRef(null)
+    const [visible, setVisible] = React.useState(false)
+    return (
+        <Tooltip
+            msg={msg}
+            placement='bottom'
+            allowFullWidth
+            visible={visible}
+            onVisibleChange={show => setVisible(show && isCut(element.current))}>
+            {React.cloneElement(children, {onMouseEnter: event => element.current = event.currentTarget})}
+        </Tooltip>
+    )
+}
+
+const isCut = element =>
+    !!element && (element.scrollWidth > element.clientWidth || element.scrollHeight > element.clientHeight)
+
 export const CrudItem = compose(
     _CrudItem,
     asFunctionalComponent({
@@ -349,6 +376,8 @@ CrudItem.propTypes = {
     copyValue: PropTypes.string,
     description: PropTypes.any,
     descriptionClassName: PropTypes.string,
+    // The whole description, shown while the row cuts it.
+    descriptionTooltip: PropTypes.any,
     // Fades the title, description and image; the buttons keep their own state.
     dimmed: PropTypes.any,
     duplicateDisabled: PropTypes.any,
@@ -372,6 +401,7 @@ CrudItem.propTypes = {
     infoDisabled: PropTypes.any,
     infoTooltip: PropTypes.any,
     inlineComponents: PropTypes.any,
+    lines: PropTypes.number,
     metadata: PropTypes.any,
     removeContent: PropTypes.any,
     removeConfirmationLabel: PropTypes.string,
@@ -383,6 +413,7 @@ CrudItem.propTypes = {
     selectDisabled: PropTypes.any,
     selected: PropTypes.any,
     selectTooltip: PropTypes.any,
+    singleLine: PropTypes.any,
     timestamp: PropTypes.any,
     title: PropTypes.oneOfType([PropTypes.string, PropTypes.element]),
     titleClassName: PropTypes.string,
