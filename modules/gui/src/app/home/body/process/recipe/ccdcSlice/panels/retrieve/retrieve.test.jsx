@@ -35,7 +35,10 @@ vi.mock('~/app/home/body/process/recipeFormPanel', () => ({
     recipeFormPanel: () => Component => Component
 }))
 
-vi.mock('~/app/home/body/process/recipeList/projects', () => ({updateProject: () => {}}))
+const remembered = vi.hoisted(() => [])
+vi.mock('~/app/home/body/process/recipeList/folderActions', () => ({
+    rememberFolderDefaults: (folderId, defaults) => remembered.push({folderId, defaults})
+}))
 vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({getRecipeType: () => ({getPreSetVisualizations: () => []})}))
 
 const {sliceOutputBands} = await import('#sepal/recipe/type/ccdcSlice')
@@ -132,10 +135,34 @@ describe('an open panel whose source became unreachable', () => {
     })
 })
 
+describe('a submitted retrieve', () => {
+    it('remembers the destination as the folder\'s defaults', () => {
+        const folder = {id: 'folder-1', name: 'Kenya', defaultWorkspaceFolder: 'kept/workspace'}
+        const instance = panel(describedRead(), {baseBands: ['ndvi'], bandTypes: ['value']}, {folder})
+
+        instance.retrieve(selecting({baseBands: ['ndvi'], bandTypes: ['value'], segmentBands: []}))
+
+        expect(remembered).toEqual([{
+            folderId: folder.id,
+            defaults: {defaultAssetFolder: 'users/x', defaultWorkspaceFolder: 'kept/workspace'}
+        }])
+    })
+
+    it('is submitted without remembering a destination while the folder list has not loaded', () => {
+        const folder = {id: 'folder-1', name: 'Kenya'}
+        const instance = panel(describedRead(), {baseBands: ['ndvi'], bandTypes: ['value']}, {folder, foldersLoaded: false})
+
+        instance.retrieve(selecting({baseBands: ['ndvi'], bandTypes: ['value'], segmentBands: []}))
+
+        expect(submitted).toHaveLength(1)
+        expect(remembered).toEqual([])
+    })
+})
+
 const SLICE = {
     id: 'slice-1',
     type: 'CCDC_SLICE',
-    projectId: null,
+    folderId: null,
     model: {
         source: {type: 'RECIPE_REF', id: 'ccdc-1'},
         date: {dateType: 'SINGLE', date: '2020-06-01'},
@@ -190,8 +217,9 @@ const selecting = selection => ({
     ...selection
 })
 
-const panel = (read, {baseBands = [], bandTypes = [], segmentBands = []} = {}) => {
+const panel = (read, {baseBands = [], bandTypes = [], segmentBands = []} = {}, {folder, foldersLoaded = true} = {}) => {
     submitted.length = 0
+    remembered.length = 0
     notified.length = 0
     const selectionInput = (field, value) => ({value, set: selected => instance.changes[field] = selected})
     const inputs = {
@@ -201,11 +229,11 @@ const panel = (read, {baseBands = [], bandTypes = [], segmentBands = []} = {}) =
         scale: {value: 30, set: () => {}}, destination: {value: 'GEE'}, assetType: {value: 'Image'}
     }
     const instance = new Retrieve({
-        projectId: null,
+        folderId: folder?.id ?? null,
         retrieveOutput: read,
         readRetrieveOutput: () => read,
         inputs,
-        projects: [],
+        folders: foldersLoaded ? (folder ? [folder] : []) : undefined,
         form: {isInvalid: () => false}
     })
     instance.setState = state => Object.assign(instance.state, state)
