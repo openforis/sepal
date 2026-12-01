@@ -24,6 +24,7 @@ vi.mock('~/app/home/body/process/recipe/retrieve/withRetrieveOutput', () => ({
         <Component {...props} retrieveOutput={capture.read} readRetrieveOutput={() => capture.read}/>
 }))
 vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
+vi.mock('~/widget/userAgent', () => ({isMobile: () => false}))
 
 vi.mock('~/app/home/body/process/recipeFormPanel', () => ({
     RecipeFormPanel: ({children, accepts, onApply}) => {
