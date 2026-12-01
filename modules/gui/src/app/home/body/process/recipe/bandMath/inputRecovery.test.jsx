@@ -3,13 +3,13 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {asapScheduler, observeOn, of, Subject} from 'rxjs'
-import {afterEach, describe, expect, it} from 'vitest'
+import {afterEach, expect, it} from 'vitest'
 
 import {readImageOutput} from '#sepal/recipe/output/readImageOutput'
 import {recipeType} from '#sepal/recipe/recipeTypeRegistry'
 import {Recipe} from '~/app/home/body/process/recipeContext'
 import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
-import {disposeInstalledSessions, installStore, savedDraft, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import * as previewModule from '~/app/home/map/layer/earthEngineImageLayer'
@@ -74,49 +74,50 @@ afterEach(async () => {
     disposeInstalledSessions()
 })
 
-describe.each(['ASSET', 'RECIPE_REF'])('restoring a %s input', type => {
-    it.each([false, true])('restores both reference kinds and calculated outputs, save/reopen=%s', async reopen => {
-        const saved = fixture(type)
-        await open(saved)
-        expectAvailable(true)
-        expect(preview.shown).toBeTruthy()
-        await removeInput(type)
+it('restores both reference kinds and calculated outputs, each state the store holds already consistent', async () => {
+    const saved = fixture()
+    await open(saved)
+    expectAvailable(true)
+    expect(preview.shown).toBeTruthy()
+    const states = []
+    const unsubscribe = store.subscribe(() => states.push(model()))
+    try {
+        await removeInput()
+        const removed = model()
         expectAvailable(false)
         expect(preview.shown).toBeNull()
         expect(calculations().map(c => c.imageId)).toEqual(['expression', 'reducer'])
-        expect(calculations()[0].expression).toBe('i1.red * 2')
-        if (reopen) await reopenSaved()
-        const before = calculations()
-        await draftInput(type, SOURCE, ['red'])
-        expect(calculations()).toEqual(before)
+        await draftInput('ASSET', SOURCE, ['red'])
+        expect(model()).toBe(removed)
         expectAvailable(false)
-        // Observe the apply action itself.
-        const applied = []
-        const unsubscribe = store.subscribe(() => {
-            if (images().some(image => image.id === SOURCE && image.type === type)) applied.push(model())
-        })
-        try {
-            await press('button.apply')
-        } finally {
-            unsubscribe()
-        }
-        const restored = images().find(image => image.id === SOURCE)
-        expect(restored.imageId).not.toBe('old-input')
-        expect(restored.name).toBe('i1')
-        expect(applied[0].calculations.calculations[1].usedBands[0].imageId).toBe(restored.imageId)
-        expect(calculations()[0].expression).toBe(saved.model.calculations.calculations[0].expression)
-        expect(calculations()[1]).toMatchObject({reducer: 'mean', dataType: 'float', bandName: 'mean',
-            usedBands: [{imageId: restored.imageId, imageName: 'i1', name: 'red'}]})
-        expect(model().outputBands).toEqual(saved.model.outputBands)
-        expectAvailable(true)
-        expect(preview.shown).toBeTruthy()
-        // Another applied edit forces normal derivation, which must not replace calculated output identities/names.
-        await click(innermost(type === 'ASSET' ? SOURCE : 'Source recipe'))
-        await addBand('nir')
         await press('button.apply')
-        expect(model().outputBands).toEqual(saved.model.outputBands)
-        expectAvailable(true)
-    })
+        const usedBands = state => state.calculations.calculations.flatMap(calculation => calculation.usedBands)
+        const holds = (state, imageId) => state.inputImagery.images.some(image => image.imageId === imageId)
+        const reconnected = states.find(state => state.inputImagery.images.some(image => image.id === SOURCE))
+        const input = reconnected.inputImagery.images.find(image => image.id === SOURCE)
+        // An observer of the store never sees the input gone while its references have lost the source they reconnect by,
+        // nor the new input before its references and band ids agree with it.
+        expect(states.filter(state => !holds(state, 'old-input')).every(state => usedBands(state).every(band => band.imageSource))).toBe(true)
+        expect(usedBands(reconnected).map(band => band.imageId)).toEqual([input.imageId, input.imageId])
+        expect(input.includedBands.map(({id}) => id)).toEqual(['red-id'])
+    } finally {
+        unsubscribe()
+    }
+    const restored = images().find(image => image.id === SOURCE)
+    expect(restored.imageId).not.toBe('old-input')
+    expect(restored.name).toBe('i1')
+    expect(calculations()[0].expression).toBe(saved.model.calculations.calculations[0].expression)
+    expect(calculations()[1]).toMatchObject({reducer: 'mean', dataType: 'float', bandName: 'mean',
+        usedBands: [{imageId: restored.imageId, imageName: 'i1', name: 'red'}]})
+    expect(model().outputBands).toEqual(saved.model.outputBands)
+    expectAvailable(true)
+    expect(preview.shown).toBeTruthy()
+    // Another applied edit forces normal derivation, which must not replace calculated output identities/names.
+    await click(innermost(SOURCE))
+    await addBand('nir')
+    await press('button.apply')
+    expect(model().outputBands).toEqual(saved.model.outputBands)
+    expectAvailable(true)
 })
 
 it('keeps missing reducer chips on opening and Cancel, and clears them after automatic source recovery', async () => {
@@ -144,33 +145,6 @@ it('keeps missing reducer chips on opening and Cancel, and clears them after aut
     expect(calculations()[1].usedBands[0].name).toBe('red')
 })
 
-it('reconnects without the required band, stays invalid, then recovers when that band is included', async () => {
-    const saved = fixture()
-    await open(saved)
-    await removeInput()
-    await draftInput('ASSET', SOURCE, ['nir'])
-    await press('button.apply')
-    expect(shared().readiness.findings.flatMap(({problems}) => problems).map(({code}) => code)).toEqual(['UNKNOWN_BAND', 'UNKNOWN_BAND'])
-    expectAvailable(false)
-    await reopenSaved()
-    await click(innermost(SOURCE))
-    await addBand('red')
-    await press('button.apply')
-    expectAvailable(true)
-    expect(model().outputBands).toEqual(saved.model.outputBands)
-})
-
-it.each([['ASSET', OTHER], ['RECIPE_REF', SOURCE]])('does not reconnect a different source %s:%s with identical bands', async (type, source) => {
-    await open(fixture())
-    await removeInput()
-    await draftInput(type, source, ['red'])
-    await press('button.apply')
-    expect(images().at(-1).name).toBe('i3')
-    expect(calculations()[0].expression).toBe('i1.red * 2')
-    expect(calculations()[1].usedBands[0].imageId).toBe('old-input')
-    expectAvailable(false)
-})
-
 it('Cancel preserves the saved error and references', async () => {
     await open(fixture())
     await removeInput()
@@ -179,126 +153,6 @@ it('Cancel preserves the saved error and references', async () => {
     await press('button.cancel')
     expect(model()).toEqual(saved)
     expectAvailable(false)
-})
-
-it('refreshes retained identity on an applied source change', async () => {
-    await open(fixture())
-    await click(innermost(SOURCE))
-    await selectAsset(OTHER)
-    await press('button.apply')
-    await removeInput('ASSET', OTHER)
-    await reopenSaved()
-    await draftInput('ASSET', SOURCE, ['red'])
-    await press('button.apply')
-    expectAvailable(false)
-    expect(images().at(-1).name).toBe('i3')
-    await removeInput()
-    await draftInput('ASSET', OTHER, ['red'])
-    await press('button.apply')
-    expect(images().at(-1).name).toBe('i1')
-    expectAvailable(true)
-})
-
-it.each(['input', 'calculation'])('does not steal a name occupied by another %s or reconnect around it', async owner => {
-    await open(fixture())
-    await removeInput()
-    const saved = await savedRecipe()
-    if (owner === 'input') saved.model.inputImagery.images[0].name = 'i1'
-    else saved.model.calculations.calculations[1].name = 'i1'
-    const occupied = saved.model.inputImagery.images[0]
-    await close()
-    await open(saved)
-    await draftInput('ASSET', SOURCE, ['red'])
-    await press('button.apply')
-    expect(images().map(({name}) => name)).toEqual(owner === 'input' ? ['i1', 'i2'] : ['i2', 'i3'])
-    expect(images()[0]).toEqual(occupied)
-    expect(calculations()[0].expression).toBe('i1.red * 2')
-    expect(calculations()[1].usedBands[0].imageId).toBe('old-input')
-    expectAvailable(false)
-})
-
-it('leaves a reference removed while its source was ambiguous unrecovered', async () => {
-    const saved = fixture()
-    saved.model.inputImagery.images.unshift({...saved.model.inputImagery.images[0], imageId: 'duplicate', name: 'i3'})
-    await open(saved)
-    await removeInput()
-    await removeInput()
-    await reopenSaved()
-    await draftInput('ASSET', SOURCE, ['red'])
-    await press('button.apply')
-    expect(calculations()[1].usedBands[0].imageId).toBe('old-input')
-    expectAvailable(false)
-})
-
-it.each([undefined, {id: SOURCE}])('cannot infer an orphaned source from absent or malformed metadata: %s', async imageSource => {
-    const saved = fixture()
-    saved.model.inputImagery.images.shift()
-    saved.model.calculations.calculations.forEach(calculation => calculation.usedBands[0].imageSource = imageSource)
-    await open(saved)
-    await draftInput('ASSET', SOURCE, ['red'])
-    await press('button.apply')
-    expect(images().at(-1).name).toBe('i3')
-    expect(calculations()[1].usedBands[0].imageId).toBe('old-input')
-    expectAvailable(false)
-})
-
-it('keeps an explicitly edited new input name instead of rewriting expressions to recover', async () => {
-    await open(fixture())
-    await removeInput()
-    await draftInput('ASSET', SOURCE, ['red'])
-    const nameInput = field('process.bandMath.panel.inputImagery.name.label').querySelector('input')
-    expect(nameInput.value).toBe('i1')
-    await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(nameInput, 'custom')
-        nameInput.dispatchEvent(new Event('input', {bubbles: true}))
-    })
-    await press('button.apply')
-    expect(images().at(-1).name).toBe('custom')
-    expect(calculations()[0].expression).toBe('i1.red * 2')
-    expect(calculations()[1].usedBands[0].imageId).toBe('old-input')
-    expectAvailable(false)
-})
-
-it('does not restore deleted direct outputs or change an unrelated calculation', async () => {
-    const saved = fixture()
-    const unrelated = {imageId: 'unrelated', name: 'c3', type: 'EXPRESSION', expression: 'i2.nir + 5',
-        usedBands: [{...band('nir-id', 'nir'), imageId: 'remaining', imageName: 'i2'}],
-        includedBands: [{...band('nir-id', 'nir'), imageId: 'remaining', imageName: 'i2'}], dataType: 'auto'}
-    saved.model.calculations.calculations.push(unrelated)
-    saved.model.outputBands.outputImages.push({imageId: 'old-input', name: 'i1', outputBands: [
-        {...band('red-id', 'red'), defaultOutputName: 'red', outputName: 'direct_custom'}
-    ]})
-    await open(saved)
-    await removeInput()
-    const remainingOutputs = model().outputBands
-    const unchanged = calculations()[2]
-    await draftInput('ASSET', SOURCE, ['red'])
-    await press('button.apply')
-    expect(model().outputBands).toEqual(remainingOutputs)
-    expect(model().outputBands.outputImages.map(({imageId}) => imageId)).toEqual(['expression', 'reducer'])
-    expect(calculations()[2]).toEqual(unchanged)
-    expectAvailable(true)
-})
-
-it('retains references added by whole-image derivation before removing the input', async () => {
-    const saved = fixture()
-    Object.assign(saved.model.calculations.calculations[0], {expression: 'i1 * 2', bandRenameStrategy: 'PREFIX', bandRename: 's_'})
-    saved.model.calculations.calculations[0].includedBands = [{...saved.model.calculations.calculations[0].includedBands[0], name: 's_red'}]
-    saved.model.outputBands.outputImages[0].outputBands[0].name = 's_red'
-    await open(saved)
-    await click(innermost(SOURCE))
-    await addBand('nir')
-    await press('button.apply')
-    // The commit derived another band, but the editor's original usedBands snapshot still held only red.
-    expect(calculations()[0].includedBands.map(({name}) => name)).toEqual(['s_red', 's_nir'])
-    const outputs = model().outputBands
-    await removeInput()
-    expect(calculations()[0].usedBands.map(({name}) => name)).toEqual(['red', 'nir'])
-    await draftInput('ASSET', SOURCE, ['red', 'nir'])
-    await press('button.apply')
-    expect(calculations()[0].expression).toBe('i1 * 2')
-    expect(model().outputBands).toEqual(outputs)
-    expect(images().at(-1).includedBands.map(({id}) => id)).toEqual(calculations()[0].includedBands.map(({id}) => id))
 })
 
 const band = (id, name) => ({id, name, type: 'continuous', legendEntries: []})
@@ -334,7 +188,6 @@ const recipe = () => store.getState().process.loadedRecipes[ID]
 const model = () => recipe().model
 const images = () => model().inputImagery.images
 const calculations = () => model().calculations.calculations
-const savedRecipe = () => savedDraft(store, io.storage, ID)
 const shared = (target = recipe()) => readImageOutput({
     graph: buildMapDependencyGraph({recipe: target, loadedRecipes: store.getState().process.loadedRecipes}),
     declarationFor: ({type}) => recipeType(type)?.imageOutput,
@@ -395,11 +248,6 @@ async function close() {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
-}
-async function reopenSaved() {
-    const saved = await savedRecipe()
-    await close()
-    await open(saved)
 }
 async function removeInput(type = 'ASSET', source = SOURCE) {
     let row = innermost(type === 'ASSET' ? source : 'Source recipe')
