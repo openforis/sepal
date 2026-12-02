@@ -10,6 +10,7 @@ source $CONFIG_HOME/env
 set +a
 
 cd "$( dirname "${BASH_SOURCE[0]}" )"
+export SEPAL_PHASE=provision
 source common.sh
 trap 'report_time $? "Built the worker AMI" "Worker AMI build failed"' EXIT
 

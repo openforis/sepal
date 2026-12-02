@@ -7,6 +7,7 @@ export CONFIG_HOME=$2
 ONLY_MODULES=("${@:3}")
 export PRIVATE_KEY=$CONFIG_HOME/certificates/aws.pem
 cd "$( dirname "${BASH_SOURCE[0]}" )"
+export SEPAL_PHASE=deploy
 source common.sh
 export AWS_COMMON=$(realpath -m "${AWS_COMMON:-$CONFIG_HOME/../aws-common}")
 
@@ -68,7 +69,7 @@ if [ ${#ONLY_MODULES[@]} -eq 0 ]; then
     jobs+=("$(job apps playbook SepalApps deploy-prepare-sepal-apps.yml --extra-vars "$DEPLOY_VARS")")
     jobs+=("$(job storage playbook SepalStorage deploy-prepare-sepal-storage.yml --extra-vars "$DEPLOY_VARS")")
 fi
-in_parallel "${jobs[@]}"
+SEPAL_PHASE=deploy/prepare in_parallel "${jobs[@]}"
 
 # Run: only containers change from here, on every host at once
 jobs=("$(job main playbook Sepal deploy-run-sepal.yml "${SUBSET_VARS[@]}")")
@@ -77,7 +78,7 @@ if [ ${#ONLY_MODULES[@]} -eq 0 ]; then
     jobs+=("$(job apps playbook SepalApps deploy-run-sepal-apps.yml --extra-vars "swarm_token=$SWARM_TOKEN")")
     jobs+=("$(job storage playbook SepalStorage deploy-run-sepal-storage.yml --extra-vars "swarm_token=$SWARM_TOKEN")")
 fi
-in_parallel "${jobs[@]}"
+SEPAL_PHASE=deploy/run in_parallel "${jobs[@]}"
 # The gui last: its start makes the gateway tell browsers running another gui to reload, and their reload must find
 # every other module back
-labelled main playbook Sepal deploy-run-gui.yml --extra-vars "version=$VERSION" "${SUBSET_VARS[@]}"
+SEPAL_PHASE=deploy/run labelled main playbook Sepal deploy-run-gui.yml --extra-vars "version=$VERSION" "${SUBSET_VARS[@]}"

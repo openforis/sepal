@@ -152,13 +152,24 @@ class DeployTest(unittest.TestCase):
                      '[main] ran deploy-run-gui.yml']:
             self.assertIn(line, [untimed(output) for output in result.stdout.splitlines()])
 
-    def test_each_output_line_starts_with_its_time(self):
+    def test_each_output_line_starts_with_its_time_and_the_deploy_phase(self):
         result = self.deploy.run('1234')
 
         lines = result.stdout.splitlines()
         self.assertTrue(lines)
         for line in lines:
-            self.assertRegex(line, TIMESTAMP)
+            self.assertRegex(line, STAMP)
+
+    def test_the_prepare_and_run_steps_name_their_phase(self):
+        result = self.deploy.run('1234')
+
+        lines = [TIMESTAMP.sub('', line) for line in result.stdout.splitlines()]
+        for line in ['[deploy] [main] ran amazon-linux-release.yml',
+                     '[deploy/prepare] [apps] ran deploy-prepare-sepal-apps.yml',
+                     '[deploy/run] [storage] ran deploy-run-sepal-storage.yml',
+                     '[deploy/run] [main] ran deploy-run-gui.yml']:
+            self.assertIn(line, lines)
+        self.assertRegex(lines[-1], r'^\[deploy\] Deployed in ')
 
     def test_a_deploy_ends_with_its_total_time(self):
         result = self.deploy.run('1234')
@@ -192,12 +203,12 @@ class DeployTest(unittest.TestCase):
 
         self.assertRegex(result.stdout.splitlines()[-1], r'\x1b\[31mDeploy failed after \d+m\d\ds\x1b\[0m$')
 
-    def test_the_failure_of_a_host_starts_with_its_time(self):
+    def test_the_failure_of_a_host_starts_with_its_time_and_phase(self):
         self.deploy.failing('deploy-prepare-sepal-storage.yml')
 
         result = self.deploy.run('1234')
 
-        self.assertRegex(result.stdout, TIMESTAMP.pattern.replace('^', '(?m)^') + r'\[storage\] Failed:')
+        self.assertRegex(result.stdout, TIMESTAMP.pattern.replace('^', '(?m)^') + r'\[deploy/prepare\] \[storage\] Failed:')
 
     def test_a_host_behind_the_amazon_linux_release_prepares_nothing(self):
         self.deploy.failing('amazon-linux-release.yml')
@@ -211,10 +222,11 @@ class DeployTest(unittest.TestCase):
 
 SWARM_TOKEN = 'SWMTKN-1-test'
 TIMESTAMP = re.compile(r'^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ')
+STAMP = re.compile(TIMESTAMP.pattern + r'\[deploy(/prepare|/run)?\] ')
 
 
 def untimed(line):
-    return TIMESTAMP.sub('', line)
+    return STAMP.sub('', line)
 
 
 ANSIBLE_PLAYBOOK = textwrap.dedent('''\

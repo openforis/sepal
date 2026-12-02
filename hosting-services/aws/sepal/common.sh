@@ -1,6 +1,7 @@
 # shellcheck shell=bash
-# Sourced by the deploy and provision scripts: each line they print starts with its time, and in_parallel runs
-# commands at once
+# Sourced by the deploy and provision scripts: each line they print starts with its time and [phase], the phase the
+# script exports as SEPAL_PHASE (deploy, provision) or sets for a step (deploy/prepare), and in_parallel runs commands
+# at once
 
 COMMON_SH=$(realpath "${BASH_SOURCE[0]}")
 
@@ -64,8 +65,8 @@ function log {  # message → the message, prefixed with the time
     echo "$1" | timed
 }
 
-function timed {  # [prefix] → each line of the input, prefixed with the time and the prefix, as it comes
-    local prefix=${1:-} line
+function timed {  # [prefix] → each line of the input, prefixed with the time, the phase and the prefix, as it comes
+    local prefix=${SEPAL_PHASE:+[$SEPAL_PHASE] }${1:-} line
     # Outlives Ctrl-C, to print what the interrupted command says until it ends
     trap '' INT
     if [[ ${SEPAL_TIMED:-} == true ]]; then
