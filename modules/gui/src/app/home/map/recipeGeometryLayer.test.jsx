@@ -1,7 +1,14 @@
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Observable, Subject} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest'
+
+import {stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {Notifications} from '~/widget/notifications'
+import {TabContext} from '~/widget/tabs/tabContext'
+
+import {AoiLayer} from './aoiLayer'
 
 // The outline a recipe without an area of interest of its own shows, through the real AOI layer, recipe geometry layer,
 // Earth Engine table layer and its failure notification, on a map that adds and removes layers as SepalMap does. Earth
@@ -9,29 +16,33 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 // none, is an internal error. A trained Classification's last input removed takes its outline away, requesting nothing
 // and notifying nothing; an input added back shows it again.
 
-const requests = vi.hoisted(() => [])
-vi.mock('~/apiRegistry', () => ({
-    default: {
-        gee: {
-            recipeGeometry$: ({recipe}) => new Observable(subscriber => {
-                const request = {recipe, cancelled: false}
-                requests.push(request)
-                if (!recipe.model.inputImagery?.images?.length) {
-                    subscriber.error(Object.assign(new Error('Internal error'), {status: 500}))
-                }
-                return () => request.cancelled = true
-            })
-        }
+const requests = []
+stubPanelApi(() => ({
+    gee: {
+        recipeGeometry$: ({recipe}) => new Observable(subscriber => {
+            const request = {recipe, cancelled: false}
+            requests.push(request)
+            if (!recipe.model.inputImagery?.images?.length) {
+                subscriber.error(Object.assign(new Error('Internal error'), {status: 500}))
+            }
+            return () => request.cancelled = true
+        })
     }
 }))
-const notifications = vi.hoisted(() => ({errors: []}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: notification => notifications.errors.push(notification)}}))
-vi.mock('~/translate', () => ({msg: key => key}))
+const notifications = {errors: []}
+stubPanelFunctions(Notifications, {error: notification => notifications.errors.push(notification)})
+stubMessages(key => key)
 
-const {TabContext} = await import('~/widget/tabs/tabContext')
-const {AoiLayer} = await import('./aoiLayer')
+let actEnvironment
 
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
+beforeAll(() => {
+    actEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true
+})
+
+afterAll(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = actEnvironment
+})
 
 let root, container
 

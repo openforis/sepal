@@ -1,8 +1,6 @@
-import {act} from 'react'
-import {createRoot} from 'react-dom/client'
 import {expect, it, vi} from 'vitest'
 
-import {setLanguage, TranslationProvider} from '~/translate'
+import {useEnglishCatalog} from '~/scopedCatalog.test.fixtures'
 
 import {bandPresentation, mapProducts} from '../ccdc/bands'
 import {bandPresentation as classificationBandPresentation} from '../classification/bands'
@@ -12,6 +10,8 @@ import {readRetrieveOutput} from '../retrieve/retrieveOutput'
 import {buildMapDependencyGraph} from './mapDependencyGraph'
 import {displayTypes, IMAGE_OUTPUT, layerProduct, outputLoading, readPhysicalOutputOf, readRecipeOutput} from './recipeOutput'
 import {renderableVisualizations} from './visualizationMatching'
+
+useEnglishCatalog()
 
 it('assesses Classification without labels and decorates the same session and retained bands', () => {
     const present = vi.fn(classificationBandPresentation)
@@ -39,27 +39,20 @@ it('assesses Classification without labels and decorates the same session and re
     expect(retained.bands).toEqual(session.bands)
     expect(present).not.toHaveBeenCalled()
 
-    const root = createRoot(document.createElement('div'))
-    setLanguage('en')
-    try {
-        act(() => root.render(<TranslationProvider/>))
-        for (const [read, physical] of [[question, session], [retainedQuestion, retained]]) {
-            const displayed = readRecipeOutput(read)
-            const {presentation, availableBands, ...answer} = displayed
-            expect(answer).toEqual(physical)
-            expect(presentation.probability_10.label).toBe('Forest {survey} %')
-            expect(displayTypes(displayed)).toEqual({
-                class: {precision: 'int', min: 2, max: 10},
-                class_probability: {precision: 'int', min: 0, max: 100},
-                regression: {precision: 'float', min: 2, max: 10},
-                probability_2: {precision: 'int', min: 0, max: 100},
-                probability_10: {precision: 'int', min: 0, max: 100}
-            })
-            expect(renderableVisualizations(getPreSetVisualizations(recipe), availableBands).map(({bands}) => bands[0]))
-                .toEqual(['class', 'regression', 'class_probability', 'probability_2', 'probability_10'])
-        }
-    } finally {
-        act(() => root.unmount())
+    for (const [read, physical] of [[question, session], [retainedQuestion, retained]]) {
+        const displayed = readRecipeOutput(read)
+        const {presentation, availableBands, ...answer} = displayed
+        expect(answer).toEqual(physical)
+        expect(presentation.probability_10.label).toBe('Forest {survey} %')
+        expect(displayTypes(displayed)).toEqual({
+            class: {precision: 'int', min: 2, max: 10},
+            class_probability: {precision: 'int', min: 0, max: 100},
+            regression: {precision: 'float', min: 2, max: 10},
+            probability_2: {precision: 'int', min: 0, max: 100},
+            probability_10: {precision: 'int', min: 0, max: 100}
+        })
+        expect(renderableVisualizations(getPreSetVisualizations(recipe), availableBands).map(({bands}) => bands[0]))
+            .toEqual(['class', 'regression', 'class_probability', 'probability_2', 'probability_10'])
     }
 })
 
@@ -77,27 +70,20 @@ it('plans a CCDC count layer before translations are available and shares its de
     expect(present).not.toHaveBeenCalled()
 
     const displayFirst = countQuestion('display-first', type)
-    const root = createRoot(document.createElement('div'))
-    setLanguage('en')
-    try {
-        act(() => root.render(<TranslationProvider/>))
 
-        const afterPlanning = readRecipeOutput(planFirst.read)
-        const beforePlanning = readRecipeOutput(displayFirst.read)
+    const afterPlanning = readRecipeOutput(planFirst.read)
+    const beforePlanning = readRecipeOutput(displayFirst.read)
 
-        for (const read of [afterPlanning, beforePlanning]) {
-            expect(read.availableBands.count).toEqual({
-                label: 'Count', display: {precision: 'int'}, dataType: {arrayDimensions: 0}
-            })
-        }
-        expect(afterPlanning.acquisition).toEqual(plan.acquisition)
-
-        present.mockClear()
-        expect(outputLoading(displayFirst.watch).acquisition).toEqual(beforePlanning.acquisition)
-        expect(present).not.toHaveBeenCalled()
-    } finally {
-        act(() => root.unmount())
+    for (const read of [afterPlanning, beforePlanning]) {
+        expect(read.availableBands.count).toEqual({
+            label: 'Count', display: {precision: 'int'}, dataType: {arrayDimensions: 0}
+        })
     }
+    expect(afterPlanning.acquisition).toEqual(plan.acquisition)
+
+    present.mockClear()
+    expect(outputLoading(displayFirst.watch).acquisition).toEqual(beforePlanning.acquisition)
+    expect(present).not.toHaveBeenCalled()
 })
 
 function countQuestion(id, type) {

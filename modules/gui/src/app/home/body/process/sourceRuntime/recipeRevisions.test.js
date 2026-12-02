@@ -1,14 +1,28 @@
 import {legacy_createStore as createStore} from 'redux'
 import {Observable} from 'rxjs'
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
+
+import {actionBuilder} from '~/action-builder'
+import * as globalStore from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+import {buildMapDependencyGraph} from '../recipe/outputs/mapDependencyGraph'
+import {readRecipeOutput} from '../recipe/outputs/recipeOutput'
+import {readRetrieveOutput, retrieveDecision} from '../recipe/retrieve/retrieveOutput'
+import {stubPanelApi, stubPanelFunctions} from '../recipeSession/panelDependencies.test.fixtures'
+import {recordStalenessOfState} from './recordCurrency'
+import {createReduxSourceEnvironment} from './reduxSourceEnvironment'
+import {createSourceRuntime} from './sourceRuntime'
 
 // Whether an answer is still about the recipes storage holds. A real store, the real Redux adapter, runtime, closure
 // completion, observer, common read and Retrieve read; storage and Earth Engine are counting fakes that answer only
 // when a test says so. Each change reaches the runtime the way it reaches it in the application: as a dispatch.
 
-const fake = vi.hoisted(() => ({loads: [], bands: [], listings: [], stored: {}, versions: {}, versionReads: []}))
+const fake = {loads: [], bands: [], listings: [], stored: {}, versions: {}, versionReads: []}
 
-vi.mock('~/apiRegistry', () => ({default: {
+stubMessages(key => key)
+
+stubPanelApi(() => ({
     recipe: {
         load$: id => new Observable(subscriber => {
             fake.loads.push({id, subscriber})
@@ -28,26 +42,18 @@ vi.mock('~/apiRegistry', () => ({default: {
             subscriber.complete()
         })
     }
-}}))
+}))
 
-vi.mock('~/translate', () => ({msg: key => key}))
-
-vi.mock('~/store', () => ({
+stubPanelFunctions(globalStore, {
     select: () => {
         throw new Error('source runtime must not use the singleton select()')
     },
     subscribe: () => {
         throw new Error('source runtime must not use the singleton subscribe()')
     }
-}))
+})
 
-const {buildMapDependencyGraph} = await import('../recipe/outputs/mapDependencyGraph')
-const {readRecipeOutput} = await import('../recipe/outputs/recipeOutput')
-const {readRetrieveOutput, retrieveDecision} = await import('../recipe/retrieve/retrieveOutput')
-const {createReduxSourceEnvironment} = await import('./reduxSourceEnvironment')
-const {recordStalenessOfState} = await import('./recordCurrency')
-const {createSourceRuntime} = await import('./sourceRuntime')
-const {actionBuilder} = await import('~/action-builder')
+const disposers = []
 
 beforeEach(() => {
     fake.loads = []
@@ -57,6 +63,8 @@ beforeEach(() => {
     fake.versions = {}
     fake.versionReads = []
 })
+
+afterEach(() => disposers.splice(0).reverse().forEach(dispose => dispose()))
 
 describe('a dependency loaded privately', () => {
     it('is loaded again, once, when storage lists a newer revision, withdrawn in the dispatch that says so', () => {
@@ -593,6 +601,12 @@ const sessionHolding = (records, {listing = [], open = [], saves = {}} = {}) => 
         replaceCachedRecipe: environment.replaceCachedRecipe,
         updateAssetEvidence: environment.updateAssetEvidence
     })
+    disposers.push(() => environment.close(), () => runtime.close())
+    const watch = recipeId => {
+        const subscription = runtime.watchOutput$({recipeId, product: {name: 'IMAGE_OUTPUT'}}).subscribe()
+        disposers.push(() => subscription.unsubscribe())
+        return subscription
+    }
     const dispatch = change => store.dispatch({
         type: 'CHANGE',
         reduce: state => ({...state, process: {...state.process, ...change(state.process)}})
@@ -602,7 +616,7 @@ const sessionHolding = (records, {listing = [], open = [], saves = {}} = {}) => 
     return {
         runtime,
         dispatch,
-        watch: recipeId => runtime.watchOutput$({recipeId, product: {name: 'IMAGE_OUTPUT'}}).subscribe(),
+        watch,
         // A successful listing, as a refresh merges it: evidence as of now.
         list: (recipes, listingState = {}) => dispatch(process => ({
             recipes,
