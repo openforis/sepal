@@ -317,7 +317,7 @@ check "a configuration without suites fails" \
     '[[ $status != 0 ]] && grep -q "Cannot find the test suites" "$WORK/out"' "status $status: $(tail -3 "$WORK/out")"
 
 # The build script, as Jenkins runs it, with the suites and services of the real test configuration
-export SKIP_TESTS=false
+unset SKIP_TESTS
 JENKINS=(JENKINS_HOME="$WORK/jenkins" JOB_NAME=Sepal-test JOB_URL=https://jenkins.example/job/Sepal-test/ REGISTRY_API_URL=http://localhost:5000
     DOCKER_REGISTRY_USERNAME=user DOCKER_REGISTRY_PASSWORD=password GIT_COMMIT=0123abc)
 # In a process group of its own, as Jenkins runs a build; $build is its ID
@@ -436,7 +436,7 @@ check "a build with wrong arguments changes nothing" \
 seed_data
 SEEDED=$(data_files)
 status=0; PATH=$WORK/spy:$PATH jenkins_build 1-test || status=$?
-check "a build tests every suite once, then pushes and verifies every image" \
+check "a build tests every suite once by default, then pushes and verifies every image" \
     '[[ -n $SUITES && $status == 0 && $(ran) == "$SUITES" && $(pushed 1-test | wc -l) == "$PUSH_COUNT" ]]' \
     "status $status, ran: $(ran), pushed $(pushed 1-test | wc -l) of $PUSH_COUNT: $(tail -5 "$WORK/out")"
 check "a build records every suite once" '[[ $(recorded "$RECORD") == "$SUITES" ]]' "recorded: $(recorded "$RECORD")"
@@ -480,12 +480,13 @@ check "a failed suite shows the end of its log, after the sections, and where it
         && grep -qx "Full log: https://jenkins.example/job/Sepal-test/ws/build-logs/1/email.tests.log" "$WORK/out" && sections_closed' "$(grep -A3 -B1 "email: tests" "$WORK/out")"
 
 echo changed >> "$WORKSPACE/modules/gateway/content"
-status=0; (unset SKIP_TESTS; jenkins_build 4-test) || status=$?
+status=0; SKIP_TESTS=true jenkins_build 4-test || status=$?
 check "a build reports the images whose sources changed since the previous build" \
     'grep -qx "Changed: gateway" "$WORK/out"' "$(grep -E "^(Identical|Changed)" "$WORK/out")"
-check "a build skips tests by default and pushes every image" \
-    '[[ $status == 0 && -z $(ran) && $(pushed 4-test | wc -l) == "$PUSH_COUNT" ]]' "status $status, ran: $(ran)"
-check "skipping tests by default leaves the record alone" 'cmp -s "$RECORD" "$WORK/record-before"'
+check "a build with SKIP_TESTS=true warns, skips tests and pushes every image" \
+    '[[ $status == 0 && -z $(ran) && $(pushed 4-test | wc -l) == "$PUSH_COUNT" ]] && grep -q "^WARNING: SKIP_TESTS" "$WORK/out"' \
+    "status $status, ran: $(ran)"
+check "skipping tests explicitly leaves the record alone" 'cmp -s "$RECORD" "$WORK/record-before"'
 
 suite email 'exit 0'
 docker run --detach --publish 127.0.0.1:5001:5000 registry:3 > /dev/null

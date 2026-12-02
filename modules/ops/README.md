@@ -65,6 +65,15 @@ once, then the EFS security group and mounts. `in_parallel` (`hosting-services/a
 jobs with GNU parallel; a failed job lets the others end before the script stops. `bin/deploy --sequential` runs one
 job at a time instead, stopping at the first failure, for output that reads in order.
 
+## Build tests
+
+The regular `Sepal`, `Sepal-test` and `Sepal-hotfix` jobs run tests by default. Each job reuses passing
+results only for unchanged test and service images. A failed suite blocks image publishing.
+`SKIP_TESTS=true` explicitly bypasses the gate and leaves the job's passing record unchanged.
+
+The ops image seeds these job defaults at Jenkins startup. Redeploy it to update existing jobs, then
+check a regular `Sepal-test` build for the suite results and the passing gate before publishing.
+
 ## Build console and logs
 
 Build scripts from the checked-out branch provide the console feedback; changing them needs a push, not an ops

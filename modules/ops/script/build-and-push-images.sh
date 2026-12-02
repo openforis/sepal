@@ -49,7 +49,7 @@ function build {
     options=(--no-cache)
     [[ " ${LOCAL_BASE} " == *" $1 "* ]] || options+=(--pull)
   fi
-  if [[ -n ${CLEAN} && ${SKIP_TESTS:-true} != true ]]; then
+  if [[ -n ${CLEAN} && ${SKIP_TESTS:-} != true ]]; then
     logged "$1" build "${TESTS}" build-module "$1" "${options[@]}"
   else
     logged "$1" build compose "$1" build "${options[@]}"
@@ -59,7 +59,7 @@ function build {
 
 # The test helper, unless this build skips tests
 function tests {
-  if [[ ${SKIP_TESTS:-true} != true ]]; then
+  if [[ ${SKIP_TESTS:-} != true ]]; then
     "${TESTS}" "$@"
   fi
 }
@@ -192,7 +192,7 @@ fi
 trap 'stop_progress; clean_up' EXIT
 logged leftovers cleanup "${TESTS}" clean "${CI_IMAGES[@]}"
 
-if [[ ${SKIP_TESTS:-true} == true ]]; then
+if [[ ${SKIP_TESTS:-} == true ]]; then
   warn "SKIP_TESTS: pushing untested images; this job's test record stays as it is"
 fi
 tests begin
