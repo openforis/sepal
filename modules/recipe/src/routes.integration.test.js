@@ -7,6 +7,10 @@ import * as httpServer from '#sepal/httpServer'
 import {createRequireAuth} from './currentUser.js'
 import {createRoutes, MAX_RECIPE_BYTES} from './routes.js'
 
+const A_RECIPE_ID = 'a-recipe'
+const A_FOLDER_ID = 'a-folder'
+const DESTINATION_FOLDER_ID = 'destination-folder'
+
 let server
 let baseUrl
 
@@ -44,17 +48,47 @@ describe('authentication', () => {
 })
 
 describe('route precedence', () => {
-    // `/project` must not be matched by `/:id` and read as a recipe called "project".
-    test('reads projects rather than a recipe named project', async () => {
-        const project = aProject()
-        service.projects = [project]
+    // `/folder` must not be matched by `/:id` and read as a recipe called "folder".
+    test('reads folders rather than a recipe named folder', async () => {
+        const folder = aFolder()
+        service.folders = [folder]
         service.recipe = aRecipeContent()
 
-        const response = await GET('/project')
+        const response = await GET('/folder')
 
-        assert.deepEqual(service.listProjectsCommand, {principal: authenticatedUser})
+        assert.deepEqual(service.listFoldersCommand, {principal: authenticatedUser})
         assert.equal(service.loadRecipeCommand, null)
-        assert.deepEqual(response.body, [project])
+        assert.deepEqual(response.body, [folder])
+    })
+
+    test('restores rather than loading a recipe named restore', async () => {
+        await POST('/restore', {json: {folders: [], recipes: [A_RECIPE_ID]}})
+
+        assert.deepEqual(service.restoreItemsCommand, {
+            principal: authenticatedUser, folderIds: [], recipeIds: [A_RECIPE_ID]
+        })
+        assert.equal(service.saveRecipeCommand, null)
+    })
+
+    test('updates a folder rather than moving recipes into one named update', async () => {
+        await POST(`/folder/${A_FOLDER_ID}/update`, {json: {name: {from: 'A folder', to: 'Renamed'}}})
+
+        assert.notEqual(service.updateFolderCommand, null)
+        assert.equal(service.moveRecipesCommand, null)
+    })
+
+    test('saves defaults rather than moving recipes into a folder named defaults', async () => {
+        await POST(`/folder/${A_FOLDER_ID}/defaults`, {json: {}})
+
+        assert.notEqual(service.saveFolderDefaultsCommand, null)
+        assert.equal(service.moveRecipesCommand, null)
+    })
+
+    test('answers 405 to a folder removal by path, as an older tab sends it, removing nothing', async () => {
+        const response = await DELETE(`/folder/${A_FOLDER_ID}`, {json: aFolderSeen()})
+
+        assert.equal(response.status, 405)
+        assert.equal(service.reached, false)
     })
 })
 
@@ -75,7 +109,7 @@ describe('POST /:id', () => {
 
         assert.deepEqual(service.saveRecipeCommand, {
             principal: authenticatedUser,
-            recipe: {id: A_RECIPE_ID, projectId: null, name: 'A recipe', type: 'MOSAIC', content},
+            recipe: {id: A_RECIPE_ID, folderId: null, name: 'A recipe', type: 'MOSAIC', content},
             expectedRevision: undefined
         })
     })
@@ -87,10 +121,10 @@ describe('POST /:id', () => {
     })
 
     // Query strings cannot carry null, and an empty value must not become the literal empty string.
-    test('turns an empty project id into no project at all', async () => {
-        await POST(`/${A_RECIPE_ID}?type=MOSAIC&projectId=`, {gzip: aRecipeContent()})
+    test('turns an empty folder id into no folder at all', async () => {
+        await POST(`/${A_RECIPE_ID}?type=MOSAIC&folderId=`, {gzip: aRecipeContent()})
 
-        assert.equal(service.saveRecipeCommand.recipe.projectId, null)
+        assert.equal(service.saveRecipeCommand.recipe.folderId, null)
     })
 
     for (const expectedRevision of ['abc', '0', '1.5', '-1', '']) {
@@ -238,57 +272,410 @@ describe('DELETE /:id', () => {
 })
 
 describe('DELETE /', () => {
-    test('removes every id in the JSON body and returns what remains', async () => {
-        const removed = ['first-to-remove', 'second-to-remove']
+    test('removes the folders and recipes of the object body and answers both lists with the removed ids', async () => {
+        const folders = [{id: A_FOLDER_ID, name: 'A folder', parentId: null}]
+        const recipes = [{id: A_RECIPE_ID, folderId: A_FOLDER_ID}]
+        const removedIds = [A_RECIPE_ID]
+        service.folders = [aFolder({id: 'to-keep'})]
         service.recipes = [aRecipeSummary({id: 'to-keep'})]
+        service.removeItemsOutcome = {outcome: 'removed', removedIds}
 
-        const response = await DELETE('/', {json: removed})
+        const response = await DELETE('/', {json: {folders, recipes}})
 
-        assert.deepEqual(service.removeRecipesCommand, {
-            principal: authenticatedUser, recipeIds: removed
-        })
-        assert.deepEqual(response.body, service.recipes)
+        assert.deepEqual(service.removeItemsCommand, {principal: authenticatedUser, folders, recipes})
+        assert.equal(service.removeRecipesCommand, null)
+        assert.deepEqual(response.body, {folders: service.folders, recipes: service.recipes, removedIds})
     })
+
+    test('passes bare recipe ids of the object body through', async () => {
+        const folders = [{id: A_FOLDER_ID, name: 'A folder', parentId: 'none'}]
+
+        await DELETE('/', {json: {folders, recipes: [A_RECIPE_ID]}})
+
+        assert.deepEqual(service.removeItemsCommand, {principal: authenticatedUser, folders, recipes: [A_RECIPE_ID]})
+    })
+
+    for (const {outcome, status, code, extra} of listRefusals({
+        changed: {current: {name: 'Renamed elsewhere', parentId: null}},
+        notFound: {},
+        placementChanged: {recipeIds: [A_RECIPE_ID]}
+    })) {
+        test(`answers ${status} ${code} when the removal ends in ${outcome}`, async () => {
+            service.removeItemsOutcome = {outcome, ...extra}
+
+            const response = await DELETE('/', {json: {folders: [aFolderSeen()], recipes: []}})
+
+            assert.equal(response.status, status)
+            assert.deepEqual(response.body, {code, ...extra})
+        })
+    }
+
+    for (const {description, body} of [
+        {description: 'no body', body: undefined},
+        {description: 'an object', body: {id: A_RECIPE_ID}},
+        {description: 'a list of ids', body: [A_RECIPE_ID]},
+        {description: 'a list of placements', body: [{id: A_RECIPE_ID, folderId: null}]},
+        {description: 'an object without recipes', body: {folders: []}},
+        {description: 'an object without folders', body: {recipes: []}},
+        {description: 'a folder without a name', body: {folders: [{id: A_FOLDER_ID, parentId: null}], recipes: []}},
+        {description: 'a folder without a parent', body: {folders: [{id: A_FOLDER_ID, name: 'A'}], recipes: []}},
+        {
+            description: 'recipes mixing ids and placements',
+            body: {folders: [], recipes: [A_RECIPE_ID, {id: 'b', folderId: null}]}
+        },
+        {description: 'recipes that are numbers', body: {folders: [], recipes: [1]}}
+    ]) {
+        test(`refuses ${description} with 400 REMOVE_INVALID`, async () => {
+            const response = await DELETE('/', {json: body})
+
+            assert.equal(response.status, 400)
+            assert.deepEqual(response.body, {code: 'REMOVE_INVALID'})
+            assert.equal(service.reached, false)
+        })
+    }
 })
 
-describe('POST /project/:id', () => {
-    test('moves the recipes in the JSON body to the project named in the path', async () => {
-        const moved = [A_RECIPE_ID]
-        service.recipes = [aRecipeSummary({projectId: DESTINATION_PROJECT_ID})]
+describe('POST /restore', () => {
+    test('restores the folders and recipes of the body and answers both lists', async () => {
+        const body = {folders: ['first-folder'], recipes: ['first', 'second']}
+        service.folders = [aFolder()]
+        service.recipes = [aRecipeSummary()]
 
-        const response = await POST(`/project/${DESTINATION_PROJECT_ID}`, {json: moved})
+        const response = await POST('/restore', {json: body})
+
+        assert.deepEqual(service.restoreItemsCommand, {
+            principal: authenticatedUser, folderIds: body.folders, recipeIds: body.recipes
+        })
+        assert.deepEqual(response.body, {folders: service.folders, recipes: service.recipes})
+    })
+
+    for (const {outcome, status, code} of listRefusals({
+        notFound: {}, parentNotFound: {}, nameTaken: {}, folderNotFound: {}
+    })) {
+        test(`answers ${status} ${code} when the restore ends in ${outcome}`, async () => {
+            service.restoreItemsOutcome = {outcome}
+
+            const response = await POST('/restore', {json: {folders: ['a'], recipes: []}})
+
+            assert.equal(response.status, status)
+            assert.deepEqual(response.body, {code})
+        })
+    }
+
+    for (const {description, body} of [
+        {description: 'a list of ids', body: [A_RECIPE_ID]},
+        {description: 'an object without folders', body: {recipes: []}},
+        {description: 'an object without recipes', body: {folders: []}},
+        {description: 'folders that are not ids', body: {folders: [{id: 'a'}], recipes: []}},
+        {description: 'recipes that are not ids', body: {folders: [], recipes: [1]}}
+    ]) {
+        test(`refuses ${description} with 400 RESTORE_INVALID`, async () => {
+            const response = await POST('/restore', {json: body})
+
+            assert.equal(response.status, 400)
+            assert.deepEqual(response.body, {code: 'RESTORE_INVALID'})
+            assert.equal(service.reached, false)
+        })
+    }
+})
+
+describe('POST /folder/:id', () => {
+    test('moves the recipes in the JSON body to the folder named in the path', async () => {
+        const recipes = [{id: A_RECIPE_ID, folderId: A_FOLDER_ID}]
+        service.recipes = [aRecipeSummary({folderId: DESTINATION_FOLDER_ID})]
+
+        const response = await POST(`/folder/${DESTINATION_FOLDER_ID}`, {json: {recipes}})
 
         assert.deepEqual(service.moveRecipesCommand, {
-            principal: authenticatedUser, projectId: DESTINATION_PROJECT_ID, recipeIds: moved
+            principal: authenticatedUser, folderId: DESTINATION_FOLDER_ID, recipes
         })
         assert.deepEqual(response.body, service.recipes)
     })
-})
 
-describe('POST /project', () => {
-    test('saves the project in the JSON body and returns the projects', async () => {
-        const project = aProject()
-        service.projects = [project]
+    test('moves to the reserved root id, translating it to no folder at all', async () => {
+        const recipes = [{id: A_RECIPE_ID, folderId: null}]
 
-        const response = await POST('/project', {json: project})
+        await POST('/folder/none', {json: {recipes}})
 
-        assert.deepEqual(service.saveProjectCommand, {principal: authenticatedUser, project})
-        assert.deepEqual(response.body, service.projects)
-    })
-})
-
-describe('DELETE /project/:id', () => {
-    test('removes the project named in the path and returns what remains', async () => {
-        service.projects = [aProject({id: 'to-keep'})]
-
-        const response = await DELETE(`/project/${A_PROJECT_ID}`)
-
-        assert.deepEqual(service.removeProjectCommand, {
-            principal: authenticatedUser, projectId: A_PROJECT_ID
+        assert.deepEqual(service.moveRecipesCommand, {
+            principal: authenticatedUser, folderId: null, recipes
         })
-        assert.deepEqual(response.body, service.projects)
+    })
+
+    test('answers 409 FOLDER_NOT_FOUND when the service reports folderNotFound', async () => {
+        service.moveRecipesOutcome = {outcome: 'folderNotFound'}
+
+        const response = await POST(`/folder/${DESTINATION_FOLDER_ID}`, {json: aMove()})
+
+        assert.equal(response.status, 409)
+        assert.deepEqual(response.body, {code: 'FOLDER_NOT_FOUND'})
+    })
+
+    test('answers 409 with the recipes whose placement changed', async () => {
+        service.moveRecipesOutcome = {outcome: 'placementChanged', recipeIds: [A_RECIPE_ID]}
+
+        const response = await POST(`/folder/${DESTINATION_FOLDER_ID}`, {json: aMove()})
+
+        assert.equal(response.status, 409)
+        assert.deepEqual(response.body, {code: 'RECIPE_PLACEMENT_CHANGED', recipeIds: [A_RECIPE_ID]})
+    })
+
+    for (const {description, body} of [
+        {description: 'a bare list of ids', body: [A_RECIPE_ID]},
+        {description: 'no recipes', body: {}},
+        {description: 'recipes that are ids only', body: {recipes: [A_RECIPE_ID]}},
+        {description: 'placements without an id', body: {recipes: [{folderId: null}]}},
+        {description: 'a placement whose folder is not an id', body: {recipes: [{id: A_RECIPE_ID, folderId: {}}]}}
+    ]) {
+        test(`refuses ${description} with 400 MOVE_INVALID`, async () => {
+            const response = await POST(`/folder/${DESTINATION_FOLDER_ID}`, {json: body})
+
+            assert.equal(response.status, 400)
+            assert.deepEqual(response.body, {code: 'MOVE_INVALID'})
+            assert.equal(service.reached, false)
+        })
+    }
+})
+
+describe('POST /folder', () => {
+    test('creates the folder in the JSON body and returns the folders', async () => {
+        const folder = aFolder()
+        service.folders = [folder]
+
+        const response = await POST('/folder', {json: folder})
+
+        assert.deepEqual(service.createFolderCommand, {principal: authenticatedUser, folder})
+        assert.deepEqual(response.body, service.folders)
+    })
+
+    test('passes the parent through, turning an empty parent into no parent at all', async () => {
+        const folder = aFolder({parentId: ''})
+
+        await POST('/folder', {json: folder})
+
+        assert.equal(service.createFolderCommand.folder.parentId, null)
+    })
+
+    test('trims the name before creating', async () => {
+        const folder = aFolder({name: '  Kenya  '})
+
+        await POST('/folder', {json: folder})
+
+        assert.equal(service.createFolderCommand.folder.name, 'Kenya')
+    })
+
+    // Postgres counts the column in characters, and one of these is two UTF-16 code units in JavaScript.
+    test('accepts a name as long as the column allows, counting characters as Postgres does', async () => {
+        const folder = aFolder({name: '🌍'.repeat(255)})
+
+        const response = await POST('/folder', {json: folder})
+
+        assert.equal(response.status, 200)
+        assert.equal(service.createFolderCommand.folder.name, folder.name)
+    })
+
+    for (const {description, name} of [
+        {description: 'no name', name: undefined},
+        {description: 'an empty name', name: ''},
+        {description: 'a name of spaces only', name: '   '},
+        {description: 'a name that is not text', name: 42},
+        {description: 'a name longer than the column', name: 'x'.repeat(256)},
+        {description: 'a name holding a slash', name: 'Kenya/Nairobi'}
+    ]) {
+        test(`refuses ${description} with 400 FOLDER_NAME_INVALID`, async () => {
+            const response = await POST('/folder', {json: aFolder({name})})
+
+            assert.equal(response.status, 400)
+            assert.deepEqual(response.body, {code: 'FOLDER_NAME_INVALID'})
+            assert.equal(service.reached, false)
+        })
+    }
+
+    test('refuses to create a folder under the reserved root id', async () => {
+        const folder = aFolder({id: 'none'})
+
+        const response = await POST('/folder', {json: folder})
+
+        assert.equal(response.status, 400)
+        assert.deepEqual(response.body, {code: 'FOLDER_ID_RESERVED'})
+        assert.equal(service.reached, false)
+    })
+
+    for (const {outcome, code} of [
+        {outcome: 'exists', code: 'FOLDER_EXISTS'},
+        {outcome: 'parentNotFound', code: 'FOLDER_PARENT_NOT_FOUND'},
+        {outcome: 'nameTaken', code: 'FOLDER_NAME_TAKEN'}
+    ]) {
+        test(`answers 409 ${code} when the service reports ${outcome}`, async () => {
+            service.createFolderOutcome = {outcome}
+
+            const response = await POST('/folder', {json: aFolder()})
+
+            assert.equal(response.status, 409)
+            assert.deepEqual(response.body, {code})
+        })
+    }
+})
+
+describe('POST /folder/:id/update', () => {
+    test('updates the fields in the JSON body and returns the folders', async () => {
+        const name = {from: 'A folder', to: 'Renamed'}
+        const parentId = {from: null, to: DESTINATION_FOLDER_ID}
+        service.folders = [aFolder({name: 'Renamed'})]
+
+        const response = await POST(`/folder/${A_FOLDER_ID}/update`, {json: {name, parentId}})
+
+        assert.deepEqual(service.updateFolderCommand, {
+            principal: authenticatedUser, folderId: A_FOLDER_ID, name, parentId
+        })
+        assert.deepEqual(response.body, service.folders)
+    })
+
+    test('leaves out a field the body does not carry', async () => {
+        const parentId = {from: 'none', to: DESTINATION_FOLDER_ID}
+
+        await POST(`/folder/${A_FOLDER_ID}/update`, {json: {parentId}})
+
+        assert.deepEqual(service.updateFolderCommand, {
+            principal: authenticatedUser, folderId: A_FOLDER_ID, name: undefined, parentId
+        })
+    })
+
+    test('passes the root through as sent, in either direction', async () => {
+        const parentId = {from: DESTINATION_FOLDER_ID, to: 'none'}
+
+        await POST(`/folder/${A_FOLDER_ID}/update`, {json: {parentId}})
+
+        assert.deepEqual(service.updateFolderCommand.parentId, parentId)
+    })
+
+    test('trims the new name and passes the expected name exactly as sent', async () => {
+        await POST(`/folder/${A_FOLDER_ID}/update`, {json: {name: {from: ' Old ', to: '  Kenya  '}}})
+
+        assert.deepEqual(service.updateFolderCommand.name, {from: ' Old ', to: 'Kenya'})
+    })
+
+    test('renames a folder whose stored name holds a slash', async () => {
+        const name = {from: 'Kenya/Nairobi', to: 'Nairobi'}
+
+        await POST(`/folder/${A_FOLDER_ID}/update`, {json: {name}})
+
+        assert.deepEqual(service.updateFolderCommand.name, name)
+    })
+
+    for (const {description, to} of [
+        {description: 'an empty new name', to: ''},
+        {description: 'a new name of spaces only', to: '   '},
+        {description: 'a new name that is not text', to: 42},
+        {description: 'a new name longer than the column', to: 'x'.repeat(256)},
+        {description: 'a new name holding a slash', to: 'Kenya/Nairobi'}
+    ]) {
+        test(`refuses ${description} with 400 FOLDER_NAME_INVALID`, async () => {
+            const response = await POST(`/folder/${A_FOLDER_ID}/update`, {json: {name: {from: 'A folder', to}}})
+
+            assert.equal(response.status, 400)
+            assert.deepEqual(response.body, {code: 'FOLDER_NAME_INVALID'})
+            assert.equal(service.reached, false)
+        })
+    }
+
+    for (const {description, body} of [
+        {description: 'no field', body: {}},
+        {description: 'no body', body: undefined},
+        {description: 'fields that are not from and to pairs', body: {name: 'Renamed', parentId: 'x'}},
+        {description: 'a field without its from', body: {name: {to: 'Renamed'}}},
+        {description: 'a field without its to', body: {parentId: {from: null}}},
+        {description: 'a name whose from is not text', body: {name: {from: 42, to: 'Renamed'}}},
+        {description: 'a parent whose from is not an id', body: {parentId: {from: 42, to: null}}},
+        {description: 'a parent whose to is not an id', body: {parentId: {from: null, to: {}}}},
+        {
+            description: 'a malformed name beside a valid parent',
+            body: {name: 'Renamed', parentId: {from: null, to: DESTINATION_FOLDER_ID}}
+        },
+        {
+            description: 'a null parent beside a valid name',
+            body: {name: {from: 'A folder', to: 'Renamed'}, parentId: null}
+        }
+    ]) {
+        test(`refuses ${description} with 400 FOLDER_UPDATE_INVALID`, async () => {
+            const response = await POST(`/folder/${A_FOLDER_ID}/update`, {json: body})
+
+            assert.equal(response.status, 400)
+            assert.deepEqual(response.body, {code: 'FOLDER_UPDATE_INVALID'})
+            assert.equal(service.reached, false)
+        })
+    }
+
+    test('answers 409 with the current values when the folder changed', async () => {
+        const current = {name: 'Renamed elsewhere', parentId: null}
+        service.updateFolderOutcome = {outcome: 'changed', current}
+
+        const response = await POST(`/folder/${A_FOLDER_ID}/update`, {json: aFolderUpdate()})
+
+        assert.equal(response.status, 409)
+        assert.deepEqual(response.body, {code: 'FOLDER_CHANGED', current})
+    })
+
+    test('answers 404 FOLDER_NOT_FOUND when the folder is gone', async () => {
+        service.updateFolderOutcome = {outcome: 'notFound'}
+
+        const response = await POST(`/folder/${A_FOLDER_ID}/update`, {json: aFolderUpdate()})
+
+        assert.equal(response.status, 404)
+        assert.deepEqual(response.body, {code: 'FOLDER_NOT_FOUND'})
+    })
+
+    for (const {outcome, code} of [
+        {outcome: 'cycle', code: 'FOLDER_CYCLE'},
+        {outcome: 'parentNotFound', code: 'FOLDER_PARENT_NOT_FOUND'},
+        {outcome: 'nameTaken', code: 'FOLDER_NAME_TAKEN'}
+    ]) {
+        test(`answers 409 ${code} when the service reports ${outcome}`, async () => {
+            service.updateFolderOutcome = {outcome}
+
+            const response = await POST(`/folder/${A_FOLDER_ID}/update`, {json: aFolderUpdate()})
+
+            assert.equal(response.status, 409)
+            assert.deepEqual(response.body, {code})
+        })
+    }
+})
+
+describe('POST /folder/:id/defaults', () => {
+    test('saves the defaults in the JSON body and returns the folders', async () => {
+        const defaults = {defaultAssetFolder: 'assets', defaultWorkspaceFolder: 'work'}
+        service.folders = [aFolder(defaults)]
+
+        const response = await POST(`/folder/${A_FOLDER_ID}/defaults`, {json: defaults})
+
+        assert.deepEqual(service.saveFolderDefaultsCommand, {
+            principal: authenticatedUser, folderId: A_FOLDER_ID, defaults
+        })
+        assert.deepEqual(response.body, service.folders)
+    })
+
+    test('answers 404 FOLDER_NOT_FOUND when the folder is gone', async () => {
+        service.saveFolderDefaultsOutcome = {outcome: 'notFound'}
+
+        const response = await POST(`/folder/${A_FOLDER_ID}/defaults`, {json: {}})
+
+        assert.equal(response.status, 404)
+        assert.deepEqual(response.body, {code: 'FOLDER_NOT_FOUND'})
     })
 })
+
+// How the server answers each refusal, for the outcomes a write can end in.
+function listRefusals(outcomes) {
+    const refusals = {
+        changed: {status: 409, code: 'FOLDER_CHANGED'},
+        notFound: {status: 404, code: 'FOLDER_NOT_FOUND'},
+        placementChanged: {status: 409, code: 'RECIPE_PLACEMENT_CHANGED'},
+        parentNotFound: {status: 409, code: 'FOLDER_PARENT_NOT_FOUND'},
+        nameTaken: {status: 409, code: 'FOLDER_NAME_TAKEN'},
+        folderNotFound: {status: 409, code: 'FOLDER_NOT_FOUND'}
+    }
+    return Object.entries(outcomes).map(([outcome, extra]) => ({outcome, extra, ...refusals[outcome]}))
+}
 
 const GET = (path, options) => send('GET', path, options)
 const POST = (path, options) => send('POST', path, options)
@@ -335,36 +722,39 @@ const decode = async response => {
 // Each operation records the command it received, so a test cannot pass when the adapter reaches for a
 // different one.
 function recipeServiceSpy() {
+    const recipeWrites = ['removeRecipes', 'moveRecipes']
+    const folderWrites = ['createFolder', 'updateFolder', 'saveFolderDefaults']
+    const listWrites = ['removeItems', 'restoreItems']
+    const successes = {
+        removeRecipes: 'removed', moveRecipes: 'moved', createFolder: 'created', updateFolder: 'updated',
+        saveFolderDefaults: 'saved', removeItems: 'removed', restoreItems: 'restored'
+    }
     const spy = {
         loadRecipeCommand: null,
         listRecipesCommand: null,
         saveRecipeCommand: null,
-        removeRecipesCommand: null,
-        moveRecipesCommand: null,
-        listProjectsCommand: null,
-        saveProjectCommand: null,
-        removeProjectCommand: null,
+        listFoldersCommand: null,
         reached: false,
 
         recipe: null,
         recipes: [],
-        projects: [],
+        folders: [],
         saveOutcome: {outcome: 'saved', revision: 1},
 
         reset: () => {
             spy.loadRecipeCommand = null
             spy.listRecipesCommand = null
             spy.saveRecipeCommand = null
-            spy.removeRecipesCommand = null
-            spy.moveRecipesCommand = null
-            spy.listProjectsCommand = null
-            spy.saveProjectCommand = null
-            spy.removeProjectCommand = null
+            spy.listFoldersCommand = null
             spy.reached = false
             spy.recipe = null
             spy.recipes = []
-            spy.projects = []
+            spy.folders = []
             spy.saveOutcome = {outcome: 'saved', revision: 1}
+            ;[...recipeWrites, ...folderWrites, ...listWrites].forEach(name => {
+                spy[`${name}Command`] = null
+                spy[`${name}Outcome`] = {outcome: successes[name]}
+            })
         },
 
         loadRecipe: async command => {
@@ -382,32 +772,30 @@ function recipeServiceSpy() {
             spy.reached = true
             return spy.saveOutcome
         },
-        removeRecipes: async command => {
-            spy.removeRecipesCommand = command
+        listFolders: async command => {
+            spy.listFoldersCommand = command
             spy.reached = true
-            return spy.recipes
-        },
-        moveRecipes: async command => {
-            spy.moveRecipesCommand = command
-            spy.reached = true
-            return spy.recipes
-        },
-        listProjects: async command => {
-            spy.listProjectsCommand = command
-            spy.reached = true
-            return spy.projects
-        },
-        saveProject: async command => {
-            spy.saveProjectCommand = command
-            spy.reached = true
-            return spy.projects
-        },
-        removeProject: async command => {
-            spy.removeProjectCommand = command
-            spy.reached = true
-            return spy.projects
+            return spy.folders
         }
     }
+    const write = (name, listNames) => async command => {
+        spy[`${name}Command`] = command
+        spy.reached = true
+        const outcome = spy[`${name}Outcome`]
+        return outcome.outcome === successes[name]
+            ? {...outcome, ...Object.fromEntries(listNames.map(listName => [listName, spy[listName]]))}
+            : outcome
+    }
+    recipeWrites.forEach(name => {
+        spy[name] = write(name, ['recipes'])
+    })
+    folderWrites.forEach(name => {
+        spy[name] = write(name, ['folders'])
+    })
+    listWrites.forEach(name => {
+        spy[name] = write(name, ['folders', 'recipes'])
+    })
+    spy.reset()
     return spy
 }
 
@@ -421,21 +809,23 @@ const aRecipeContentOfBytes = bytes => {
 
 // What a load returns: the stored document with the columns the repository injects.
 const aLoadedRecipe = (over = {}) => ({
-    ...aRecipeContent(), projectId: A_PROJECT_ID, revision: 4, ...over
+    ...aRecipeContent(), folderId: A_FOLDER_ID, revision: 4, ...over
 })
 
 const aRecipeSummary = (over = {}) => ({
-    id: A_RECIPE_ID, projectId: null, name: 'A recipe', type: 'MOSAIC', revision: 1, ...over
+    id: A_RECIPE_ID, folderId: null, name: 'A recipe', type: 'MOSAIC', revision: 1, ...over
 })
 
-const aProject = (over = {}) => ({
-    id: A_PROJECT_ID, name: 'A project',
+const aFolder = (over = {}) => ({
+    id: A_FOLDER_ID, name: 'A folder', parentId: null,
     defaultAssetFolder: null, defaultWorkspaceFolder: null, ...over
 })
 
-const A_RECIPE_ID = 'a-recipe'
-const A_PROJECT_ID = 'a-project'
-const DESTINATION_PROJECT_ID = 'destination-project'
+const aMove = () => ({recipes: [{id: A_RECIPE_ID, folderId: null}]})
+
+const aFolderUpdate = () => ({name: {from: 'A folder', to: 'Renamed'}})
+
+const aFolderSeen = () => ({id: A_FOLDER_ID, name: 'A folder', parentId: null})
 
 const authenticatedUser = {username: 'bob', roles: []}
 const authenticatedHeaders = {'sepal-user': JSON.stringify(authenticatedUser)}

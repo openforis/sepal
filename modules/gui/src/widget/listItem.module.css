@@ -125,6 +125,27 @@
     user-select: none;
 }
 
+/* The copy keeps the size of the item it copies, even where a line may not wrap. */
 .draggableClone > * {
     flex-grow: 1;
+    min-width: 0;
+}
+
+/* A copy beside the pointer stands on a solid surface and fades out over the first 30% of its width,
+   clear beyond, so a row as wide as its list reads as what is dragged rather than as one more row of
+   the list. A mask, unlike the overlay that fades tab titles, makes the copy itself transparent.
+   The tooltip's shadow is a drop shadow of the masked row, not a box shadow, which the mask would clip
+   and which would not follow the fade. */
+.draggableClone.besidePointer {
+    filter: drop-shadow(0 0 1rem var(--shadow-medium-color));
+}
+
+.draggableClone.besidePointer > * {
+    background-color: var(--popover-background-color);
+    mask-image: linear-gradient(to right, black, transparent 30%);
+}
+
+.dragCursor,
+.dragCursor * {
+    cursor: grabbing !important;
 }

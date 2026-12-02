@@ -5,7 +5,7 @@ export const recipePersistence = (api, encode$) => ({
     prepare$: ({recipe, expectedRevision}) => encode$(recipe).pipe(
         map(gzippedContents => ({
             id: recipe.id,
-            projectId: recipe.projectId,
+            folderId: recipe.folderId,
             type: recipe.type,
             name: recipe.title || recipe.placeholder,
             gzippedContents,

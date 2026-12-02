@@ -1,0 +1,11 @@
+/* Room for four folders and part of a fifth, held whether the open folder has one or fifty. */
+.options {
+    display: flex;
+    flex-direction: column;
+    height: 11rem;
+    min-height: 0;
+}
+
+.select {
+    align-self: flex-end;
+}

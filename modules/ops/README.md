@@ -61,8 +61,8 @@ running another gui to reload, and their reload must find every other module bac
 deployed release running, and a failed run leaves the deployed gui running.
 
 Provisioning creates the shared security groups, then every instance, and a worker AMI when none matches the build, at
-once, then the EFS security group and mounts. `in_parallel` (`hosting-services/aws/sepal/common.sh`) runs a step's
-jobs with GNU parallel; a failed job lets the others end before the script stops. `bin/deploy --sequential` runs one
+once, then the EFS security group and mounts. Each step (`step`, `job`, `run` in `hosting-services/aws/sepal/common.sh`)
+runs its jobs with GNU parallel; a failed job lets the others end before the script stops. `bin/deploy --sequential` runs one
 job at a time instead, stopping at the first failure, for output that reads in order.
 
 ## Build tests

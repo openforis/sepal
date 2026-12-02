@@ -248,7 +248,7 @@ async function open(recipe, style = STYLE, content = <CenterArea/>) {
             recipes: LISTING,
             recipeListing: {checkedAt: Date.now()},
             saveStates: {},
-            projects: [],
+            folders: [],
             tabs: [{id: ID}]
         },
         assets: {user: [], other: []},

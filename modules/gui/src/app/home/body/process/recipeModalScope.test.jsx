@@ -32,12 +32,12 @@ import {CeoLogin} from './recipe/classification/panels/trainingData/ceo/ceoLogin
 import {modalSubformPanel as radarSubform} from './recipe/mosaic/panels/radarMosaicOptions/modalSubformPanel'
 import {Recipe, recipeActivationPath} from './recipeContext'
 import {RecipeHome} from './recipeHome'
-import {Project} from './recipeList/project'
+import {FolderForm} from './recipeList/folderForm'
 import * as recipeList from './recipeList/recipeList'
 import {stubPanelApi, stubPanelFunctions} from './recipeSession/panelDependencies.test.fixtures'
 
 // Exercise the real recipe boundary, tab owner, activation and forms. Ordinary and previously unknown callers
-// have no scope prop/provider. The landing list is replaced by its real Project dialog, to isolate ownership
+// have no scope prop/provider. The landing list is replaced by its real folder dialog, to isolate ownership
 // from listing and CRUD work; APIs and scrolling do not participate in that decision.
 stubMessages(key => key)
 
@@ -46,7 +46,7 @@ stubPanelApi(() => ({recipe: {load$: () => NEVER, loadAll$: () => NEVER, save$: 
 stubPanelFunctions(ceo, {ceoLogin$: () => NEVER})
 
 stubPanelFunctions(recipeList, {
-    RecipeList: () => <Project project={{name: 'Shared project'}} projectNames={[]} onApply={() => {}} onCancel={() => {}}/>
+    RecipeList: () => <FolderForm folder={{name: 'Shared folder'}} folderNames={[]} onApply={() => {}} onCancel={() => {}}/>
 })
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -181,9 +181,9 @@ describe('modal ownership supplied by the recipe context', () => {
         expect(select(['process.loadedRecipes', B, 'layers.areas.main.featureLayers', {sourceId: 'labels'}, 'layerConfig.style'])).toBeUndefined()
     })
 
-    it('keeps project management in the real landing component application-wide', async () => {
+    it('keeps folder management in the real landing component application-wide', async () => {
         await mount({A: 'home', B: 'plain'})
-        expect(globalLayer().textContent).toContain('process.project.title')
+        expect(globalLayer().textContent).toContain('process.folder.title')
         expect(layer(A).querySelectorAll('[class*="_modalWrapper_"]')).toHaveLength(0)
     })
 
@@ -232,7 +232,7 @@ async function mount(kinds) {
         dimensions: {width: 1280, height: 800},
         process: {
             tabs: [{id: A, title: 'Recipe A'}, {id: B, title: 'Recipe B'}], selectedTabId: A,
-            loadedRecipes: {[A]: record(A, 'A saved'), [B]: record(B, 'B saved')}, recipes: [], projects: []
+            loadedRecipes: {[A]: record(A, 'A saved'), [B]: record(B, 'B saved')}, recipes: [], folders: []
         }
     }, action) => action.reduce ? action.reduce(state) : state)
     installStore(store)

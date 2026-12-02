@@ -37,11 +37,11 @@ afterEach(async () => {
 })
 
 describe('editing a recipe layer source', () => {
-    // Only the owner's project is offered until ALL is chosen; the layer may show a recipe from any.
-    it('shows the recipe it references when that recipe is in another project', async () => {
-        await show({id: 'elsewhere', name: 'In another project', type: 'MOSAIC', projectId: 'p2'})
+    // The layer may refer to a recipe in any folder.
+    it('shows the recipe it references when that recipe is in another folder', async () => {
+        await show({id: 'elsewhere', name: 'In another folder', type: 'MOSAIC', folderId: 'p2'})
 
-        expect(input('recipe').placeholder).toBe('In another project')
+        expect(input('recipe').placeholder).toBe('In another folder')
     })
 })
 
@@ -94,8 +94,8 @@ describe('a recipe layer source\'s name', () => {
 const SOURCE = {id: 'source-1', type: 'Recipe', sourceConfig: {recipeId: 'recipe-2', description: 'Recipe recipe-2'}}
 
 const LISTED = [
-    {id: 'recipe-2', name: 'Recipe two', type: 'MOSAIC', projectId: 'p1'},
-    {id: 'recipe-3', name: 'Recipe three', type: 'MOSAIC', projectId: 'p1'}
+    {id: 'recipe-2', name: 'Recipe two', type: 'MOSAIC', folderId: 'p1'},
+    {id: 'recipe-3', name: 'Recipe three', type: 'MOSAIC', folderId: 'p1'}
 ]
 
 // The form opened to add a source, or to edit `source`, over a layout naming `names`.
@@ -139,15 +139,15 @@ const show = async (referenced, {source, layers: shown} = {}) => {
         process: {
             loadedRecipes: {
                 [OWNER]: {
-                    id: OWNER, type: 'MOSAIC', projectId: 'p1', model: {}, ui: {},
+                    id: OWNER, type: 'MOSAIC', folderId: 'p1', model: {}, ui: {},
                     layers: shown || {additionalImageLayerSources: [shownSource]}
                 }
             },
             recipes: [
-                {id: OWNER, name: 'The owner', type: 'MOSAIC', projectId: 'p1'},
+                {id: OWNER, name: 'The owner', type: 'MOSAIC', folderId: 'p1'},
                 ...(referenced ? [referenced] : LISTED)
             ],
-            projects: [{id: 'p1', name: 'Project one'}, {id: 'p2', name: 'Project two'}],
+            folders: [{id: 'p1', name: 'Folder one'}, {id: 'p2', name: 'Folder two'}],
             saveStates: {},
             tabs: [{id: OWNER}]
         }

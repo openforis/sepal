@@ -200,7 +200,7 @@ async function open(recipe, openPanels = []) {
             recipes: LISTING,
             recipeListing: {checkedAt: Date.now()},
             saveStates: {},
-            projects: [],
+            folders: [],
             tabs: [{id: ID}]
         },
         assets: {user: [{id: NEW, type: 'Image', updateTime: 'T1'}], other: []},

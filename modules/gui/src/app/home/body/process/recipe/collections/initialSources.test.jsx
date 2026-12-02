@@ -477,7 +477,7 @@ async function open(t, recipe) {
             recipes: recipe ? [{id: recipe.id, name: recipe.id, type: recipe.type, revision: 1}] : [],
             recipeListing: {checkedAt: Date.now()},
             saveStates: {},
-            projects: [],
+            folders: [],
             tabs: created ? [{id: created.id, type: created.type}] : [],
             selectedTabId: created?.id
         }

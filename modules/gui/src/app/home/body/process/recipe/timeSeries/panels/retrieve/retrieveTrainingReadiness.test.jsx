@@ -44,7 +44,7 @@ import {Retrieve} from './retrieve'
 
 const inputBands$ = vi.fn()
 const saveRecipe$ = vi.fn()
-const fake = {storage: null, projects: [], workspacePath: null}
+const fake = {storage: null, folders: [], workspacePath: null}
 stubPanelApi(() => ({
     gee: {
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))}),
@@ -55,10 +55,11 @@ stubPanelApi(() => ({
         loadAll$: () => of(LISTING),
         save$: request => saveRecipe$(request)
     },
-    project: {
-        save$: project => {
-            fake.projects.push(project)
-            return of([project])
+    folder: {
+        saveDefaults$: (id, defaults) => {
+            const folder = {id, ...defaults}
+            fake.folders.push(folder)
+            return of([folder])
         }
     }
 }))
@@ -92,7 +93,7 @@ let root, store
 beforeEach(() => {
     inputBands$.mockReset().mockReturnValue(of(INPUT_BANDS))
     saveRecipe$.mockReset().mockImplementation(request => fake.storage.save$(request))
-    fake.projects = []
+    fake.folders = []
     fake.workspacePath = null
     watched.length = 0
 })
@@ -156,7 +157,7 @@ describe('an open Time Series Retrieve whose Classification loses its points', (
         await settled()
 
         expect(delivery.tasks).toEqual([])
-        expect(fake.projects).toEqual([])
+        expect(fake.folders).toEqual([])
         expect(panelOpen()).toBe(false)
     })
 })
@@ -231,7 +232,7 @@ describe('an open Time Series Retrieve submitted from the keyboard while its Cla
         expect(panelOpen()).toBe(true)
         expect(savedSettings()).toMatchObject({workspacePath: 'downloads/series'})
         expect(delivery.tasks).toEqual([])
-        expect(fake.projects).toEqual([])
+        expect(fake.folders).toEqual([])
 
         await act(async () => observed.next(INPUT_BANDS))
         await settled()
@@ -460,7 +461,7 @@ describe('what an open Time Series Retrieve watches', () => {
 const ID = 'time-series-1'
 const CLASSIFICATION = 'classification-1'
 const MOSAIC = 'mosaic-1'
-const PROJECT = 'project-1'
+const FOLDER = 'folder-1'
 const NATIVE = 'ndvi'
 const CLASSIFIED = 'regression'
 const REGRESSION = 'process.classification.bands.regression'
@@ -484,7 +485,7 @@ const seriesRecipe = bands => ({
     id: ID,
     type: 'TIME_SERIES',
     title: 'Series',
-    projectId: PROJECT,
+    folderId: FOLDER,
     revision: 1,
     model: {
         aoi: {type: 'POLYGON', path: [[0, 0], [0, 1], [1, 1]]},
@@ -664,7 +665,7 @@ const open = async ({selected, legacy = false, input = MOSAIC_INPUT, trainingDat
             saveStates: {},
             recipes: LISTING,
             recipeListing: {checkedAt: Date.now()},
-            projects: [{id: PROJECT, name: 'Project', defaultWorkspaceFolder: 'earlier'}]
+            folders: [{id: FOLDER, name: 'Folder', defaultWorkspaceFolder: 'earlier'}]
         }
     }
     store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)

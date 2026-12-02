@@ -55,6 +55,15 @@ describe('a store\'s session', () => {
     })
 })
 
+it('sends the recipe folder with a save', async () => {
+    const store = editing({...RECORD, folderId: 'folder-1'})
+    edit(store, ['VV'])
+    compress(0)
+
+    expect(io.saves[0].request.folderId).toBe('folder-1')
+    await acknowledge(0, 2)
+})
+
 describe('a disposed session', () => {
     it('sends nothing it queued behind a save in flight, and lets the write already sent run to its end', async () => {
         const store = editing()
@@ -143,9 +152,9 @@ describe('the claims on a session\'s recipe cache', () => {
 })
 
 // A store installed with the record loaded through its session, open in a tab, as a recipe being edited is.
-const editing = () => {
-    const store = installed({loadedRecipes: {}, recipes: [{id: ID, revision: RECORD.revision}], tabs: [], saveStates: {}})
-    recipeSessionOf(store).openRecipeRevision(RECORD)
+const editing = (record = RECORD) => {
+    const store = installed({loadedRecipes: {}, recipes: [{id: record.id, revision: record.revision}], tabs: [], saveStates: {}})
+    recipeSessionOf(store).openRecipeRevision(record)
     store.dispatch(actionBuilder('OPEN').set('process.tabs', [{id: ID}]).build())
     return store
 }

@@ -511,7 +511,7 @@ async function open(sources, dates = {startYear: 2000, endYear: 2025}, panels = 
             recipes: LISTING,
             recipeListing: {checkedAt: Date.now()},
             saveStates: {},
-            projects: []
+            folders: []
         }
     }
     store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)

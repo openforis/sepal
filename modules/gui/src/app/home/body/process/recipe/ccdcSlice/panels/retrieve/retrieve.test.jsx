@@ -54,7 +54,7 @@ describe('an open panel whose source became unreachable', () => {
 const SLICE = {
     id: 'slice-1',
     type: 'CCDC_SLICE',
-    projectId: null,
+    folderId: null,
     model: {
         source: {type: 'RECIPE_REF', id: 'ccdc-1'},
         date: {dateType: 'SINGLE', date: '2020-06-01'},

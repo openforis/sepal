@@ -391,7 +391,7 @@ async function open({
             recipes: LISTING,
             recipeListing: {checkedAt: Date.now()},
             saveStates: {},
-            projects: [],
+            folders: [],
             tabs: [{id: hostId}]
         },
         assets: {user: [], other: []},

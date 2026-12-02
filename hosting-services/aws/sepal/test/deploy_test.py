@@ -133,16 +133,6 @@ class DeployTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn(('start', RUN_GUI), self.deploy.events())
 
-    def test_a_subset_deploy_prepares_and_runs_the_main_host_only(self):
-        result = self.deploy.run('1234', 'gateway', 'gui')
-
-        self.assertEqual(result.returncode, 0, result.stdout)
-        started = [playbook for event, playbook in self.deploy.events()
-                   if event == 'start' and playbook != 'amazon-linux-release.yml']
-        self.assertEqual(started, ['deploy-prepare-sepal.yml', RUN_MAIN, RUN_GUI])
-        for playbook in started:
-            self.assertIn('{"module":"gateway"},{"module":"gui"}', self.deploy.arguments(playbook))
-
     def test_each_output_line_of_a_playbook_names_its_host(self):
         result = self.deploy.run('1234')
 
@@ -152,13 +142,32 @@ class DeployTest(unittest.TestCase):
                      '[main] ran deploy-run-gui.yml']:
             self.assertIn(line, [untimed(output) for output in result.stdout.splitlines()])
 
-    def test_each_output_line_starts_with_its_time(self):
+    def test_each_output_line_starts_with_its_time_and_the_deploy_phase(self):
         result = self.deploy.run('1234')
 
         lines = result.stdout.splitlines()
         self.assertTrue(lines)
         for line in lines:
-            self.assertRegex(line, TIMESTAMP)
+            self.assertRegex(line, STAMP)
+
+    def test_the_prepare_and_run_steps_name_their_phase(self):
+        result = self.deploy.run('1234')
+
+        lines = [TIMESTAMP.sub('', line) for line in result.stdout.splitlines()]
+        for line in ['[deploy] [main] ran amazon-linux-release.yml',
+                     '[deploy/prepare] [apps] ran deploy-prepare-sepal-apps.yml',
+                     '[deploy/run] [storage] ran deploy-run-sepal-storage.yml',
+                     '[deploy/run] [main] ran deploy-run-gui.yml']:
+            self.assertIn(line, lines)
+        self.assertRegex(lines[-1], r'^\[deploy\] Deployed in ')
+
+    def test_only_the_release_check_prints_its_results_as_yaml(self):
+        result = self.deploy.run('1234')
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('results=yaml', self.deploy.arguments('amazon-linux-release.yml'))
+        for playbook in ['deploy-prepare-sepal-apps.yml', 'deploy-run-sepal-storage.yml', RUN_GUI]:
+            self.assertIn('results=\n', self.deploy.arguments(playbook), playbook)
 
     def test_a_deploy_ends_with_its_total_time(self):
         result = self.deploy.run('1234')
@@ -192,12 +201,12 @@ class DeployTest(unittest.TestCase):
 
         self.assertRegex(result.stdout.splitlines()[-1], r'\x1b\[31mDeploy failed after \d+m\d\ds\x1b\[0m$')
 
-    def test_the_failure_of_a_host_starts_with_its_time(self):
+    def test_the_failure_of_a_host_starts_with_its_time_and_phase(self):
         self.deploy.failing('deploy-prepare-sepal-storage.yml')
 
         result = self.deploy.run('1234')
 
-        self.assertRegex(result.stdout, TIMESTAMP.pattern.replace('^', '(?m)^') + r'\[storage\] Failed:')
+        self.assertRegex(result.stdout, TIMESTAMP.pattern.replace('^', '(?m)^') + r'\[deploy/prepare\] \[storage\] Failed:')
 
     def test_a_host_behind_the_amazon_linux_release_prepares_nothing(self):
         self.deploy.failing('amazon-linux-release.yml')
@@ -211,10 +220,11 @@ class DeployTest(unittest.TestCase):
 
 SWARM_TOKEN = 'SWMTKN-1-test'
 TIMESTAMP = re.compile(r'^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ')
+STAMP = re.compile(TIMESTAMP.pattern + r'\[deploy(/prepare|/run)?\] ')
 
 
 def untimed(line):
-    return TIMESTAMP.sub('', line)
+    return STAMP.sub('', line)
 
 
 ANSIBLE_PLAYBOOK = textwrap.dedent('''\
@@ -223,6 +233,7 @@ ANSIBLE_PLAYBOOK = textwrap.dedent('''\
     echo "start $playbook" >> "$EVENTS"
     printf '%s\\n' "$@" > "$ARGUMENTS/$playbook"
     echo "color=${ANSIBLE_FORCE_COLOR:-}" >> "$ARGUMENTS/$playbook"
+    echo "results=${ANSIBLE_CALLBACK_RESULT_FORMAT:-}" >> "$ARGUMENTS/$playbook"
     # The playbooks of a step wait for one another, so run one after the other they would never all have started
     step=$(grep -oE '^deploy-(prepare|run)-' <<< "$playbook")
     if [[ -n $step && $playbook != deploy-run-gui.yml ]]; then
@@ -269,9 +280,9 @@ class DeployCopy:
     def sequential(self):
         self.one_at_a_time = True
 
-    def interrupt(self, *args, once_started):
+    def interrupt(self, version, once_started):
         """Ctrl-C, as a terminal sends it to its foreground process group, once a playbook started"""
-        process = subprocess.Popen(self.command(args), env=self.env(args), stdout=subprocess.PIPE,
+        process = subprocess.Popen(self.command(version), env=self.env(), stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, text=True, start_new_session=True)
         for _ in range(200):
             if os.path.exists(self.events_file) and ('start', once_started) in self.events():
@@ -282,25 +293,26 @@ class DeployCopy:
         stdout, _ = process.communicate(timeout=30)
         return subprocess.CompletedProcess(process.args, process.returncode, stdout)
 
-    def run(self, *args, terminal=False):
+    def run(self, version, terminal=False):
         if terminal:
-            return run_on_terminal(self.command(args), self.env(args))
-        return subprocess.run(self.command(args), env=self.env(args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            return run_on_terminal(self.command(version), self.env())
+        return subprocess.run(self.command(version), env=self.env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, timeout=60)
 
-    def command(self, args):
-        return ['bash', os.path.join(self.sepal, 'deploy.sh'), args[0], self.config, *args[1:]]
+    def command(self, version):
+        return ['bash', os.path.join(self.sepal, 'deploy.sh'), version, self.config]
 
-    def env(self, args):
+    def env(self):
         env = {name: value for name, value in os.environ.items()
-               if name not in ['AWS_COMMON', 'ANSIBLE_FORCE_COLOR', 'SEPAL_COLOR', 'SEPAL_TIMED', 'SEPAL_SEQUENTIAL']}
+               if name not in ['AWS_COMMON', 'ANSIBLE_FORCE_COLOR', 'ANSIBLE_CALLBACK_RESULT_FORMAT', 'SEPAL_COLOR',
+                               'SEPAL_TIMED', 'SEPAL_SEQUENTIAL']}
         env.update(PATH=f'{self.bin}:{os.environ["PATH"]}',
                    EVENTS=self.events_file,
                    ARGUMENTS=self.arguments_dir,
                    SWARM_TOKEN=SWARM_TOKEN,
                    FAILING=self.failing_playbook,
                    HANGING=self.hanging_playbook,
-                   HOSTS='1' if len(args) > 1 or self.one_at_a_time else '3')
+                   HOSTS='1' if self.one_at_a_time else '3')
         if self.one_at_a_time:
             env.update(SEPAL_SEQUENTIAL='true')
         return env

@@ -58,6 +58,17 @@ describe('ButtonSelect', () => {
         expect(optionLabels()).toEqual([])
     })
 
+    // A shortcut stands for a click on the button, so a split button gives it to its action, not to its options.
+    it('gives its keybinding to the action of a split button, not to the chevron', () => {
+        const onClick = vi.fn()
+        renderSelect({keybinding: 'Ctrl+n', onClick})
+
+        act(() => document.dispatchEvent(new KeyboardEvent('keydown', {key: 'n', ctrlKey: true, bubbles: true})))
+
+        expect(onClick).toHaveBeenCalledTimes(1)
+        expect(optionLabels()).toEqual([])
+    })
+
     // The tooltip would otherwise sit on top of the options it describes.
     it('hides its tooltip while the options are open, and shows it again once they close', () => {
         vi.useFakeTimers()

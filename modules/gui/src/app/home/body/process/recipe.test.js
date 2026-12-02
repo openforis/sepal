@@ -1,29 +1,37 @@
 import {legacy_createStore as createStore} from 'redux'
-import {Subject} from 'rxjs'
+import {of, Subject} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {initStore} from '~/store'
 import {stubMessages} from '~/stubMessages.test.fixtures'
 
-import {duplicateRecipe, loadRecipes$, saveRecipe} from './recipe'
+import {folderWrites} from './folderWrites'
+import {duplicateRecipe, loadFolders$, loadRecipes$, saveRecipe} from './recipe'
 import {stubPanelApi} from './recipeSession/panelDependencies.test.fixtures'
 
 stubMessages(key => key)
 
-let listings = []
+let listings = [], folderLoads = []
 
-stubPanelApi(() => ({recipe: {
-    loadAll$: () => {
+stubPanelApi(() => ({
+    folder: {loadAll$: () => {
         const response = new Subject()
-        listings.push(response)
+        folderLoads.push(response)
         return response
-    }
-}}))
+    }},
+    recipe: {
+        loadAll$: () => {
+            const response = new Subject()
+            listings.push(response)
+            return response
+        }
+    }}))
 
 let store, restoreStore, subscription
 
 beforeEach(() => {
     listings = []
+    folderLoads = []
 })
 
 afterEach(() => {
@@ -91,4 +99,46 @@ const newRecipe = () => ({
     type: 'CLASSIFICATION',
     placeholder: 'Classification_2026-10-15_10-00-00',
     ui: {unsaved: true}
+})
+
+describe('loading the folder list', () => {
+    it('applies a folder list only if no folder write started while it was asked for', () => {
+        install({})
+        subscription = loadFolders$().subscribe()
+        folderWrites.track(of(null)).subscribe()
+
+        folderLoads[0].next([{id: 'stale'}])
+        expect(processState().folders).toBeUndefined()
+
+        folderLoads[1].next([{id: 'fresh'}])
+        expect(processState().folders).toEqual([{id: 'fresh'}])
+    })
+
+    it.each([
+        ['applies the last answer to a first load', undefined, [{id: 'third'}]],
+        ['drops the last answer when a folder list is shown', [{id: 'shown'}], [{id: 'shown'}]]
+    ])('asks three times at most while folder writes keep starting, and %s', (_case, shown, expected) => {
+        install({folders: shown})
+        subscription = loadFolders$().subscribe()
+
+        ;['first', 'second', 'third'].forEach((id, asked) => {
+            folderWrites.track(of(null)).subscribe()
+            folderLoads[asked].next([{id}])
+        })
+
+        expect(folderLoads).toHaveLength(3)
+        expect(processState().folders).toEqual(expected)
+    })
+
+    it('waits for a pending folder write before asking for the folder list', () => {
+        install({})
+        const write = new Subject()
+        folderWrites.track(write).subscribe()
+
+        subscription = loadFolders$().subscribe()
+        expect(folderLoads).toHaveLength(0)
+
+        write.complete()
+        expect(folderLoads).toHaveLength(1)
+    })
 })

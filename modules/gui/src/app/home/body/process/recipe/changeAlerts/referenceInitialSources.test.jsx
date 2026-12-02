@@ -232,7 +232,7 @@ async function create(model) {
             recipes: [],
             recipeListing: {checkedAt: Date.now()},
             saveStates: {},
-            projects: [],
+            folders: [],
             tabs: [{id: ID, type: 'CHANGE_ALERTS'}],
             selectedTabId: ID
         }

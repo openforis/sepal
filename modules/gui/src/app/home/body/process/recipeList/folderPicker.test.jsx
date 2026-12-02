@@ -1,0 +1,167 @@
+import {act} from 'react'
+import {createRoot} from 'react-dom/client'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+
+vi.mock('~/translate', () => ({msg: key => key}))
+// The real tooltip reads the store and opens in a portal; a passthrough keeps what it is for.
+vi.mock('~/widget/tooltip', () => ({Tooltip: ({children}) => children}))
+vi.mock('~/widget/fastList', () => ({
+    FastList: ({items, itemKey, itemRenderer}) =>
+        items.map(item => <div key={itemKey(item)}>{itemRenderer(item, false)}</div>)
+}))
+vi.mock('~/widget/listItem', () => ({
+    ListItem: ({children, onClick}) => <div data-row onClick={onClick}>{children}</div>
+}))
+vi.mock('~/widget/crudItem', () => ({
+    CrudItem: ({description, descriptionTooltip}) => <span data-tooltip={descriptionTooltip}>{description}</span>
+}))
+
+import {FolderPicker} from './folderPicker'
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+
+describe('FolderPicker', () => {
+    it('lists the root folders first', () => {
+        mount({folders, onSelect: () => {}})
+
+        expect(names()).toEqual(['A', 'B'])
+    })
+
+    it('opens at the root, which it names as the breadcrumb does', () => {
+        mount({folders, onSelect: () => {}})
+
+        expect(currentFolder()).toBe('process.recipeList.root')
+        expect(pathLinks()).toEqual([])
+    })
+
+    it('selects the root when nothing has been navigated into', () => {
+        const onSelect = vi.fn()
+        mount({folders, onSelect})
+
+        clickSelectHere()
+
+        expect(onSelect).toHaveBeenCalledWith(null)
+    })
+
+    it('opens at the folder it is given', () => {
+        mount({folders, folderId: A.id, onSelect: () => {}})
+
+        expect(currentFolder()).toBe('A')
+        expect(names()).toEqual(['C'])
+    })
+
+    it('names the folder it is in', () => {
+        mount({folders, onSelect: () => {}})
+
+        clickOption('A')
+
+        expect(currentFolder()).toBe('A')
+    })
+
+    it('offers the whole name of a folder, which a row may be too narrow to show', () => {
+        mount({folders, onSelect: () => {}})
+
+        const tooltips = [...container.querySelectorAll('[data-tooltip]')].map(el => el.dataset.tooltip)
+
+        expect(tooltips).toEqual(['A', 'B'])
+    })
+
+    it('says so when the folder it is in holds no folders', () => {
+        mount({folders, folderId: C.id, onSelect: () => {}})
+
+        expect(names()).toEqual([])
+        expect(container.textContent).toContain('process.folder.none')
+    })
+
+    it('goes back up the path it has walked', () => {
+        mount({folders, onSelect: () => {}})
+        clickOption('A')
+
+        clickPathLink('process.recipeList.root')
+
+        expect(names()).toEqual(['A', 'B'])
+    })
+
+    it('tells where it has gone, as it goes', () => {
+        const onNavigate = vi.fn()
+        mount({folders, onNavigate})
+
+        clickOption('A')
+        clickPathLink('process.recipeList.root')
+
+        expect(onNavigate.mock.calls).toEqual([['a'], [null]])
+    })
+
+    it('holds back the selection of a folder it may not pick, and offers it again elsewhere', () => {
+        mount({folders, folderId: A.id, canSelect: folderId => folderId !== A.id, onSelect: () => {}})
+        expect(selectHereButton().disabled).toBe(true)
+
+        clickOption('C')
+
+        expect(selectHereButton().disabled).toBe(false)
+    })
+
+    // A dialog around the picker may carry the action in its own buttons.
+    it('offers no button of its own without a selection to hand over', () => {
+        mount({folders, onNavigate: () => {}})
+
+        expect(selectHereButton()).toBeUndefined()
+    })
+
+    it('selects the folder that was navigated into', () => {
+        const onSelect = vi.fn()
+        mount({folders, onSelect})
+
+        clickOption('A')
+        clickSelectHere()
+
+        expect(onSelect).toHaveBeenCalledWith('a')
+    })
+})
+
+const A = {id: 'a', name: 'A', parentId: null}
+const B = {id: 'b', name: 'B', parentId: null}
+const C = {id: 'c', name: 'C', parentId: 'a'}
+const folders = [A, B, C]
+
+let mounted
+let container
+
+const mount = props => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    act(() => root.render(<FolderPicker {...props}/>))
+    mounted.push(() => {
+        act(() => root.unmount())
+        container.remove()
+    })
+}
+
+const options = () => [...container.querySelectorAll('[data-row]')]
+
+const names = () => options().map(el => el.textContent)
+
+const clickOption = name => act(() => options().find(el => el.textContent === name).click())
+
+// The root has only an icon, so it is known by the name a screen reader is given.
+const nameOf = element => element.getAttribute('aria-label') || element.textContent
+
+const currentFolder = () => nameOf(container.querySelector('nav [aria-current="page"]'))
+
+const pathLinks = () => [...container.querySelectorAll('nav button')].map(nameOf)
+
+const clickPathLink = name => act(() => [...container.querySelectorAll('nav button')].find(el => nameOf(el) === name).click())
+
+const selectHereButton = () => [...container.querySelectorAll('button')]
+    .find(el => el.textContent === 'process.folder.selectHere')
+
+const clickSelectHere = () => act(() => selectHereButton().click())
+
+beforeEach(() => {
+    mounted = []
+})
+
+afterEach(() => {
+    mounted.forEach(unmount => unmount())
+})

@@ -155,6 +155,35 @@ describe('CrudItem error mark', () => {
     })
 })
 
+describe('CrudItem descriptions', () => {
+    it.each([true, false])('uses single-line text when singleLine is %s', singleLine => {
+        mount({title: 'Optical mosaic', description: 'nairobi_mosaic', singleLine})
+
+        expect(Boolean(container.querySelector(`.${styles.nowrap}`))).toBe(singleLine)
+    })
+
+    it.each([300, 120])('shows the full description when its width %s exceeds the visible area', scrollWidth => {
+        const description = 'Kenya/2024/nairobi_mosaic'
+        mount({description, descriptionTooltip: description, singleLine: true})
+        const text = container.querySelector(`.${styles.description}`)
+        Object.defineProperties(text, {
+            scrollWidth: {value: scrollWidth},
+            clientWidth: {value: 120}
+        })
+
+        hover(text)
+
+        expect(text.classList.contains(styles.tooltipped)).toBe(true)
+        const popup = tooltip()
+        if (scrollWidth > 120) {
+            expect(popup?.textContent).toBe(description)
+            expect(popup?.className).toContain('rc-tooltip-placement-bottom')
+        } else {
+            expect(popup?.style.visibility ?? 'hidden').toBe('hidden')
+        }
+    })
+})
+
 const mount = props =>
     act(() => root.render(
         <Provider store={store}>

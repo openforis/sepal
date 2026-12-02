@@ -4,6 +4,8 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import lookStyles from '~/style/look.module.css'
 
+import {CrudItem} from './crudItem'
+import crudItemStyles from './crudItem.module.css'
 import {EventShield} from './eventShield'
 import {FastList} from './fastList'
 import styles from './fastList.module.css'
@@ -24,7 +26,10 @@ describe('FastList hover', () => {
     beforeEach(() => {
         vi.useFakeTimers()
         vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () {
-            return {height: this.querySelectorAll('[data-item]').length * ITEM_HEIGHT}
+            const index = this.getAttribute('data-fast-list-index')
+            return index === null
+                ? {top: 0, height: this.querySelectorAll('[data-item]').length * ITEM_HEIGHT}
+                : {top: Number(index) * ITEM_HEIGHT, bottom: (Number(index) + 1) * ITEM_HEIGHT}
         })
         viewport.scrollTop = 0
         vi.stubGlobal('MutationObserver', class {
@@ -388,4 +393,109 @@ describe('FastList hover', () => {
             : mouseShield()
                 ? 'off'
                 : 'mouse'
+})
+
+describe('FastList rows of different heights', () => {
+    let container, root, heights, viewport
+
+    beforeEach(() => {
+        vi.useFakeTimers()
+        heights = {}
+        vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () {
+            return boundsOf(this)
+        })
+        viewport = {clientHeight: 100, scrollTop: 0}
+        container = document.createElement('div')
+        document.body.appendChild(container)
+        root = createRoot(container)
+    })
+
+    afterEach(() => {
+        act(() => root.unmount())
+        container.remove()
+        vi.restoreAllMocks()
+        vi.useRealTimers()
+    })
+
+    it('leaves the lines to the row, which may wrap them', () => {
+        renderList({itemRenderer: ({id}) => <CrudItem title={id} description='A description'/>})
+
+        expect(container.querySelector(`.${crudItemStyles.nowrap}`)).toBeNull()
+    })
+
+    it('draws only the rows near the view in a long list', () => {
+        renderList({items: manyItems(1000)})
+
+        expect(container.querySelectorAll('[data-item]').length).toBeLessThan(300)
+    })
+
+    it('an arrow key scrolls to a row where it is drawn, whatever the heights of the rows above it', () => {
+        heights = {2: 3 * ITEM_HEIGHT, 3: 3 * ITEM_HEIGHT}
+        renderList({items: manyItems(10)})
+
+        times(4, () => press('ArrowDown'))
+
+        const bottomOfFourthRow = ITEM_HEIGHT + ITEM_HEIGHT + 3 * ITEM_HEIGHT + 3 * ITEM_HEIGHT
+        expect(viewport.scrollTop).toEqual(bottomOfFourthRow - viewport.clientHeight)
+    })
+
+    const manyItems = count =>
+        Array.from({length: count}, (_, index) => ({id: `item-${index}`}))
+
+    const times = (count, action) =>
+        Array.from({length: count}).forEach(action)
+
+    const renderList = props => {
+        act(() => root.render(
+            <EventShield>
+                <FastList
+                    items={[{id: 'a'}, {id: 'b'}, {id: 'c'}]}
+                    itemKey={({id}) => id}
+                    itemRenderer={({id}, hovered) => <div data-item><ListItem hovered={hovered} onClick={() => {}}>{id}</ListItem></div>}
+                    {...props}
+                />
+            </EventShield>
+        ))
+        sizeViewport()
+        scrollTo(viewport.scrollTop)
+        act(() => vi.advanceTimersByTime(100))
+    }
+
+    const viewportElement = () => container.querySelector(`.${scrollableStyles.scrollable}`)
+
+    const sizeViewport = () => {
+        const element = viewportElement()
+        Object.defineProperties(element, {
+            clientHeight: {configurable: true, get: () => viewport.clientHeight},
+            scrollHeight: {configurable: true, get: () => 100000},
+            scrollTop: {
+                configurable: true,
+                get: () => viewport.scrollTop,
+                set: top => {
+                    viewport.scrollTop = top
+                    element.dispatchEvent(new Event('scroll'))
+                }
+            }
+        })
+    }
+
+    const scrollTo = top => {
+        viewport.scrollTop = top
+        act(() => viewportElement().dispatchEvent(new Event('scroll')))
+    }
+
+    const boundsOf = element => {
+        const heightOf = row => heights[row.getAttribute('data-fast-list-index')] ?? ITEM_HEIGHT
+        if (element.hasAttribute('data-fast-list-index')) {
+            const rows = [...container.querySelectorAll('[data-fast-list-index]')]
+            const top = rows.slice(0, rows.indexOf(element)).reduce((total, row) => total + heightOf(row), 0)
+            return {top, bottom: top + heightOf(element), height: heightOf(element)}
+        }
+        const height = [...element.querySelectorAll('[data-fast-list-index]')]
+            .reduce((total, row) => total + heightOf(row), 0)
+        return {top: 0, bottom: height, height}
+    }
+
+    const press = key =>
+        act(() => document.dispatchEvent(new KeyboardEvent('keydown', {key})))
 })

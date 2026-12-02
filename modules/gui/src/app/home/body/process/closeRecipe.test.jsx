@@ -25,8 +25,8 @@ import * as recipeTypes from './recipeTypes'
 stubMessages((key, values) => values ? `${key} ${JSON.stringify(values)}` : key)
 
 stubPanelApi(() => ({
-    recipe: {loadAll$: () => of([]), save$: () => NEVER, load$: () => NEVER},
-    project: {loadAll$: () => of([])}
+    recipe: {ws: () => ({downstream$: NEVER}), loadAll$: () => of([]), save$: () => NEVER, load$: () => NEVER},
+    folder: {loadAll$: () => of([])}
 }))
 
 stubPanelFunctions(recipeTypes, {registerRecipeTypes: () => () => {}})
@@ -127,7 +127,7 @@ async function openWithWizardDraft() {
 async function open(process) {
     const initialState = {
         user: {currentUser: {username: 'user'}},
-        process: {...process, recipes: [], projects: [], recipeListing: {checkedAt: Date.now()}, saveStates: {}},
+        process: {...process, recipes: [], folders: [], recipeListing: {checkedAt: Date.now()}, saveStates: {}},
         dimensions: {width: 1024, height: 768}
     }
     store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)
@@ -140,7 +140,7 @@ async function open(process) {
             <ActivationContext id='root'>
                 <EventShield>
                     <PortalContainer/>
-                    <Process projects={[]} recipes={[]}/>
+                    <Process folders={[]} recipes={[]}/>
                 </EventShield>
             </ActivationContext>
         </Provider>

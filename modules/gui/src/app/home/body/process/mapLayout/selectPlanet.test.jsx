@@ -92,7 +92,7 @@ const show = async () => {
         process: {
             loadedRecipes: {[OWNER]: {id: OWNER, type: 'MOSAIC', model: {}, layers, ui: {}}},
             recipes: [],
-            projects: [],
+            folders: [],
             saveStates: {},
             tabs: [{id: OWNER}]
         }

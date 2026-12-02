@@ -665,7 +665,7 @@ const sessionState = () => ({
         recipes: LISTING,
         recipeListing: {checkedAt: Date.now()},
         saveStates: {},
-        projects: []
+        folders: []
     },
     assets: {user: [SEGMENTS_ASSET, OTHER_ASSET].map(id => ({id, updateTime: 'T1'})), other: []},
     dimensions: {width: 1024, height: 768}

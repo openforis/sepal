@@ -144,7 +144,7 @@ const open = async ({classification}, {load$: reads} = {}) => {
                 }
             }},
             recipes: [{id: CLASSIFICATION, name: 'A classification', type: 'CLASSIFICATION'}],
-            projects: [],
+            folders: [],
             tabs: []
         }
     }

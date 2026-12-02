@@ -683,7 +683,7 @@ async function open(t, dataSets, dates, overrides = {}, groups = toGroups(dataSe
             recipes: records.map(({id, type}) => ({id, name: id, type, revision: 1})),
             recipeListing: {checkedAt: Date.now()},
             saveStates: {},
-            projects: []
+            folders: []
         }
     }
     store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)

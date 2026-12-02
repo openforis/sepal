@@ -8,6 +8,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {ccdcMeasures, ccdcOutputBands} from '#sepal/recipe/type/ccdc'
 import * as assetDestination from '~/app/home/body/process/recipe/retrieve/assetDestination'
 import {SourceEvidenceSync} from '~/app/home/body/process/recipe/sources/sourceEvidenceSync'
+import * as folderActions from '~/app/home/body/process/recipeList/folderActions'
 import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
 import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
@@ -67,6 +68,9 @@ stubPanelApi(() => ({
     }
 }))
 const delivery = useRetrieveDelivery()
+const rememberFolderDefaults = vi.fn()
+stubPanelFunctions(folderActions, {rememberFolderDefaults})
+beforeEach(() => rememberFolderDefaults.mockClear())
 // The key stands for the message, with any values it names appended, so a message that has to identify
 // something is asserted on what it identifies rather than on which key it used.
 stubMessages((key, values) => [
@@ -188,6 +192,46 @@ describe('applying a CCDC Slice', () => {
             bands: {selection: ['ndvi', 'tStart']},
             pyramidingPolicy: {ndvi: 'mean', tStart: 'mean'}
         })
+    })
+})
+
+describe('remembering a Retrieve destination', () => {
+    const folder = {id: 'folder-1', name: 'Kenya', defaultWorkspaceFolder: 'kept/workspace'}
+
+    it.each([
+        ['Mosaic', true],
+        ['CCDC Slice', true],
+        ['CCDC Slice', false]
+    ])('submits %s with folder data loaded: %s', async (type, loaded) => {
+        const isSlice = type === 'CCDC Slice'
+        const recipe = isSlice ? {
+            id: 'slice-1', type: 'CCDC_SLICE', title: 'A slice',
+            model: {
+                source: {type: 'RECIPE_REF', id: CCDC.id},
+                date: {dateType: 'SINGLE', date: '2020-01-01'},
+                options: {gapStrategy: 'MASK', harmonics: 3}
+            },
+            ui: {retrieve: {destination: 'GEE', baseBands: ['ndvi'], bandTypes: ['value'], segmentBands: []}}
+        } : opticalForExport()
+        recipe.folderId = folder.id
+        if (isSlice) {
+            observed.answer = ({recipe}) => ccdcOutputBands(ccdcMeasures({model: recipe.model}))
+        }
+
+        await open({
+            recipes: isSlice ? [recipe, CCDC] : [recipe],
+            id: recipe.id,
+            Panel: isSlice ? SliceRetrieve : OpticalRetrieve,
+            observation: null,
+            folders: loaded ? [folder] : null
+        })
+        await click(isSlice ? 'process.ccdcSlice.panel.retrieve.apply' : 'process.retrieve.apply')
+
+        expect(delivery.tasks).toHaveLength(1)
+        expect(rememberFolderDefaults.mock.calls).toEqual(loaded ? [[folder.id, {
+            defaultAssetFolder: 'users/x',
+            defaultWorkspaceFolder: 'kept/workspace'
+        }]] : [])
     })
 })
 
@@ -1334,7 +1378,7 @@ const open = async (args = {}) => {
     await advanceBy(PAST_MINIMUM_MS)
 }
 
-const mountPanel = async ({recipes = [MASKING, MOSAIC], id = MASKING.id, Panel = Retrieve, observation = maskingObservation, googleAccount = true} = {}) => {
+const mountPanel = async ({recipes = [MASKING, MOSAIC], id = MASKING.id, Panel = Retrieve, observation = maskingObservation, googleAccount = true, folders = []} = {}) => {
     const [, ...sources] = recipes
     listed.recipes = sources.map(({id, type}) => ({id, name: id, type}))
     store = createStore(
@@ -1344,7 +1388,7 @@ const mountPanel = async ({recipes = [MASKING, MOSAIC], id = MASKING.id, Panel =
             process: {
                 loadedRecipes: Object.fromEntries(recipes.map(recipe => [recipe.id, recipe])),
                 recipes: sources.map(({id, type}) => ({id, name: id, type})),
-                projects: [],
+                folders,
                 tabs: []
             }
         }, action) => action.reduce ? action.reduce(state) : state

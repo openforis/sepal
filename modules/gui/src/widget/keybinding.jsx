@@ -63,10 +63,16 @@ class _Keybinding extends React.Component {
 
     createKeybinding() {
         this.keybinding = {
-            isEnabled: () => !this.props.disabled && this.props.interactionEnabled,
+            isEnabled: () => !this.isDisabled() && this.props.interactionEnabled,
             handler: this.handle.bind(this),
             handles: this.handlesKey
         }
+    }
+
+    // A function is asked at keydown, so a binding can stand aside, leaving the key to the browser.
+    isDisabled() {
+        const {disabled} = this.props
+        return _.isFunction(disabled) ? disabled() : disabled
     }
 
     handlesKey(key) {

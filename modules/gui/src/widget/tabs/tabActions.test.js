@@ -4,7 +4,7 @@ import {afterEach, describe, expect, it} from 'vitest'
 import {initStore, select} from '~/store'
 import {stubMessages} from '~/stubMessages.test.fixtures'
 
-import {reorderedTabs, setTabPlaceholder} from './tabActions'
+import {closeTab, reorderedTabs, setTabPlaceholder} from './tabActions'
 
 stubMessages(key => key)
 
@@ -38,6 +38,34 @@ describe('reorderedTabs', () => {
     it('handles empty inputs', () => {
         expect(reorderedTabs([], ['a'])).toEqual([])
         expect(reorderedTabs([tab('a')], [])).toEqual([tab('a')])
+    })
+})
+
+describe('closeTab', () => {
+    let release
+
+    afterEach(() => release?.())
+
+    const holdTabs = (tabs, selectedTabId) => {
+        const initial = {process: {tabs, selectedTabId}}
+        release = initStore(createStore((state = initial, action) => action.reduce ? action.reduce(state) : state))
+    }
+
+    it.each([
+        ['selects the next tab when the selected tab closes', 'b', 'b', 'c', ['a', 'c']],
+        ['keeps the selected tab when a background tab closes', 'a', 'c', 'c', ['b', 'c']],
+        ['leaves the tabs alone when none has the id', 'missing', 'b', 'b', ['a', 'b', 'c']]
+    ])('%s', (_description, id, selectedTabId, selected, remaining) => {
+        holdTabs([tab('a'), tab('b'), tab('c')], selectedTabId)
+
+        closeTab(id, 'process')
+        if (id !== 'missing') {
+            expect(select(['process', 'tabs', {id}, 'ui.closing'])).toBe(true)
+        }
+        return new Promise(resolve => setImmediate(resolve)).then(() => {
+            expect(select('process.tabs').map(({id}) => id)).toEqual(remaining)
+            expect(select('process.selectedTabId')).toBe(selected)
+        })
     })
 })
 

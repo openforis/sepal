@@ -331,7 +331,7 @@ const resolved = ({id = 'recipe-1', bands}) => ({
 
 const recipeOf = ({retrieveOptions = {destination: 'GEE', useAllBands: true}} = {}) => ({
     id: 'recipe-1',
-    projectId: 'project-1',
+    folderId: 'folder-1',
     type: 'SYNTHETIC',
     title: 'A synthetic recipe',
     model: {dates: {startDate: '2020-01-01'}},

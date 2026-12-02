@@ -12,7 +12,7 @@ import {
 import {withRetrieveOutput} from '~/app/home/body/process/recipe/retrieve/withRetrieveOutput'
 import {WorkspaceDestination} from '~/app/home/body/process/recipe/retrieve/workspaceDestination'
 import {RecipeFormPanel, recipeFormPanel} from '~/app/home/body/process/recipeFormPanel'
-import {updateProject} from '~/app/home/body/process/recipeList/projects'
+import {rememberFolderDefaults} from '~/app/home/body/process/recipeList/folderActions'
 import {asFunctionalComponent} from '~/classComponent'
 import {compose} from '~/compose'
 import {connect} from '~/connect'
@@ -88,11 +88,11 @@ const constraints = {
 }
 
 const mapStateToProps = state => ({
-    projects: selectFrom(state, 'process.projects')
+    folders: selectFrom(state, 'process.folders')
 })
 
 const mapRecipeToProps = recipe => ({
-    projectId: recipe.projectId
+    folderId: recipe.folderId
 })
 
 class _Retrieve extends React.Component {
@@ -613,12 +613,11 @@ class _Retrieve extends React.Component {
         const outcome = this.props.submitRetrieveOutput({retrieveOptions: values, requestOf: sliceRequest, task: retrieveTask})
         if (outcome.status === DISPATCH_STARTED) {
             const {assetId, workspacePath} = values
-            const project = this.findProject()
-            if (project) {
-                updateProject({
-                    ...project,
-                    defaultAssetFolder: assetId ? dirname(assetId) : project.defaultAssetFolder,
-                    defaultWorkspaceFolder: workspacePath ? dirname(workspacePath) : project.defaultWorkspaceFolder
+            const folder = this.findFolder()
+            if (folder) {
+                rememberFolderDefaults(folder.id, {
+                    defaultAssetFolder: assetId ? dirname(assetId) : folder.defaultAssetFolder,
+                    defaultWorkspaceFolder: workspacePath ? dirname(workspacePath) : folder.defaultWorkspaceFolder
                 })
             }
         }
@@ -659,9 +658,9 @@ class _Retrieve extends React.Component {
         return this.props.retrieveOutput.output.bands.map(({name}) => name)
     }
 
-    findProject() {
-        const {projects, projectId} = this.props
-        return projects.find(({id}) => id === projectId)
+    findFolder() {
+        const {folders, folderId} = this.props
+        return folders?.find(({id}) => id === folderId)
     }
 
     requiresDestinationValidation(props = this.props) {
