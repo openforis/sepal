@@ -45,7 +45,7 @@ every_module_run_by_a_playbook_has_its_digest_pinned() {
     for host in sepal-apps sepal-storage; do
         while read -r module; do
             count=$((count + 1))
-            grep -E '^ *host_images:' "$PLAYBOOKS/deploy-prepare-$host.yml" | grep -qE "[[ ,]$module[],]" ||
+            grep -E '^ *host_images:' "$PLAYBOOKS/deploy-prepare-$host.yml" | grep -qE "[[ ,]${module}[],]" ||
                 unpinned+=("deploy-run-$host.yml runs $module but deploy-prepare-$host.yml's host_images does not list it")
         done < <(grep -E '^[[:space:]]*-[[:space:]]*\{[[:space:]]*role: run-module' "$PLAYBOOKS/deploy-run-$host.yml" |
             sed -E 's/.*module: *([a-z0-9-]+).*/\1/')

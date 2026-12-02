@@ -71,6 +71,9 @@ The regular `Sepal`, `Sepal-test` and `Sepal-hotfix` jobs run tests by default. 
 results only for unchanged test and service images. A failed suite blocks image publishing.
 `SKIP_TESTS=true` explicitly bypasses the gate and leaves the job's passing record unchanged.
 
+Node and Vitest size their pools from the CPUs available to the test container, reserving one CPU when
+possible. On two-CPU hosts the GUI keeps two workers.
+
 The ops image seeds these job defaults at Jenkins startup. Redeploy it to update existing jobs, then
 check a regular `Sepal-test` build for the suite results and the passing gate before publishing.
 
