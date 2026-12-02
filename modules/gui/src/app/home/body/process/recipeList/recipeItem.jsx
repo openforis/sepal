@@ -26,6 +26,7 @@ export const RecipeItem = ({
             dragCancelOnEscape
             onClick={() => edit ? onSelect(recipe.id) : onClick(recipe)}>
             <CrudItem
+                unsafeRemove
                 singleLine
                 icon='globe'
                 iconSize='lg'

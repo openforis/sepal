@@ -23,7 +23,7 @@ export const watchHiddenRecipeTabs = () => {
             previous = lists
             const open = openRecipes()
             closeRecipes(_.union(
-                recipesInLeftFolders(earlier.folders, lists.folders, open),
+                recipesInLeftFolders(earlier.folders, lists.folders, open.filter(recipe => recipe.draft)),
                 recipesThatLeftTheList(earlier.recipes, lists.recipes, open.map(({id}) => id))
             ))
         }
@@ -62,7 +62,12 @@ const openRecipes = () => {
     const loadedRecipes = select('process.loadedRecipes') || {}
     return (select('process.tabs') || []).flatMap(({id}) => {
         const recipe = listed.get(id) ?? loadedRecipes[id]
-        return recipe ? [{id, folderId: recipe.folderId}] : []
+        // Folder and recipe lists arrive independently. Only a draft has no saved placement to wait for.
+        if (!recipe) {
+            return []
+        }
+        const draft = !isListed(recipe) && recipe.revision == null && loadedRecipes[id]?.revision == null
+        return [{id, folderId: recipe.folderId, draft}]
     })
 }
 

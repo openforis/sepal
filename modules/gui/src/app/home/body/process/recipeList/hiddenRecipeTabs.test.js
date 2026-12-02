@@ -88,7 +88,7 @@ describe('recipesThatLeftTheList', () => {
 })
 
 describe('watchHiddenRecipeTabs', () => {
-    it('closes an open recipe whose folder another tab removed, and forgets its save state', () => {
+    it('closes a draft whose folder another tab removed, and forgets its save state', () => {
         storeHolds({
             folders: [KENYA, MOZAMBIQUE],
             tabs: [tab('r1')],
@@ -134,6 +134,42 @@ describe('watchHiddenRecipeTabs', () => {
 
         expect(server.closedTabs).toEqual([])
         expect(select('process.loadedRecipes')).toEqual({r1: loaded})
+    })
+
+    it('keeps unsaved edits when the old folder disappears before the moved recipe is listed', () => {
+        const loaded = {...recipe('r1', KENYA.id), ui: {unsaved: true}}
+        storeHolds({
+            folders: [KENYA, MOZAMBIQUE],
+            recipes: [listed('r1', KENYA.id)],
+            tabs: [tab('r1')],
+            loadedRecipes: {r1: loaded}
+        })
+        loadFolders$().subscribe()
+        loadRecipes$().subscribe()
+
+        answer('loadFolders', [MOZAMBIQUE])
+        answer('loadRecipes', [listed('r1', MOZAMBIQUE.id)])
+
+        expect(server.closedTabs).toEqual([])
+        expect(select('process.loadedRecipes.r1.ui.unsaved')).toBe(true)
+    })
+
+    it('closes an edited saved recipe when the following recipe list confirms its removal', () => {
+        storeHolds({
+            folders: [KENYA],
+            recipes: [listed('r1', KENYA.id)],
+            tabs: [tab('r1')],
+            loadedRecipes: {r1: {...recipe('r1', KENYA.id), ui: {unsaved: true}}}
+        })
+        loadFolders$().subscribe()
+        loadRecipes$().subscribe()
+
+        answer('loadFolders', [])
+        expect(server.closedTabs).toEqual([])
+        answer('loadRecipes', [])
+
+        expect(server.closedTabs).toEqual([['process', 'r1']])
+        expect(select('process.loadedRecipes')).toEqual({})
     })
 
     // Storage refuses every save of a removed recipe.

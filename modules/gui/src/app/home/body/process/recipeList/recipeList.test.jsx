@@ -120,7 +120,6 @@ const mount = (props = {}) => {
             filterValues={[]}
             selectedIds={[]}
             onClick={() => {}}
-            onRemove={() => {}}
             {...renderedProps}
         />
     ))
@@ -287,16 +286,14 @@ describe('removing', () => {
         expect(dialogMessage()).toBe('process.recipeList.remove.confirm kind=mixed recipes=1 folders=1')
     })
 
-    it('a single recipe keeps its own confirmation', () => {
-        const onRemove = vi.fn()
-        mount({onRemove})
-
+    it('confirms the original placement when a single recipe moves while the dialog is open', () => {
+        const rerender = mount()
         act(() => rowFor(AT_ROOT.name).onRemove())
+        rerender({recipes: recipes.map(recipe => recipe.id === AT_ROOT.id ? {...recipe, folderId: KENYA.id} : recipe)})
 
-        expect(rowFor(AT_ROOT.name).unsafeRemove).toBeFalsy()
-        expect(onRemove).toHaveBeenCalledWith(AT_ROOT.id)
-        expect(confirms).toEqual([])
-        expect(removeItems).not.toHaveBeenCalled()
+        expect(dialogRowIds()).toEqual([AT_ROOT.id])
+        confirm()
+        expect(removeItems).toHaveBeenCalledWith([recipeItem(AT_ROOT)])
     })
 })
 

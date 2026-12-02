@@ -79,15 +79,15 @@ const placedIn = (folders, item) => {
     return stored ? stored.parentId : item.folderId
 }
 
-// One request takes the top-most items: each folder goes with everything below it, and each recipe whatever folder
-// it is in. The entry keeps where each recipe was, for a redo to expect it there, but only the recipes the server
-// says this removal took: an undo restoring one another tab removed first would revert that tab's change.
+// The dialog captures the top-most selection and its placements before confirmation.
 export const removeItems = items => {
-    const {folders, recipes} = removal(items)
+    const folders = items.filter(({kind}) => kind === 'folder').map(({folder}) => folderValues(folder))
+    const recipes = items.filter(({kind}) => kind === 'recipe')
+        .map(({id, folderId}) => ({id, folderId: rootOrId(folderId)}))
     if (!folders.length && !recipes.length) {
         return
     }
-    removeItems$({folders: folders.map(asSeen), recipes: recipes.map(({id}) => id)}).pipe(
+    removeItems$({folders: folders.map(asSeen), recipes}).pipe(
         map(({removedIds, branch}) => ({folders, recipes: recipes.filter(({id}) => removedIds.includes(id)), branch})),
         filter(removed => removed.folders.length > 0 || removed.recipes.length > 0),
         checkHistoryAfter()
@@ -137,19 +137,6 @@ const foldersMoved$ = (folders, parentId) =>
             )
         }).pipe(tap({error: folderWriteFailed}))
     ))
-
-// Each folder as the store shows it, and each recipe in the folder the store shows it in.
-const removal = items => {
-    const topMost = topMostItems(select('process.folders') ?? [], items)
-    return {
-        folders: topMost
-            .filter(({kind}) => kind === 'folder')
-            .map(({folder}) => folderValues(current(folder))),
-        recipes: topMost
-            .filter(({kind}) => kind === 'recipe')
-            .map(recipe => ({id: recipe.id, folderId: listedFolderId(recipe)}))
-    }
-}
 
 // What the requests of one action applied, up to the first one that failed: that one has reported itself, and
 // those after it are not sent. Nothing comes when nothing applied.

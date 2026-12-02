@@ -63,7 +63,7 @@ class _RecipeList extends React.Component {
     state = {
         edit: false,
         move: false,
-        remove: false,
+        remove: null,
         editFolder: null,
         creatingFolder: false,
         preselectedIds: null,
@@ -325,7 +325,7 @@ class _RecipeList extends React.Component {
         return (
             <ItemsConfirm
                 action='remove'
-                items={this.getFilteredPreselectedItems()}
+                items={this.state.remove}
                 counted={this.getConfirmedItems()}
                 isConfirmed={id => this.isConfirmed(id)}
                 onToggle={this.toggleConfirmed}
@@ -382,7 +382,7 @@ class _RecipeList extends React.Component {
                 />
             )
         } else {
-            const {onDuplicate, onRemove} = this.props
+            const {onDuplicate} = this.props
             return (
                 <RecipeItem
                     recipe={item.recipe}
@@ -397,7 +397,7 @@ class _RecipeList extends React.Component {
                     onClick={recipe => this.handleClick(recipe)}
                     onSelect={recipeId => this.toggleOne(recipeId)}
                     onDuplicate={onDuplicate}
-                    onRemove={onRemove}
+                    onRemove={id => this.setRemove([id])}
                 />
             )
         }
@@ -432,17 +432,13 @@ class _RecipeList extends React.Component {
     // An item below a folder it lists goes with that folder, so the dialog names it only once, as the folder's.
     setRemove(ids) {
         if (ids) {
-            const topMostIds = this.topMostIds(ids)
-            this.setState({remove: true, preselectedIds: topMostIds, confirmedIds: topMostIds})
+            const items = this.getItems().filter(({id}) => ids.includes(id))
+            const confirmedIds = topMostItems(this.props.folders, items.map(asDragged)).map(({id}) => id)
+            const remove = items.filter(({id}) => confirmedIds.includes(id))
+            this.setState({remove, confirmedIds})
         } else {
-            this.setState({remove: false, preselectedIds: null, confirmedIds: null})
+            this.setState({remove: null, confirmedIds: null})
         }
-    }
-
-    topMostIds(ids) {
-        const {folders} = this.props
-        const items = this.getItems().filter(({id}) => ids.includes(id))
-        return topMostItems(folders, items.map(asDragged)).map(({id}) => id)
     }
 
     getRecipeTypeName(type) {
@@ -537,8 +533,8 @@ class _RecipeList extends React.Component {
     }
 
     getConfirmedItems() {
-        const {confirmedIds} = this.state
-        return this.getItems().filter(({id}) => confirmedIds.includes(id))
+        const {confirmedIds, remove} = this.state
+        return (remove ?? this.getItems()).filter(({id}) => confirmedIds.includes(id))
     }
 
     removeSelected() {
@@ -583,7 +579,6 @@ RecipeList.propTypes = {
     recipeId: PropTypes.string,
     onClick: PropTypes.func,
     onDuplicate: PropTypes.func,
-    onRemove: PropTypes.func,
     onSelect: PropTypes.func
 }
 

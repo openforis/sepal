@@ -238,28 +238,26 @@ describe('removing recipes and folders', () => {
         expect(world.requests).toEqual([['removeItems', {folders: [asSeen(KENYA)], recipes: []}]])
     })
 
-    it('removes the recipes by id, whatever folder they are in', () => {
+    it('sends the confirmed placement even if the store has since seen a move', () => {
+        given({recipes: [{...AT_ROOT, folderId: KENYA.id}, IN_2024]})
         removeItems([recipe(AT_ROOT), recipe(IN_2024)])
 
-        expect(world.requests).toEqual([['removeItems', {folders: [], recipes: [AT_ROOT.id, IN_2024.id]}]])
+        expect(world.requests).toEqual([['removeItems', {folders: [], recipes: [
+            {id: AT_ROOT.id, folderId: null}, {id: IN_2024.id, folderId: Y2024.id}
+        ]}]])
+        fail(httpError('RECIPE_PLACEMENT_CHANGED'))
+        expect(world.closedTabs).toEqual([])
+        expect(entries()).toEqual([])
+        expect(world.reloads.sort()).toEqual(['folders', 'recipes'])
     })
 
-    it('sends only the top-most items of a selection', () => {
-        removeItems([recipe(IN_2024), folder(KENYA), folder(Y2024), recipe(AT_ROOT), folder(MOZAMBIQUE)])
-
-        expect(world.requests).toEqual([['removeItems', {
-            folders: [asSeen(KENYA), asSeen(MOZAMBIQUE)],
-            recipes: [AT_ROOT.id]
-        }]])
-    })
-
-    it('sends each folder with the name and parent the store shows', () => {
+    it('sends each folder with its confirmed name and parent', () => {
         const renamed = {...KENYA, name: 'Kenia'}
         given({folders: FOLDERS.map(existing => existing.id === KENYA.id ? renamed : existing)})
 
         removeItems([folder(KENYA)])
 
-        expect(world.requests).toEqual([['removeItems', {folders: [asSeen(renamed)], recipes: []}]])
+        expect(world.requests).toEqual([['removeItems', {folders: [asSeen(KENYA)], recipes: []}]])
     })
 
     it('records one entry that holds the hidden branch', () => {
@@ -310,17 +308,6 @@ describe('removing recipes and folders', () => {
         expect(world.reloads.sort()).toEqual(['folders', 'recipes'])
         expect(world.closedTabs).toEqual([])
         expect(entries()).toEqual([])
-    })
-
-    // Another tab removed it first, so this removal took nothing an undo could restore.
-    it('records nothing for a removal that took no recipe, and still closes its tab', () => {
-        given({removedElsewhere: [AT_ROOT.id]})
-
-        removeItems([recipe(AT_ROOT)])
-        land()
-
-        expect(entries()).toEqual([])
-        expect(world.closedTabs).toEqual([AT_ROOT.id])
     })
 })
 
@@ -442,11 +429,11 @@ beforeEach(() => {
     given({})
 })
 
-// The server and this tab's store start out agreeing, apart from recipes another tab already removed.
-const given = ({folders = FOLDERS, recipes = RECIPES, removedElsewhere = []}) => {
+// The server and this tab's store start out agreeing.
+const given = ({folders = FOLDERS, recipes = RECIPES}) => {
     world.server = {
         folders: structuredClone(folders),
-        recipes: recipes.map(recipe => ({...recipe, removed: removedElsewhere.includes(recipe.id)}))
+        recipes: structuredClone(recipes)
     }
     world.store['process.folders'] = structuredClone(folders)
     world.store['process.recipes'] = structuredClone(recipes)
