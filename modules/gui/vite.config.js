@@ -52,6 +52,8 @@ export default defineConfig({
     },
     plugins: [resolveSharedDeps, react()],
     test: {
+        // Test files share a module cache and must restore any state they change.
+        isolate: false,
         globals: true,
         environment: 'happy-dom',
         setupFiles: ['./src/test.setup.js']

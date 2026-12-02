@@ -24,7 +24,6 @@ ADD lib/js/shared/src ${SHARED}/src
 # Test stage: the tests and the linter
 FROM source AS test
 ADD modules/${MODULE_NAME}/eslint.config.js ./eslint.config.js
-ADD modules/${MODULE_NAME}/vitest.config.js ./vitest.config.js
 # Vitest runs once instead of watching, and with a worker per CPU of the suite's two instead of leaving one idle
 ENV CI=true
 CMD ["sh", "-c", "npm test -- --maxWorkers=2 && npm run lint"]
