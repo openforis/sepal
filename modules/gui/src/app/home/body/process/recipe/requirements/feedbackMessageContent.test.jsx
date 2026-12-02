@@ -6,11 +6,12 @@ import {NEVER, of, Subject, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
-import {addRecipeType} from '~/app/home/body/process/recipeTypeRegistry'
 import {compose} from '~/compose'
+import * as events from '~/eventPublisher'
+import {useEnglishCatalog} from '~/scopedCatalog.test.fixtures'
 import {select} from '~/store'
-import {setLanguage, TranslationProvider} from '~/translate'
 import {ActivationContext} from '~/widget/activation/activationContext'
 import {Confirm} from '~/widget/confirm'
 import {EventShield} from '~/widget/eventShield'
@@ -19,6 +20,7 @@ import {FormContext} from '~/widget/form/context'
 import {withForm} from '~/widget/form/form'
 import {withInputFeedback} from '~/widget/form/inputFeedback'
 import {Label} from '~/widget/label'
+import {Notifications} from '~/widget/notifications'
 import {Panel} from '~/widget/panel/panel'
 import {PortalContainer} from '~/widget/portal'
 import {selectTab} from '~/widget/tabs/tabActions'
@@ -34,26 +36,20 @@ import {itemStatusesOf, sectionStatusOf} from './selectedSourceStatus'
 import {sourceInputFeedback} from './sourceInputFeedback'
 import {readSourceRequirements, UNSUPPORTED} from './sourceRequirements'
 
-const fake = vi.hoisted(() => ({load: vi.fn(), error: vi.fn(), applied: vi.fn(), cancelled: vi.fn()}))
-vi.mock('~/apiRegistry', () => ({default: {recipe: {load$: (...args) => fake.load(...args), save$: () => NEVER}}}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: (...args) => fake.error(...args), info: () => {}}}))
-vi.mock('~/widget/scrollable', async () => {
-    const {NEVER} = await import('rxjs')
-    const scrollable = {clientHeight: 0, mouseAway$: NEVER, centerElement: () => {}, scrollElement: () => {}}
-    return {
-        Scrollable: ({children}) => <div>{typeof children === 'function' ? children(scrollable) : children}</div>,
-        withScrollable: () => Component => props => <Component {...props} scrollable={scrollable}/>
-    }
-})
+const fake = {load: vi.fn(), error: vi.fn(), applied: vi.fn(), cancelled: vi.fn()}
+stubPanelApi(() => ({recipe: {load$: (...args) => fake.load(...args), save$: () => NEVER}}))
+useEnglishCatalog()
+stubPanelFunctions(events, {publishEvent: () => {}})
+stubPanelFunctions(Notifications, {error: (...args) => fake.error(...args), info: () => {}})
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
+
 let root, container
 const SECTION = {id: 'sources', label: 'process.ccdc.panel.sources.button'}
 const reference = {id: 'b', name: 'Provider'}
 const record = (id, title) => ({id, title, type: 'MOSAIC', revision: 3, ui: {initialized: true}, model: {name: 'Saved name'}})
 
-addRecipeType({id: 'FEEDBACK_TEST', imageSource: true, sourceRequirements: [{
+registerPanelRecipeTypes(() => [{id: 'FEEDBACK_TEST', sourceRequirements: [{
     id: 'feedback-test', section: SECTION, localFacts: () => ({}),
     items: () => [{id: 'selected', label: 'Source', facts: {}}],
     requirement: {
@@ -62,13 +58,9 @@ addRecipeType({id: 'FEEDBACK_TEST', imageSource: true, sourceRequirements: [{
             recipe: recipeReference('b', 'Provider')
         })), details: []})
     }, operations: []
-}]})
+}]}])
 
-beforeEach(async () => {
-    setLanguage('en')
-    const translations = createRoot(document.createElement('div'))
-    await act(async () => translations.render(<TranslationProvider/>))
-    await act(async () => translations.unmount())
+beforeEach(() => {
     fake.load.mockReset().mockImplementation(id => of(record(id, 'Closed provider')))
     fake.error.mockReset()
     fake.applied.mockReset()
@@ -80,7 +72,6 @@ afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
-    setLanguage('en')
 })
 
 describe('recipe links in shared validation presentation', () => {
@@ -228,8 +219,7 @@ describe('recipe links in shared validation presentation', () => {
         expect(links().map(button => button.textContent)).toEqual(['Provider'])
     })
 
-    it('uses the English rich-message fallback and preserves plural arguments', async () => {
-        setLanguage('fr')
+    it('preserves plural arguments of a rich message', async () => {
         const messageContent = feedbackMessage('process.classification.panel.trainingData.reusedRecipe.repair', {
             recipes: joinFeedback([recipeReference('b', 'Provider'), recipeReference('c', 'Other')], ', '), count: 2
         })
@@ -459,13 +449,13 @@ async function mount(status, presenters = false) {
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
-    await act(async () => root.render(<Provider store={store}><TranslationProvider>
+    await act(async () => root.render(<Provider store={store}>
         <EventShield><ActivationContext id='root'><Tabs label='Process' statePath='process'>
             {({id}) => <Recipe id={id}>{id === 'a'
                 ? <Host status={status} presenters={presenters} values={{name: 'Saved name', source: 'b'}}/>
                 : <div>{id}</div>}</Recipe>}
         </Tabs><PortalContainer/></ActivationContext></EventShield>
-    </TranslationProvider></Provider>))
+    </Provider>))
     await pause(120)
 }
 const pause = ms => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) })

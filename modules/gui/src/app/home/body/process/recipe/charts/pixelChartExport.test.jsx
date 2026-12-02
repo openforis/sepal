@@ -9,86 +9,59 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {assetProcessing} from '#sepal/recipe/changeAlerts/processing'
 import {actionBuilder} from '~/action-builder'
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import * as downloadModule from '~/widget/download'
+import {useDygraphs} from '~/widget/dygraphs.test.fixtures'
+import {EventShield} from '~/widget/eventShield'
 import {PortalContainer, PortalContext} from '~/widget/portal'
 
+import {bandsAnswer} from '../../sourceRuntime/bandsAnswer.test.fixtures'
 import {SourceRuntimeProvider} from '../../sourceRuntime/sourceRuntimeContext'
+import {ccdcChart} from '../ccdc/ccdcChart'
+import {ChartPixel as CcdcChart} from '../ccdc/panels/chartPixel'
+import {ChartPixel as SliceChart} from '../ccdcSlice/panels/chartPixel'
+import {ChartPixel as ChangeAlertsChart} from '../changeAlerts/panels/chartPixel'
+import {ChartPixel as LandTrendrChart} from '../landTrendr/panels/chartPixel'
+import {ChartPixel as TimeSeriesChart} from '../timeSeries/panels/chartPixel'
+import {exportableChart} from './pixelChartExport'
 
-// Each pixel chart's Export CSV, through its panel's button, over a real store, recipe, panel, chart and Graph widget,
-// and the source runtime that reads what the chart's operations need. Earth Engine, storage, the canvas renderer
-// (Dygraph), the band picker and the browser's download are substitutes.
+// Each pixel chart's Export CSV, through its panel's button, over a real store, recipe, panel, chart, band picker and
+// Graph widget, and the source runtime that reads what the chart's operations need. Earth Engine, storage, the canvas
+// renderer (Dygraph) and the browser's download are substitutes.
 
-const gee = vi.hoisted(() => ({
+const gee = {
     loadTimeSeriesObservations$: vi.fn(),
     loadCCDCSegments$: vi.fn(),
     loadLandTrendrSegments$: vi.fn()
-}))
+}
 // The segments asset as readiness observes it: its bands, beside the properties recording the representation its dates
 // are in, at an unchanging token.
-vi.mock('~/apiRegistry', async () => {
-    const {of} = await import('rxjs')
-    const {bandsAnswer} = await import('../../sourceRuntime/bandsAnswer.test.fixtures')
+stubPanelApi(() => {
     const segments = bandsAnswer({
         bands: [['tStart', 1], ['tEnd', 1], ['ndvi_coefs', 2], ['ndvi_rmse', 1]].map(([name, arrayDimensions]) => ({name, arrayDimensions})),
         properties: {dateFormat: 1}
     })
-    return {default: {
+    return {
         gee: {
             ...gee,
             bands$: request => of(segments(request)),
             assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
         },
         recipe: {loadAll$: () => of([])}
-    }}
+    }
 })
-vi.mock('~/translate', () => ({msg: key => key}))
+stubMessages(key => key)
+
 // What the browser is given to save.
-const downloads = vi.hoisted(() => [])
-vi.mock('~/widget/download', () => ({
+const downloads = []
+stubPanelFunctions(downloadModule, {
     download: () => {},
     downloadObject: (blob, filename) => downloads.push({blob, filename})
-}))
-// A chart as Dygraph holds it, zoomed as its range selector zooms it.
-const charts = vi.hoisted(() => [])
-vi.mock('dygraphs', () => ({
-    default: class {
-        static Plotters = {fillPlotter() {}, errorPlotter() {}, linePlotter() {}}
-
-        constructor(_element, data, options) {
-            this.options = {...options, file: data}
-            charts.push(this)
-        }
-
-        updateOptions(options) {
-            Object.assign(this.options, options)
-        }
-
-        zoom(dateWindow) {
-            this.updateOptions({dateWindow})
-            this.options.zoomCallback?.(...dateWindow)
-        }
-    }
-}))
-vi.mock('~/widget/form', async importOriginal => {
-    const {Form} = await importOriginal()
-    return {
-        Form: {
-            ...Form,
-            Combo: ({input, options}) =>
-                <select aria-label='band' value={input.value || ''} onChange={event => input.set(event.target.value)}>
-                    {options.map(({value}) => <option key={value} value={value}>{value}</option>)}
-                </select>
-        }
-    }
 })
 
-const {ChartPixel: TimeSeriesChart} = await import('../timeSeries/panels/chartPixel')
-const {ChartPixel: CcdcChart} = await import('../ccdc/panels/chartPixel')
-const {ChartPixel: SliceChart} = await import('../ccdcSlice/panels/chartPixel')
-const {ChartPixel: ChangeAlertsChart} = await import('../changeAlerts/panels/chartPixel')
-const {ChartPixel: LandTrendrChart} = await import('../landTrendr/panels/chartPixel')
-const {exportableChart} = await import('./pixelChartExport')
-const {ccdcChart} = await import('../ccdc/ccdcChart')
+const charts = useDygraphs()
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -96,7 +69,6 @@ let root, container, store
 
 beforeEach(() => {
     downloads.length = 0
-    charts.length = 0
     Object.values(gee).forEach(load$ => load$.mockReset())
 })
 
@@ -452,14 +424,17 @@ const open = (ChartPixel, recipe) => {
     root = createRoot(container)
     act(() => root.render(
         <Provider store={store}>
-            <SourceRuntimeProvider>
-                <PortalContainer id='chart-panel'/>
-                <PortalContext id='chart-panel'>
-                    <Recipe id={recipe.id}>
-                        <ChartPixel values={{selectedBand: 'ndvi'}}/>
-                    </Recipe>
-                </PortalContext>
-            </SourceRuntimeProvider>
+            <EventShield>
+                <SourceRuntimeProvider>
+                    <PortalContainer/>
+                    <PortalContainer id='chart-panel'/>
+                    <PortalContext id='chart-panel'>
+                        <Recipe id={recipe.id}>
+                            <ChartPixel values={{selectedBand: 'ndvi'}}/>
+                        </Recipe>
+                    </PortalContext>
+                </SourceRuntimeProvider>
+            </EventShield>
         </Provider>
     ))
     chartAt(recipe.id, PIXEL)
@@ -476,11 +451,11 @@ const answer = (pending, response) => act(() => {
     pending.complete()
 })
 
-const chooseBand = band => act(() => {
-    const select = container.querySelector('select[aria-label=band]')
-    select.value = band
-    select.dispatchEvent(new Event('change', {bubbles: true}))
-})
+const chooseBand = band => {
+    act(() => container.querySelector('[class*=inputContainer]').dispatchEvent(new MouseEvent('click', {bubbles: true})))
+    const option = [...container.querySelectorAll('#defaultPortalContainer [data-hook=option]')].find(({textContent}) => textContent === band)
+    act(() => option.dispatchEvent(new MouseEvent('click', {bubbles: true})))
+}
 
 const exportButton = () => [...container.querySelectorAll('button')]
     .find(button => button.textContent.includes('process.chartPixel.exportCsv.label'))

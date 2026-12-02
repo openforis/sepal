@@ -3,19 +3,30 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {of} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {IMAGE_OUTPUT, PIXEL_OBSERVATIONS} from '#sepal/recipe/output/readiness'
 import {actionBuilder} from '~/action-builder'
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, openStoredRecipe} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import format from '~/format'
+import {englishCatalog} from '~/scopedCatalog.test.fixtures'
 import {selectFrom} from '~/stateUtils'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {EventShield} from '~/widget/eventShield'
+import {Notifications} from '~/widget/notifications'
 import {PortalContainer, PortalContext} from '~/widget/portal'
-import {tooltipText} from '~/widget/tooltip.test.fixtures'
+import {stubTooltipTexts} from '~/widget/tooltipTexts.test.fixtures'
+
+import {breakDetectionOptions} from '../ccdc/ccdcRecipe'
+import {changeAlertsObservation} from '../changeAlerts/referenceObservation'
+import {pixelOperationsAvailability} from '../requirements/operationAvailability'
+import {sourceProblemsOfState} from '../requirements/selectedSourceStatus'
+import {requestGate} from '../requirements/sourceRequirements'
+import {SourceEvidenceSync} from '../sources/sourceEvidenceSync'
 
 // Sources judge the data sets they offer against the years the recipe's execution reads, as its shared type declares
 // them (dataSetPeriod). A data set those years exclude cannot be chosen anew; one the draft chooses stays shown and can be
@@ -24,9 +35,10 @@ import {tooltipText} from '~/widget/tooltip.test.fixtures'
 // is refused, and the image is held, until Sources or Dates repair it. The Sources panels, their forms, the store, the type registry and the source runtime are real;
 // storage answers as the recipe module does, and Earth Engine is never asked.
 
-const fake = vi.hoisted(() => ({english: false, storage: null}))
+const fake = {english: false, storage: null}
+const english = englishCatalog()
 // Change Alerts' reference is a segments asset, read for its bands and the processing it records.
-vi.mock('~/apiRegistry', () => ({default: {
+stubPanelApi(() => ({
     gee: {
         bands$: ({asset, includeProperties} = {}) => {
             const bands = asset === SEGMENTS_ASSET
@@ -42,37 +54,18 @@ vi.mock('~/apiRegistry', () => ({default: {
         loadAll$: () => of([]),
         save$: request => fake.storage.save$(request)
     }
-}}))
+}))
 // A message is its key and values; in English, the real one says it from the catalogue.
-vi.mock('~/translate', async importOriginal => {
-    const actual = await importOriginal()
-    return {...actual, msg: (key, values, defaultMessage) => {
-        if (fake.english) {
-            return actual.msg(key, values, defaultMessage)
-        }
-        const text = [key].flat().join('.')
-        return values && Object.keys(values).length ? `${text} ${JSON.stringify(values)}` : text
-    }}
+stubMessages((key, values, defaultMessage) => {
+    if (fake.english) {
+        return english.msg(key, values, defaultMessage)
+    }
+    const text = [key].flat().join('.')
+    return values && Object.keys(values).length ? `${text} ${JSON.stringify(values)}` : text
 })
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/widget/form/assetCombo', () => ({FormAssetCombo: () => null}))
-// A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
-    Tooltip: ({msg, disabled, children}) => !disabled && [msg].flat().map(tooltipText).some(line => typeof line === 'string')
-        ? <span data-tooltip={JSON.stringify([msg].flat().map(tooltipText).filter(line => typeof line === 'string'))}>{children}</span>
-        : children
-}))
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: () => Component => props => <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-}))
+stubPanelFunctions(Notifications, {error: () => {}})
+stubTooltipTexts()
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
-const {requestGate} = await import('../requirements/sourceRequirements')
-const {pixelOperationsAvailability} = await import('../requirements/operationAvailability')
-const {sourceProblemsOfState} = await import('../requirements/selectedSourceStatus')
-const {TranslationProvider} = await import('~/translate')
-const {SourceEvidenceSync} = await import('../sources/sourceEvidenceSync')
-const {changeAlertsObservation} = await import('../changeAlerts/referenceObservation')
 const modules = {
     MOSAIC: await import('../opticalMosaic/opticalMosaic'),
     TIME_SERIES: await import('../timeSeries/timeSeries'),
@@ -82,7 +75,7 @@ const modules = {
     CHANGE_ALERTS: await import('../changeAlerts/changeAlerts'),
     PYEO_ALERTS: await import('../pyeoAlerts/pyeoAlerts')
 }
-Object.values(modules).forEach(module => addRecipeType(module.default()))
+registerPanelRecipeTypes(() => Object.values(modules).map(module => module.default()))
 const panels = {
     MOSAIC: (await import('../opticalMosaic/panels/sources/sources')).Sources,
     TIME_SERIES: (await import('../timeSeries/panels/sources/sources')).Sources,
@@ -92,7 +85,6 @@ const panels = {
     CHANGE_ALERTS: (await import('../changeAlerts/panels/sources/sources')).Sources,
     PYEO_ALERTS: (await import('../pyeoAlerts/panels/sources/sources')).Sources
 }
-const {breakDetectionOptions} = await import('../ccdc/ccdcRecipe')
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -719,16 +711,17 @@ async function render() {
                 <PortalContainer id='test-portal'/>
                 <PortalContext id='test-portal'>
                     <EventShield>
-                        <Recipe id={ID}>
+                        <PanelRecipe id={ID}>
                             {rendered.type === 'CHANGE_ALERTS' && <SourceEvidenceSync observation={changeAlertsObservation}/>}
                             <Sources/>
-                        </Recipe>
+                        </PanelRecipe>
                     </EventShield>
                 </PortalContext>
             </SourceRuntimeProvider>
         </Provider>
     )
-    await act(async () => root.render(fake.english ? <TranslationProvider>{tree}</TranslationProvider> : tree))
+    await act(async () => root.render(tree))
+    await openPanel(ID, 'sources')
     await settled()
 }
 

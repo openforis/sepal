@@ -126,6 +126,80 @@ describe('an EXPRESSION calculation renaming its bands alike', () => {
     })
 })
 
+describe('the bands a FUNCTION calculation uses', () => {
+    const ADD_ALL = 'process.classification.panel.inputImagery.bandSetSpec.addBands.all.label'
+
+    it('are offered per input as those it does not use yet, with a choice to add them all, and none once it uses all', async () => {
+        await editCalculation(usingBands([RED, BLUE]), undefined, undefined, [INPUT, SECOND_INPUT])
+
+        await openBandPicker(0)
+
+        expect(offered()).toEqual([ADD_ALL, NIR.name, SWIR.name])
+        expect(addButtons().map(({disabled}) => disabled)).toEqual([false, true])
+    })
+
+    it('are added one at a time in the order of their input, leaving the other inputs\' alone', async () => {
+        await editCalculation(usingBands([RED, BLUE]), undefined, undefined, [INPUT, SECOND_INPUT])
+
+        await openBandPicker(0)
+        await choose(SWIR.name)
+        await apply()
+
+        expect(usedBandNames()).toEqual(['red', 'swir', 'blue'])
+    })
+
+    it('are added all at once, those already used kept', async () => {
+        await editCalculation(usingBands([NIR, BLUE]), undefined, undefined, [INPUT, SECOND_INPUT])
+
+        await openBandPicker(0)
+        await choose(ADD_ALL)
+        await apply()
+
+        expect(usedBandNames()).toEqual(['red', 'nir', 'swir', 'blue'])
+    })
+
+    it('are added as a band named all, which is not the choice to add them all', async () => {
+        const all = {id: 'all-id', name: 'all'}
+        await editCalculation(usingBands([RED]), undefined, undefined, [{...INPUT, includedBands: [RED, NIR, all]}])
+
+        await openBandPicker(0)
+        await choose('all')
+        await apply()
+
+        expect(usedBandNames()).toEqual(['red', 'all'])
+    })
+
+    it('are shown as none, under the title of their input, when it has none used, with nothing to remove', async () => {
+        await editCalculation(usingBands([BLUE]), undefined, undefined, [INPUT, SECOND_INPUT])
+
+        const titles = [...document.querySelectorAll('*')].filter(element => !element.children.length).map(({textContent}) => textContent)
+        const trash = document.querySelector('svg[data-icon="trash"]').closest('button')
+
+        expect(titles).toContain(INPUT.name)
+        expect(document.body.textContent).toContain('process.panels.inputImagery.form.noBands')
+        expect(trash.disabled).toBe(true)
+    })
+
+    it('are removed one at a time, by their button', async () => {
+        await editCalculation(usingBands([RED, NIR, BLUE]), undefined, undefined, [INPUT, SECOND_INPUT])
+
+        await act(async () => bandButton('red').click())
+        await apply()
+
+        expect(usedBandNames()).toEqual(['nir', 'blue'])
+    })
+
+    it('are removed all at once for one input, leaving the other inputs\' alone', async () => {
+        await editCalculation(usingBands([RED, NIR, BLUE]), undefined, undefined, [INPUT, SECOND_INPUT])
+
+        await press(document.querySelector('svg[data-icon="trash"]').closest('button'))
+        await act(async () => bandButton('button.removeAll').click())
+        await apply()
+
+        expect(usedBandNames()).toEqual(['blue'])
+    })
+})
+
 const CALCULATION_NAME = 'process.bandMath.panel.calculations.form.calculationName.label'
 const BAND_RENAME = 'process.bandMath.panel.calculations.form.bandRename.REGEX.label'
 const BAND_NAME = 'process.bandMath.panel.calculations.form.bandName.label'
@@ -134,6 +208,14 @@ const RED = {id: 'red-id', name: 'red'}
 const NIR = {id: 'nir-id', name: 'nir'}
 const SWIR = {id: 'swir-id', name: 'swir'}
 const INPUT = {imageId: 'input-1', name: 'i1', type: 'ASSET', id: 'users/x/image', includedBands: [RED, NIR, SWIR]}
+
+const BLUE = {id: 'blue-id', name: 'blue'}
+const SECOND_INPUT = {imageId: 'input-2', name: 'i2', type: 'ASSET', id: 'users/x/second', includedBands: [BLUE]}
+
+const usingBands = bands => ({
+    ...MAXIMUM,
+    usedBands: bands.map(band => ({...band, imageId: band === BLUE ? SECOND_INPUT.imageId : INPUT.imageId, imageName: band === BLUE ? SECOND_INPUT.name : INPUT.name}))
+})
 
 const MAXIMUM_BAND = {id: 'max-id', imageId: 'calc-1', imageName: 'c1', name: 'max', type: 'continuous', legendEntries: []}
 const MAXIMUM = {
@@ -166,13 +248,13 @@ const SAVED_ALIKE_OUTPUTS = SAVED_ALIKE.includedBands.map(band => ({
     ...band, defaultOutputName: band.name, ...(band.id === SWIR.id && {outputName: 'water'})
 }))
 
-const sessionState = (calculation, outputBands = [{...MAXIMUM_BAND, defaultOutputName: 'max', outputName: 'peak'}], later = []) => ({
+const sessionState = (calculation, outputBands = [{...MAXIMUM_BAND, defaultOutputName: 'max', outputName: 'peak'}], later = [], images = [INPUT]) => ({
     process: {
         loadedRecipes: {
             [ID]: {
                 id: ID, type: 'BAND_MATH', revision: 1,
                 model: {
-                    inputImagery: {images: [INPUT]},
+                    inputImagery: {images},
                     calculations: {calculations: [calculation, ...later]},
                     outputBands: {outputImages: [{...calculation, outputBands}]}
                 },
@@ -187,8 +269,8 @@ const sessionState = (calculation, outputBands = [{...MAXIMUM_BAND, defaultOutpu
 })
 
 // The panel opened on `calculation`, saved before the `later` calculations.
-const editCalculation = async (calculation, outputBands, later) => {
-    const initialState = sessionState(calculation, outputBands, later)
+const editCalculation = async (calculation, outputBands, later, images) => {
+    const initialState = sessionState(calculation, outputBands, later, images)
     io.storage = recipeStorage()
     const opening = storedOpenRecipes(initialState, io.storage)
     store = createStore((state = opening.state, action) => action.reduce ? action.reduce(state) : state)
@@ -247,5 +329,34 @@ const calculation = () => model().calculations.calculations[0]
 const outputBands = () => model().outputBands.outputImages[0].outputBands
 
 const outputBand = () => outputBands()[0]
+
+const addButtons = () => [...document.querySelectorAll('svg[data-icon="plus"]')].map(icon => icon.closest('button'))
+
+// The picker of the nth input's bands, opened by its "+".
+const openBandPicker = async index => {
+    await act(async () => addButtons()[index].click())
+    await settled()
+}
+
+const offered = () => [...document.querySelectorAll('[data-hook="option"]')].map(element => element.textContent)
+
+const choose = async label => {
+    await act(async () => [...document.querySelectorAll('[data-hook="option"]')].find(element => element.textContent === label).click())
+    await settled()
+}
+
+const bandButton = name => [...document.querySelectorAll('button')].find(button => button.textContent === name)
+
+// A button pressed as a user presses it.
+const press = async button => {
+    await act(async () => {
+        button.dispatchEvent(new MouseEvent('mouseenter', {bubbles: true}))
+        button.dispatchEvent(new MouseEvent('mousedown', {bubbles: true}))
+        button.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}))
+    })
+    await settled()
+}
+
+const usedBandNames = () => calculation().usedBands.map(({name}) => name)
 
 const settled = () => act(async () => {})

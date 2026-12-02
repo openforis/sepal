@@ -42,10 +42,13 @@ const USERNAME = 'someone'
 const GOOGLE_USER = {username: USERNAME, googleTokens: {projectId: 'some-project'}}
 const REVOKED_USER = {username: USERNAME}
 
-let root, container, restoreStore
+const LANGUAGE_KEY = 'sepal:language'
+
+let root, container, restoreStore, storedLanguage
 
 beforeEach(() => {
     users = []
+    storedLanguage = localStorage.getItem(LANGUAGE_KEY)
     vi.stubGlobal('gtag', () => {})
 })
 
@@ -56,6 +59,7 @@ afterEach(async () => {
     restoreStore?.()
     restoreStore = null
     vi.unstubAllGlobals()
+    storedLanguage === null ? localStorage.removeItem(LANGUAGE_KEY) : localStorage.setItem(LANGUAGE_KEY, storedLanguage)
 })
 
 describe('the user-details hint', () => {

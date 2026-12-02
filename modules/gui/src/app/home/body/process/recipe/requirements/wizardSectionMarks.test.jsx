@@ -2,12 +2,54 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {NEVER} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
+import {SUPPORTED, unsupported} from '#sepal/recipe/requirement/verdict'
 import {actionBuilder} from '~/action-builder'
+import * as remappingInputImagery from '~/app/home/body/process/panels/inputImagery/inputImagery'
+import * as classificationInputImagery from '~/app/home/body/process/panels/inputImageryWithDerived/inputImagery'
+import * as remappingMapping from '~/app/home/body/process/panels/mapping/mapping'
+import * as bandMathCalculations from '~/app/home/body/process/recipe/bandMath/panels/calculations/calculations'
+import * as bandMathInputImagery from '~/app/home/body/process/recipe/bandMath/panels/inputImagery/inputImagery'
+import * as bandMathOutputBands from '~/app/home/body/process/recipe/bandMath/panels/outputBands/outputBands'
+import * as classificationLegend from '~/app/home/body/process/recipe/classification/legend/legend'
+import * as classificationAuxiliaryImagery from '~/app/home/body/process/recipe/classification/panels/auxiliaryImagery/auxiliaryImagery'
+import * as classificationClassifier from '~/app/home/body/process/recipe/classification/panels/classifier/classifier'
+import * as classificationTrainingData from '~/app/home/body/process/recipe/classification/panels/trainingData/trainingData'
+import * as regressionClassifier from '~/app/home/body/process/recipe/regression/panels/classifier/classifier'
+import * as regressionTrainingData from '~/app/home/body/process/recipe/regression/panels/trainingData/trainingData'
+import * as remappingLegend from '~/app/home/body/process/recipe/remapping/legend/legend'
+import * as retrieveButton from '~/app/home/body/process/recipe/retrieve/retrieveButton'
+import {Recipe} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
+import {compose} from '~/compose'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {withActivatable} from '~/widget/activation/activatable'
+import {PanelWizard, withPanelWizard} from '~/widget/panelWizard'
+import {PortalContainer, PortalContext} from '~/widget/portal'
+import {Toolbar} from '~/widget/toolbar/toolbar'
 import toolbarButtonStyles from '~/widget/toolbar/toolbarButton.module.css'
+import {stubTooltipTexts} from '~/widget/tooltipTexts.test.fixtures'
+
+import bandMath from '../bandMath/bandMath'
+import {BandMathToolbar} from '../bandMath/panels/bandMathToolbar'
+import {sliceRequirements} from '../ccdcSlice/sourceRequirement'
+import classification from '../classification/classification'
+import {ClassificationToolbar} from '../classification/panels/classificationToolbar'
+import {TRAINING_DATA as TRAINING_DATA_SECTION} from '../classification/trainingDataRequirements'
+import {RegressionToolbar} from '../regression/panels/regressionToolbar'
+import regression from '../regression/regression'
+import {RemappingToolbar} from '../remapping/panels/remappingToolbar'
+import remapping from '../remapping/remapping'
+import {readRetrieveOutput} from '../retrieve/retrieveOutput'
+import {retrieveAvailability} from './operationAvailability'
+import {SectionButton} from './sectionButton'
+import {sectionProblemsOfState, sourceProblemsOfState} from './selectedSourceStatus'
+import * as requirements from './sourceRequirements'
+import {requestGate} from './sourceRequirements'
 
 // What a recipe's toolbar marks while its wizard sets it up: a section the wizard has not reached is not marked yet, one
 // it has reached is marked as usual - as wrong, or as unfinished - and once the wizard is done every section is, as far
@@ -15,90 +57,6 @@ import toolbarButtonStyles from '~/widget/toolbar/toolbarButton.module.css'
 // recipe back holds it all along. Through the real Classification and Regression toolbars, wizard, activation, section
 // buttons and requirement reads over a real store; each panel is a stand-in that opens and closes as its section does,
 // offering the wizard's steps.
-
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', async () => {
-    const {NEVER} = await import('rxjs')
-    return {default: {recipe: {save$: request => io.storage.save$(request), load$: () => NEVER, loadAll$: () => NEVER}, gee: {}}}
-})
-vi.mock('~/translate', () => ({msg: (key, values) => {
-    const name = Array.isArray(key) ? key.join('.') : key
-    return values ? `${name} ${JSON.stringify(values)}` : name
-}}))
-// A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
-    Tooltip: ({msg, disabled, children}) => msg && !disabled && typeof msg !== 'function'
-        ? <span data-tooltip={JSON.stringify([msg].flat().filter(line => typeof line === 'string'))}>{children}</span>
-        : children
-}))
-// A panel opened by its section, held open while the wizard leads, offering its steps.
-const stub = vi.hoisted(() => ({
-    panel: async id => {
-        const {compose} = await import('~/compose')
-        const {withActivatable} = await import('~/widget/activation/activatable')
-        const {withPanelWizard} = await import('~/widget/panelWizard')
-        const Panel = ({panelWizard}) =>
-            <section data-panel={id}>
-                {panelWizard?.wizard && panelWizard.back && <button onClick={panelWizard.back}>wizard.back</button>}
-                {panelWizard?.wizard && panelWizard.next && <button onClick={panelWizard.next}>wizard.next</button>}
-                {panelWizard?.wizard && !panelWizard.next && <button onClick={panelWizard.done}>wizard.done</button>}
-            </section>
-        return compose(
-            Panel,
-            withActivatable({id, policy: ({panelWizard}) => panelWizard?.wizard ? {_: 'disallow'} : {_: 'allow-then-deactivate'}}),
-            withPanelWizard()
-        )
-    }
-}))
-vi.mock('~/app/home/body/process/panels/inputImageryWithDerived/inputImagery', async () => ({InputImagery: await stub.panel('inputImagery')}))
-vi.mock('~/app/home/body/process/recipe/classification/legend/legend', async () => ({Legend: await stub.panel('legend')}))
-vi.mock('~/app/home/body/process/recipe/classification/panels/trainingData/trainingData', async () => ({TrainingData: await stub.panel('trainingData')}))
-vi.mock('~/app/home/body/process/recipe/classification/panels/auxiliaryImagery/auxiliaryImagery', async () => ({AuxiliaryImagery: await stub.panel('auxiliaryImagery')}))
-vi.mock('~/app/home/body/process/recipe/classification/panels/classifier/classifier', async () => ({Classifier: await stub.panel('classifier')}))
-vi.mock('~/app/home/body/process/recipe/classification/panels/retrieve/retrieve', () => ({Retrieve: () => null}))
-vi.mock('~/app/home/body/process/recipe/regression/panels/trainingData/trainingData', async () => ({TrainingData: await stub.panel('trainingData')}))
-vi.mock('~/app/home/body/process/recipe/regression/panels/classifier/classifier', async () => ({Classifier: await stub.panel('classifier')}))
-vi.mock('~/app/home/body/process/recipe/regression/panels/retrieve/retrieve', () => ({Retrieve: () => null}))
-vi.mock('~/app/home/body/process/panels/inputImagery/inputImagery', async () => ({InputImagery: await stub.panel('inputImagery')}))
-vi.mock('~/app/home/body/process/panels/mapping/mapping', async () => ({Mapping: await stub.panel('mapping')}))
-vi.mock('~/app/home/body/process/recipe/remapping/legend/legend', async () => ({Legend: await stub.panel('legend')}))
-vi.mock('~/app/home/body/process/recipe/remapping/panels/retrieve/retrieve', () => ({Retrieve: () => null}))
-vi.mock('~/app/home/body/process/recipe/bandMath/panels/inputImagery/inputImagery', async () => ({InputImagery: await stub.panel('inputImagery')}))
-vi.mock('~/app/home/body/process/recipe/bandMath/panels/calculations/calculations', async () => ({Calculations: await stub.panel('calculations')}))
-vi.mock('~/app/home/body/process/recipe/bandMath/panels/outputBands/outputBands', async () => ({OutputBands: await stub.panel('outputBands')}))
-vi.mock('~/app/home/body/process/recipe/bandMath/panels/retrieve/retrieve', () => ({Retrieve: () => null}))
-vi.mock('~/app/home/body/process/recipe/retrieve/retrieveButton', () => ({RetrieveButton: () => null}))
-// The recipes whose requirements are read, in the order they are read.
-const requirementReads = vi.hoisted(() => ({recipeIds: []}))
-vi.mock('~/app/home/body/process/recipe/requirements/sourceRequirements', async importOriginal => {
-    const original = await importOriginal()
-    return {...original, readSourceRequirements: (...args) => {
-        requirementReads.recipeIds.push(args[0].recipe.id)
-        return original.readSourceRequirements(...args)
-    }}
-})
-
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
-const {default: classification} = await import('../classification/classification')
-const {default: regression} = await import('../regression/regression')
-const {ClassificationToolbar} = await import('../classification/panels/classificationToolbar')
-const {RegressionToolbar} = await import('../regression/panels/regressionToolbar')
-const {default: bandMath} = await import('../bandMath/bandMath')
-const {default: remapping} = await import('../remapping/remapping')
-const {BandMathToolbar} = await import('../bandMath/panels/bandMathToolbar')
-const {RemappingToolbar} = await import('../remapping/panels/remappingToolbar')
-const {Recipe} = await import('~/app/home/body/process/recipeContext')
-const {retrieveAvailability} = await import('./operationAvailability')
-const {readRetrieveOutput} = await import('../retrieve/retrieveOutput')
-const {TRAINING_DATA: TRAINING_DATA_SECTION} = await import('../classification/trainingDataRequirements')
-const {SUPPORTED, unsupported} = await import('#sepal/recipe/requirement/verdict')
-const {requestGate} = await import('./sourceRequirements')
-const {sectionProblemsOfState, sourceProblemsOfState} = await import('./selectedSourceStatus')
-const {PortalContainer, PortalContext} = await import('~/widget/portal')
-const {PanelWizard} = await import('~/widget/panelWizard')
-const {Toolbar} = await import('~/widget/toolbar/toolbar')
-const {SectionButton} = await import('./sectionButton')
-const {sliceRequirements} = await import('../ccdcSlice/sourceRequirement')
 
 // Stands in for a problem found in a training data set a Classification or Regression configures - they declare none
 // today: a data set without a name.
@@ -114,11 +72,57 @@ const UNNAMED_DATA_SET = {
     operations: ['IMAGE_OUTPUT']
 }
 
-addRecipeType({...classification(), sourceRequirements: [...classification().sourceRequirements, UNNAMED_DATA_SET]})
-addRecipeType({...regression(), sourceRequirements: [...regression().sourceRequirements, UNNAMED_DATA_SET]})
-addRecipeType({id: 'CCDC_SLICE', imageSource: true, sourceRequirements: sliceRequirements})
-addRecipeType(bandMath())
-addRecipeType(remapping())
+const fake = {storage: null}
+stubPanelApi(() => ({recipe: {save$: request => fake.storage.save$(request), load$: () => NEVER, loadAll$: () => NEVER}, gee: {}}))
+stubMessages((key, values) => {
+    const name = Array.isArray(key) ? key.join('.') : key
+    return values ? `${name} ${JSON.stringify(values)}` : name
+})
+stubTooltipTexts()
+// A panel opened by its section, held open while the wizard leads, offering its steps.
+const stubPanel = id => {
+    const Panel = ({panelWizard}) =>
+        <section data-panel={id}>
+            {panelWizard?.wizard && panelWizard.back && <button onClick={panelWizard.back}>wizard.back</button>}
+            {panelWizard?.wizard && panelWizard.next && <button onClick={panelWizard.next}>wizard.next</button>}
+            {panelWizard?.wizard && !panelWizard.next && <button onClick={panelWizard.done}>wizard.done</button>}
+        </section>
+    return compose(
+        Panel,
+        withActivatable({id, policy: ({panelWizard}) => panelWizard?.wizard ? {_: 'disallow'} : {_: 'allow-then-deactivate'}}),
+        withPanelWizard()
+    )
+}
+const PANELS = [
+    [classificationInputImagery, 'InputImagery', 'inputImagery'],
+    [classificationLegend, 'Legend', 'legend'],
+    [classificationTrainingData, 'TrainingData', 'trainingData'],
+    [classificationAuxiliaryImagery, 'AuxiliaryImagery', 'auxiliaryImagery'],
+    [classificationClassifier, 'Classifier', 'classifier'],
+    [regressionTrainingData, 'TrainingData', 'trainingData'],
+    [regressionClassifier, 'Classifier', 'classifier'],
+    [remappingInputImagery, 'InputImagery', 'inputImagery'],
+    [remappingMapping, 'Mapping', 'mapping'],
+    [remappingLegend, 'Legend', 'legend'],
+    [bandMathInputImagery, 'InputImagery', 'inputImagery'],
+    [bandMathCalculations, 'Calculations', 'calculations'],
+    [bandMathOutputBands, 'OutputBands', 'outputBands']
+]
+PANELS.forEach(([module, name, id]) => stubPanelFunctions(module, {[name]: stubPanel(id)}))
+stubPanelFunctions(retrieveButton, {RetrieveButton: () => null})
+registerPanelRecipeTypes(() => [
+    {...classification(), sourceRequirements: [...classification().sourceRequirements, UNNAMED_DATA_SET]},
+    {...regression(), sourceRequirements: [...regression().sourceRequirements, UNNAMED_DATA_SET]},
+    {id: 'CCDC_SLICE', sourceRequirements: sliceRequirements},
+    bandMath(),
+    remapping()
+])
+// Which recipes' requirements are read.
+const requirementReads = {spy: null}
+beforeEach(() => {
+    requirementReads.spy = vi.spyOn(requirements, 'readSourceRequirements')
+})
+afterEach(() => requirementReads.spy.mockRestore())
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -566,7 +570,7 @@ const SliceSection = () =>
         </Toolbar>
     </PanelWizard>
 
-const readsOf = recipeId => requirementReads.recipeIds.filter(id => id === recipeId).length
+const readsOf = recipeId => requirementReads.spy.mock.calls.filter(([{recipe}]) => recipe.id === recipeId).length
 
 async function open(recipe, RecipeToolbar) {
     const initialState = {
@@ -580,8 +584,8 @@ async function open(recipe, RecipeToolbar) {
         },
         dimensions: {width: 1024, height: 768}
     }
-    io.storage = recipeStorage()
-    const opening = storedOpenRecipes(initialState, io.storage)
+    fake.storage = recipeStorage()
+    const opening = storedOpenRecipes(initialState, fake.storage)
     store = createStore((state = opening.state, action) => action.reduce ? action.reduce(state) : state)
     installStore(store)
     opening.openIn(store)

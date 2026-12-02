@@ -3,85 +3,73 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {of} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, openStoredRecipe} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as mapView from '~/app/home/map/map'
 import format from '~/format'
+import {englishCatalog} from '~/scopedCatalog.test.fixtures'
 import {selectFrom} from '~/stateUtils'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {EventShield} from '~/widget/eventShield'
+import {Notifications} from '~/widget/notifications'
 import {PortalContainer, PortalContext} from '~/widget/portal'
 import toolbarButtonStyles from '~/widget/toolbar/toolbarButton.module.css'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
+import {stubTooltipTexts} from '~/widget/tooltipTexts.test.fixtures'
+
+import * as aoiLayer from '../map/aoi'
+import * as layerSources from '../map/recipeImageLayerSource'
+import {layerProduct} from '../outputs/layerProduct'
+import {mapProductGate, retrieveAvailability} from '../requirements/operationAvailability'
+import {withSectionMarks} from '../requirements/sectionButton'
+import {requestGate} from '../requirements/sourceRequirements'
+import landTrendr from './landTrendr'
 
 // What LandTrendr's change map needs of its Sources (type/landTrendr.js): data sets, one of which may hold imagery in its
 // years, and an index the collection they configure can carry. Sources keep what was chosen shown and say what is wrong
 // beside it; the Sources button is marked, and the image and Retrieve held, until it is repaired. The root, its toolbar
 // and Sources panel, the store and the source runtime are real; Earth Engine is never asked for anything.
 
-const fake = vi.hoisted(() => ({storage: null, open: new Set(), english: false}))
-vi.mock('~/apiRegistry', () => ({default: {
+const fake = {storage: null, english: false}
+const english = englishCatalog()
+stubPanelApi(() => ({
     gee: {
         bands$: () => of([]),
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
     },
     recipe: {load$: id => fake.storage.load$(id), loadAll$: () => of(LISTING), save$: request => fake.storage.save$(request)}
-}}))
+}))
 // A message is its key and values, a message given no values reading as one given none, as the real one does; in English,
 // the real one says it from the catalogue.
-vi.mock('~/translate', async importOriginal => {
-    const actual = await importOriginal()
-    return {...actual, msg: (key, values, defaultMessage) => {
-        if (fake.english) {
-            return actual.msg(key, values, defaultMessage)
-        }
-        const text = [key].flat().join('.')
-        return values && Object.keys(values).length ? `${text} ${JSON.stringify(values)}` : text
-    }}
+stubMessages((key, values, defaultMessage) => {
+    if (fake.english) {
+        return english.msg(key, values, defaultMessage)
+    }
+    const text = [key].flat().join('.')
+    return values && Object.keys(values).length ? `${text} ${JSON.stringify(values)}` : text
 })
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-// A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
-    Tooltip: ({msg, disabled, children}) => !disabled && [msg].flat().map(tooltipText).some(line => typeof line === 'string')
-        ? <span data-tooltip={JSON.stringify([msg].flat().map(tooltipText).filter(line => typeof line === 'string'))}>{children}</span>
-        : children
-}))
-// The panels a test opens are open; no toolbar button is pressed.
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: ({id}) => Component => props => fake.open.has(id)
-        ? <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-        : null
-}))
-vi.mock('~/widget/activation/activator', () => ({
-    withActivators: () => Component => props => <Component {...props} activator={{
-        activatables: {button: {active: false, canActivate: true, toggle: () => {}}},
-        updateActivatables: () => {}
-    }}/>
-}))
+stubPanelFunctions(Notifications, {error: () => {}})
+stubTooltipTexts()
 // The root's map and its layers: the toolbar is what is looked at.
-vi.mock('~/app/home/map/map', async importOriginal => ({...await importOriginal(), Map: ({children}) => children}))
-vi.mock('../map/aoi', async importOriginal => ({...await importOriginal(), Aoi: () => null}))
-vi.mock('../map/recipeImageLayerSource', async importOriginal => ({...await importOriginal(), initializeLayers: () => {}}))
-
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
-const {default: landTrendr} = await import('./landTrendr')
-const {layerProduct} = await import('../outputs/layerProduct')
-const {mapProductGate, retrieveAvailability} = await import('../requirements/operationAvailability')
-const {requestGate} = await import('../requirements/sourceRequirements')
-const {msg, TranslationProvider} = await import('~/translate')
-
-addRecipeType(landTrendr())
+stubPanelFunctions(mapView, {Map: ({children}) => children})
+stubPanelFunctions(aoiLayer, {Aoi: () => null})
+stubPanelFunctions(layerSources, {initializeLayers: () => {}})
+registerPanelRecipeTypes(() => [landTrendr()])
 const Root = landTrendr().components.recipe
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 let root, container, store, runtime
+const sections = {mark: null}
 
 beforeEach(() => {
-    fake.open = new Set(['sources'])
+    sections.mark = null
     fake.english = false
 })
 
@@ -115,7 +103,7 @@ describe('a LandTrendr\'s Sources opened untouched', () => {
         expect(errorsOf(INDEX)).toEqual([thermalLacking()])
         expect(button('button.close')).toBeDefined()
         expect(inError(SOURCES)).toBe(true)
-        expect(buttonTooltip(SOURCES)).toContain(thermalLacking())
+        expect(sectionTooltip('sources')).toContain(thermalLacking())
         for (const gate of [imageGate(), retrieveGate(), annualMosaicGate()]) {
             expect(gate).toMatchObject({withdraw: true, section: SOURCES})
         }
@@ -214,9 +202,9 @@ describe('a LandTrendr\'s Sources opened untouched', () => {
             expect(gate).toMatchObject({withdraw: true, section: SOURCES})
         }
 
-        await show([])
+        await press('button.close')
         await applyDates({startYear: 2000, endYear: 2022})
-        await show(['sources'])
+        await openPanel(ID, 'sources')
 
         expect(errorsOf(DATA_SETS)).toEqual([])
         expect(inError(SOURCES)).toBe(false)
@@ -235,7 +223,7 @@ describe('a LandTrendr\'s applied Dates', () => {
 
         expect(model().dates).toEqual({startYear: 2000, endYear: 2010})
         expect(inError(SOURCES)).toBe(true)
-        expect(buttonTooltip(SOURCES)).toContain(noOverlap(2000, 2010))
+        expect(sectionTooltip('sources')).toContain(noOverlap(2000, 2010))
         for (const gate of [imageGate(), annualMosaicGate()]) {
             expect(gate).toMatchObject({withdraw: true, section: SOURCES})
         }
@@ -300,6 +288,7 @@ describe('editing a LandTrendr\'s Sources', () => {
         expect(errorsOf(INDEX)).toEqual([])
         await press('button.cancel')
         expect(model()).toBe(applied)
+        await openPanel(ID, 'sources')
 
         await toggle(INDEX, 'NBR')
         await press('button.apply')
@@ -333,7 +322,7 @@ describe('what LandTrendr\'s Sources say of an index the data sets cannot comput
         fake.english = true
         await open({dataSets: {LANDSAT: ['LANDSAT_8'], SENTINEL_2: ['SENTINEL_2']}, index: 'ebbi'})
 
-        expect(errorsOf(msg(INDEX))).toEqual([
+        expect(errorsOf(english.msg(INDEX))).toEqual([
             'EBBI requires the Thermal band, which Sentinel-2 does not provide. Remove Sentinel-2, or choose another index.'
         ])
     })
@@ -342,7 +331,7 @@ describe('what LandTrendr\'s Sources say of an index the data sets cannot comput
         fake.english = true
         await open({dataSets: {SENTINEL_2: ['SENTINEL_2']}, index: 'ebbi'})
 
-        expect(errorsOf(msg(INDEX))).toEqual([
+        expect(errorsOf(english.msg(INDEX))).toEqual([
             'EBBI requires the Thermal band, which Sentinel-2 does not provide. Choose another index or data sets that provide it.'
         ])
     })
@@ -352,7 +341,7 @@ describe('what LandTrendr\'s Sources say of an index the data sets cannot comput
         fake.english = true
         await open({dataSets: {SENTINEL_2: ['SENTINEL_2']}, index: 'thermal'})
 
-        expect(errorsOf(msg(INDEX))).toEqual(['The selected data sets don\'t provide THERMAL. Choose another index.'])
+        expect(errorsOf(english.msg(INDEX))).toEqual(['The selected data sets don\'t provide THERMAL. Choose another index.'])
     })
 })
 
@@ -442,11 +431,8 @@ const button = label => [...document.querySelectorAll('button')].find(button => 
 
 const inError = label => button(label).classList.contains(classOf(toolbarButtonStyles, 'error'))
 
-// What a section's toolbar button says of it.
-const buttonTooltip = label => [...document.querySelectorAll('[data-tooltip]')]
-    .filter(element => element.contains(button(label)) || button(label).contains(element))
-    .flatMap(element => JSON.parse(element.dataset.tooltip))
-    .join(' | ')
+// What a section's toolbar button says of it, as its tooltip would while the panel is closed.
+const sectionTooltip = id => [sections.mark(id).problem].flat().map(tooltipText).filter(line => typeof line === 'string').join(' | ')
 
 const classOf = (styles, name) => {
     if (!styles[name]) {
@@ -477,6 +463,11 @@ const rerender = async () => {
     await settled()
 }
 
+const SectionMarkProbe = withSectionMarks()(({sectionMark}) => {
+    sections.mark = sectionMark
+    return null
+})
+
 const RuntimeProbe = withSourceRuntime()(({sourceRuntime}) => {
     runtime = sourceRuntime
     return null
@@ -484,14 +475,12 @@ const RuntimeProbe = withSourceRuntime()(({sourceRuntime}) => {
 
 // The panels open now, the recipe's root rendered again over the session as it stands.
 const show = async panels => {
-    fake.open = new Set(panels)
-    await act(async () => root.render(tree()))
+    await act(async () => root.render(recipeTree()))
+    for (const panel of panels) {
+        await openPanel(ID, panel)
+    }
     await settled()
 }
-
-const tree = () => fake.english
-    ? <TranslationProvider>{recipeTree()}</TranslationProvider>
-    : recipeTree()
 
 const recipeTree = () => (
     <Provider store={store}>
@@ -501,9 +490,10 @@ const recipeTree = () => (
             <PortalContainer id='test-portal'/>
             <PortalContext id='test-portal'>
                 <EventShield>
-                    <Recipe id={ID}>
+                    <PanelRecipe id={ID}>
+                        <SectionMarkProbe/>
                         <Root/>
-                    </Recipe>
+                    </PanelRecipe>
                 </EventShield>
             </PortalContext>
         </SourceRuntimeProvider>

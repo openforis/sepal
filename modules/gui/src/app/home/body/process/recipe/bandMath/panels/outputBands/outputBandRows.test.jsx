@@ -2,7 +2,7 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, describe, expect, it} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
 import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
@@ -10,7 +10,8 @@ import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/h
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {selectFrom} from '~/stateUtils'
 import * as formatter from '~/translate'
-import * as tooltipView from '~/widget/tooltip'
+import * as comboView from '~/widget/combo'
+import {stubTooltipTexts} from '~/widget/tooltipTexts.test.fixtures'
 
 // The output bands of an image as its panel lists them, over a real store. A saved recipe can output one band of an
 // input twice: a copy under a legacy id and one under the band's own, apart, each with a name of its own.
@@ -23,11 +24,16 @@ stubPanelApi(async () => {
 })
 stubPanelFunctions(formatter, {msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key})
 
-// A tooltip's text is rendered where it is attached, to be read without hovering.
-stubPanelFunctions(tooltipView, {
-    Tooltip: ({msg, disabled, children}) => !disabled && [msg].flat().some(line => typeof line === 'string')
-        ? <span data-tooltip={JSON.stringify([msg].flat().filter(line => typeof line === 'string'))}>{children}</span>
-        : children
+stubTooltipTexts()
+
+// The picker's props as last rendered, so a choice it offered earlier can be made after its input has changed.
+const picker = {}
+const RealCombo = comboView.Combo
+stubPanelFunctions(comboView, {
+    Combo: props => {
+        picker.props = props
+        return <RealCombo {...props}/>
+    }
 })
 
 const {OutputBands} = await import('./outputBands')
@@ -47,6 +53,10 @@ const ID = 'band-math-1'
 const ADD_ALL = 'process.bandMath.panel.outputBands.addBands.all.label'
 
 let root, container, store
+
+beforeEach(() => {
+    picker.props = undefined
+})
 
 afterEach(disposeInstalledSessions)
 
@@ -396,6 +406,58 @@ describe('a name allocated while the panel is open', () => {
 
 // Its input as configured now, the band both copies are taken from no longer included: a saved output image's own copy of
 // the input's bands still lists it.
+describe('a band chosen from a picker that offered it before its input changed', () => {
+    it.each([
+        ['alone', (_addAll, vv) => vv, []],
+        ['among all', addAll => addAll, ['VH', 'ratio_VV_VH', 'nir']]
+    ])('is not added once the input no longer includes it, chosen %s', async (_case, choose, expected) => {
+        await openOutputBands([], {input: INPUT})
+        const {options, onChange} = picker.props
+
+        await changeInput(removedFromInput(VV))
+        await act(async () => onChange(choose(...options)))
+        await settled()
+
+        expect(drafted()).toEqual(expected)
+    })
+
+    it.each([
+        ['alone', (_addAll, vv) => vv, ['swir']],
+        ['among all', addAll => addAll, ['swir', 'VH', 'ratio_VV_VH', 'nir']]
+    ])('is added under its current name once the input has renamed it, chosen %s', async (_case, choose, expected) => {
+        await openOutputBands([], {input: INPUT})
+        const {options, onChange} = picker.props
+
+        await changeInput({...INPUT, includedBands: INPUT.includedBands.map(band => band === VV ? {...VV, name: 'swir'} : band)})
+        await act(async () => onChange(choose(...options)))
+        await settled()
+
+        expect(drafted()).toEqual(expected)
+    })
+
+    it('is not added a second time once the image outputs it under a legacy id', async () => {
+        await openOutputBands([LEGACY_COPY])
+        await openBandPicker()
+        const {onChange} = picker.props
+        const offeredBefore = {value: RATIO.name, image: {...INPUT, outputBands: []}, band: RATIO}
+
+        await act(async () => onChange(offeredBefore))
+        await settled()
+
+        expect(drafted()).toEqual(['ratio_VV_VH'])
+    })
+
+    it('adds one band named all, apart from the command to add all', async () => {
+        const all = {id: 'all-id', name: 'all', type: 'continuous', legendEntries: []}
+        await openOutputBands([], {input: {...INPUT, includedBands: [all, VV]}})
+
+        await act(async () => option('all').click())
+        await settled()
+
+        expect(drafted()).toEqual(['all'])
+    })
+})
+
 const removedFromInput = band => ({...INPUT, includedBands: INPUT.includedBands.filter(({id}) => id !== band.id)})
 
 const VV = {id: 'vv-id', name: 'VV', type: 'continuous', legendEntries: []}
@@ -645,5 +707,26 @@ const appliedGate = () => configurationGate({recipe: selectFrom(store.getState()
 
 const savedImageIds = () => selectFrom(store.getState(), ['process.loadedRecipes', ID, 'model.outputBands.outputImages'])
     .map(({imageId}) => imageId)
+
+// The input as another part of the recipe changed it while the panel is open.
+const changeInput = async input => {
+    await act(async () => store.dispatch({
+        type: 'CHANGE_INPUT',
+        reduce: state => ({
+            ...state,
+            process: {
+                ...state.process,
+                loadedRecipes: {
+                    ...state.process.loadedRecipes,
+                    [ID]: {
+                        ...state.process.loadedRecipes[ID],
+                        model: {...state.process.loadedRecipes[ID].model, inputImagery: {images: [input]}}
+                    }
+                }
+            }
+        })
+    }))
+    await settled()
+}
 
 const settled = () => act(async () => {})

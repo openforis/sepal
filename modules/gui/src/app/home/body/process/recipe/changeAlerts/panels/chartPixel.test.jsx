@@ -8,32 +8,32 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {assetProcessing, processingOfProducer} from '#sepal/recipe/changeAlerts/processing'
 import {actionBuilder} from '~/action-builder'
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {PortalContainer, PortalContext} from '~/widget/portal'
 
+import {bandsAnswer} from '../../../sourceRuntime/bandsAnswer.test.fixtures'
 import {SourceRuntimeProvider} from '../../../sourceRuntime/sourceRuntimeContext'
+import * as graphView from '../../ccdc/ccdcGraph'
 import {ChartPixel} from './chartPixel'
 
 // Samples are interpreted with the description they were taken under. A description arriving for the same
 // source is a new one, so what was sampled under the old one is no longer what the chart may draw. The chart is held to
 // what its operations need, which the source runtime reads: the reference described, as Earth Engine answers for it.
 
-const {loadCCDCSegments$, loadTimeSeriesObservations$} = vi.hoisted(() => ({
-    loadCCDCSegments$: vi.fn(),
-    loadTimeSeriesObservations$: vi.fn()
-}))
+const loadCCDCSegments$ = vi.fn()
+const loadTimeSeriesObservations$ = vi.fn()
 // A segments asset is answered with its bands and the properties it records; a CCDC with what it can be asked for, from
 // its catalogue; another recipe with the bands it builds. Tokens never change unless a case says so.
-vi.mock('~/apiRegistry', async () => {
-    const {of} = await import('rxjs')
-    const {bandsAnswer} = await import('../../../sourceRuntime/bandsAnswer.test.fixtures')
+stubPanelApi(() => {
     const segments = bandsAnswer({
         bands: ['tStart', 'tEnd', 'tBreak', 'numObs', 'changeProb', 'ndvi_coefs', 'ndvi_rmse', 'ndvi_magnitude']
             .map(name => ({name, arrayDimensions: name.endsWith('_coefs') ? 2 : 1})),
         properties: {dateFormat: 1}
     })
     const built = bandsAnswer({bands: ['red']})
-    return {default: {
+    return {
         gee: {
             loadCCDCSegments$,
             loadTimeSeriesObservations$,
@@ -41,21 +41,17 @@ vi.mock('~/apiRegistry', async () => {
             assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
         },
         recipe: {loadAll$: () => of([])}
-    }}
+    }
 })
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/sources', () => ({
-    getAvailableBands: () => ['ndvi'],
-    groupedBandOptions: () => [[{value: 'ndvi', label: 'ndvi'}]]
-}))
+stubMessages(key => key)
 // The graph renderer is the output boundary; the chart, form and Redux are real.
-const graph = vi.hoisted(() => ({chart: null}))
-vi.mock('../../ccdc/ccdcGraph', () => ({
+const graph = {chart: null}
+stubPanelFunctions(graphView, {
     CCDCGraph: ({chart}) => {
         graph.chart = chart
         return <output aria-label='chart'/>
     }
-}))
+})
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -76,7 +72,6 @@ afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
-    vi.restoreAllMocks()
 })
 
 describe('a description accepted for the source being charted', () => {

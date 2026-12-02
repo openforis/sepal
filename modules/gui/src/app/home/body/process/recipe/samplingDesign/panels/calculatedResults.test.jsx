@@ -3,94 +3,82 @@ import React, {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {NEVER, Subject} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {NEVER, of, Subject} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {allocationReviewInputs} from '#sepal/recipe/samplingDesign/allocationReview'
 import {stratumFrameQuestion} from '#sepal/recipe/samplingDesign/stratumFrame'
 import {probabilitySourceQuestion, stratumProbabilitiesQuestion} from '#sepal/recipe/samplingDesign/stratumProbabilities'
 import {actionBuilder} from '~/action-builder'
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {Recipe, recipeActivationPath} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {SourceRuntimeProvider, useSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as formatter from '~/translate'
+import {ActivationContext} from '~/widget/activation/activationContext'
+import {activateIn} from '~/widget/activation/activator'
 import {EventShield} from '~/widget/eventShield'
+import {Notifications} from '~/widget/notifications'
+import {PanelWizard} from '~/widget/panelWizard'
 import {PortalContainer, PortalContext} from '~/widget/portal'
+
+import * as controlsView from './proportions/proportionControls'
+import * as strataView from './stratification/strataTable'
 
 // The stratum areas and automatic proportions Sampling Design's panels calculate as they open and as they are edited:
 // answered, failed, answered late or over other inputs, and applied by Apply, Enter or a set-up wizard's Next, or
 // cancelled - and what a design closed to them says once what they read changes. The panels, their form panel and its
 // calculation binding, the requirements, the store and the source runtime the app composes over it are real, the
-// design's dependency evidence watched as its editor watches it; Earth Engine, the panel chrome's activation, the
-// pickers and the tables are substituted.
+// design's dependency evidence watched as its editor watches it, and so are the activation, the pickers and the tables;
+// Earth Engine is faked.
 
-const harness = vi.hoisted(() => ({evidenceReads: [], calculations: [], wizard: null, inputs: {}}))
+const harness = {evidenceReads: [], calculations: [], inputs: {}}
 
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/apiRegistry', () => {
-    const read = reads => body => {
-        const response$ = new Subject()
-        reads.push({body, response$})
-        return response$
-    }
-    return {
-        default: {
-            gee: {
-                dependencyEvidence$: read(harness.evidenceReads),
-                areaPerStratum$: read(harness.calculations),
-                probabilityPerStratum$: read(harness.calculations),
-                assetVersions$: () => NEVER
-            },
-            recipe: {loadAll$: () => NEVER}
+const read = reads => body => {
+    const response$ = new Subject()
+    reads.push({body, response$})
+    return response$
+}
+stubPanelApi(() => ({
+    gee: {
+        dependencyEvidence$: read(harness.evidenceReads),
+        areaPerStratum$: read(harness.calculations),
+        probabilityPerStratum$: read(harness.calculations),
+        assetVersions$: () => NEVER,
+        bands$: ({recipe}) => of(recipe?.id === 'probability-1' ? ['p'] : ['class'])
+    },
+    recipe: {loadAll$: () => NEVER}
+}))
+stubPanelFunctions(formatter, {msg: key => key})
+stubPanelFunctions(Notifications, {error: () => {}})
+
+// The panels' children render as they do; these taps only let a test reach the form inputs and the feedback they are given.
+const RealStrataTable = strataView.StrataTable
+stubPanelFunctions(strataView, {StrataTable: props => {
+    harness.inputs.strata = props.strata
+    return <RealStrataTable {...props}/>
+}})
+const RealImageSelection = controlsView.ImageSelection
+const RealHeaderButtons = controlsView.ProportionsHeaderButtons
+const RealStrataProportion = controlsView.StrataProportion
+stubPanelFunctions(controlsView, {
+    ImageSelection: props => {
+        harness.inputs.scale = props.inputs.scale
+        return <RealImageSelection {...props}/>
+    },
+    ProportionsHeaderButtons: props => {
+        harness.toggleManual = on => {
+            props.manual.set(on ? [true] : [])
+            props.onManualToggled(on)
         }
+        return <RealHeaderButtons {...props}/>
+    },
+    StrataProportion: props => {
+        harness.inputs.anticipatedProportions = props.anticipatedProportions
+        harness.proportions = {calculationError: props.calculationError, feedback: props.feedback, emptyMessage: props.emptyMessage}
+        return <RealStrataProportion {...props}/>
     }
 })
-vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({
-    getRecipeType: () => harness.type, isImageSource: () => true
-}))
-vi.mock('~/widget/panelWizard', () => ({
-    withPanelWizard: () => Component => props => <Component {...props} panelWizard={harness.wizard}/>
-}))
-vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
-vi.mock('~/widget/form/assetCombo', () => ({FormAssetCombo: () => null}))
-// The source recipe's bands load as the panel opens, with a legend of its own for them.
-vi.mock('~/app/home/body/process/recipe/sources/recipeInput', () => ({RecipeInput: ({onBandsLoaded}) => {
-    React.useEffect(() => onBandsLoaded({bandNames: ['class'], recipe: {}}), [])
-    return null
-}}))
-vi.mock('~/app/home/body/process/recipe/outputs/visualizations', () => ({
-    recipeVisualizationsNaming: () => [{type: 'categorical', bands: ['class'], values: [1], labels: ['Legend'], palette: ['#ff0000']}]
-}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: () => Component => props => <Component {...props} activatable={{active: true, deactivate: () => {}}}/>
-}))
-vi.mock('~/widget/activation/activator', () => ({
-    withActivators: () => Component => props => <Component {...props} activator={{activatables: {legendImport: {activate: () => {}}}}}/>
-}))
-vi.mock('./stratification/strataTable', () => ({StrataTable: ({strata}) => {
-    harness.inputs.strata = strata
-    return null
-}}))
-vi.mock('./proportions/proportionControls', () => ({
-    AnticipationStrategy: () => null,
-    ImageSelection: ({inputs}) => {
-        harness.inputs.scale = inputs.scale
-        return null
-    },
-    OverallProportionInput: () => null,
-    ProportionsHeaderButtons: ({manual, onManualToggled}) => {
-        harness.toggleManual = on => {
-            manual.set(on ? [true] : [])
-            onManualToggled(on)
-        }
-        return null
-    },
-    StrataProportion: ({anticipatedProportions, calculationError, feedback, emptyMessage}) => {
-        harness.inputs.anticipatedProportions = anticipatedProportions
-        harness.proportions = {calculationError, feedback, emptyMessage}
-        return null
-    }
-}))
 
 const {samplingDesignRequirements, samplesGate} = await import('../freshnessRequirements')
 const {sectionProblemsOfState} = await import('../../requirements/selectedSourceStatus')
@@ -99,7 +87,9 @@ const {Stratification} = await import('./stratification/stratification')
 const {Proportions} = await import('./proportions/proportions')
 const {isSectionStale} = await import('../sampling/validateRetrieve')
 
-harness.type = {sourceRequirements: samplingDesignRequirements, calculatedResults: samplingDesignCalculations}
+registerPanelRecipeTypes(() => [{
+    id: 'SAMPLING_DESIGN', sourceRequirements: samplingDesignRequirements, calculatedResults: samplingDesignCalculations
+}])
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const FRAME = 'SAMPLING_STRATUM_FRAME'
@@ -112,7 +102,6 @@ beforeEach(() => {
     harness.evidenceReads.length = 0
     harness.calculations.length = 0
     harness.inputs = {}
-    harness.wizard = {next: vi.fn()}
 })
 
 afterEach(disposeInstalledSessions)
@@ -123,19 +112,15 @@ afterEach(async () => {
     root = container = null
 })
 
-// Every way a form panel's values are submitted: its Apply button, Enter in its form, and a set-up wizard's Next, which
-// Enter means while the wizard walks through the panel.
-const SUBMISSIONS = [
-    ['Apply', () => click('button.apply')],
-    ['Enter', () => submitForm()],
-    ['a wizard\'s Next', async () => {
-        await act(async () => {
-            harness.wizard = {...harness.wizard, wizard: ['stratification', 'proportions']}
-            root.render(view(harness.panel))
-        })
-        await submitForm()
-    }]
+// Every way a form panel's values are submitted: its Apply button, Enter in its form, and Enter while a set-up wizard
+// walks through the panel, which is the wizard's Next, or its completion on the last panel.
+const submissions = wizardStep => [
+    ['Apply', () => click('button.apply'), {}],
+    ['Enter', () => submitForm(), {}],
+    [wizardStep, () => submitForm(), {wizard: true}]
 ]
+const STRATIFICATION_SUBMISSIONS = submissions('a wizard\'s Next')
+const PROPORTIONS_SUBMISSIONS = submissions('the last wizard panel\'s done')
 
 describe('the Stratification panel', () => {
     it.each([['ONLINE', false], ['BATCH', true]])('opened %s over stale areas, calculates them in that mode, with their evidence', async (eeStrategy, batch) => {
@@ -288,8 +273,8 @@ describe('the Stratification panel', () => {
         expect(applied().stratification.strata.map(({area}) => area)).not.toContain(200)
     })
 
-    it.each(SUBMISSIONS)('refuses %s of edited areas once the inputs they were calculated from changed, calculating them again', async (_name, submit) => {
-        await open(Stratification, stratified({areas: 'frame'}), {})
+    it.each(STRATIFICATION_SUBMISSIONS)('refuses %s of edited areas once the inputs they were calculated from changed, calculating them again', async (_name, submit, options) => {
+        await open(Stratification, stratified({areas: 'frame'}), {}, options)
         await act(async () => harness.inputs.strata.set([{...harness.inputs.strata.value[0], label: 'Edited'}]))
 
         await list(2, {digest: 'changed'})
@@ -297,7 +282,8 @@ describe('the Stratification panel', () => {
 
         expect(applied().stratification.strata[0].label).toBe('Original')
         expect(harness.calculations).toHaveLength(1)
-        expect(harness.wizard.next).not.toHaveBeenCalled()
+        expect(text()).toContain(STRATIFICATION_TITLE)
+        expect(text()).not.toContain(PROPORTIONS_TITLE)
     })
 
     it('calculates the areas of an edited CRS, applicable through a revision leaving their frame the same', async () => {
@@ -547,8 +533,8 @@ describe('the Proportions panel', () => {
         expect(harness.calculations).toHaveLength(1)
     })
 
-    it.each(SUBMISSIONS)('refuses %s of edited proportions once the frame they were calculated over changed, calculating them again', async (_name, submit) => {
-        await open(Proportions, unstratified({frame: 'frame'}), {})
+    it.each(PROPORTIONS_SUBMISSIONS)('refuses %s of edited proportions once the frame they were calculated over changed, calculating them again', async (_name, submit, options) => {
+        await open(Proportions, unstratified({frame: 'frame'}), {}, options)
         await act(async () => harness.inputs.anticipatedProportions.set([{stratum: 1, proportion: 40}]))
 
         await list(2, {digest: 'changed'})
@@ -556,7 +542,7 @@ describe('the Proportions panel', () => {
 
         expect(applied().proportions.anticipatedProportions).toEqual([{stratum: 1, proportion: 0.5}])
         expect(harness.calculations).toHaveLength(1)
-        expect(harness.wizard.next).not.toHaveBeenCalled()
+        expect(text()).toContain(PROPORTIONS_TITLE)
     })
 
     it('refuses Apply of edited proportions once their probability source changed, calculating them again', async () => {
@@ -794,36 +780,67 @@ const probabilitiesAnswer = ({frame = 'frame', source = 'source', sourceRevision
     return {probabilityPerStratum: PROBABILITIES, calculatedFrom, stratumFrameEvidence: calculatedFrom.dependencies[FRAME]}
 }
 
-// The design open in a session, its frame's current evidence answered as `current` says, or still being read.
-const open = async (Panel, {sources, model}, current) => {
+// The design open in a session, its frame's current evidence answered as `current` says, or still being read. A set-up
+// wizard leads through both panels from the first; otherwise `Panel` is opened alone.
+const open = async (Panel, {sources, model}, current, {wizard = false} = {}) => {
     const initial = {
         process: {
-            loadedRecipes: {design: {id: 'design', type: 'SAMPLING_DESIGN', revision: 1, model, ui: {initialized: true}}},
+            loadedRecipes: {
+                ...Object.fromEntries(sources.map(id => [id, {id, type: 'RECIPE', revision: 1, model: {}}])),
+                'classification-1': CLASSIFICATION,
+                design: {id: 'design', type: 'SAMPLING_DESIGN', revision: 1, model, ui: {initialized: true}}
+            },
             recipes: sources.map(id => ({id, revision: 1})), tabs: [{id: 'design'}], projects: [], saveStates: {}
         },
         dimensions: {width: 1024, height: 768}, assets: {user: [], other: []}
     }
     store = createStore((state = initial, action) => action.reduce ? action.reduce(state) : state)
     installStore(store)
-    harness.panel = Panel
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
-    await act(async () => root.render(view(Panel)))
+    await act(async () => root.render(view(Panel, wizard)))
+    const id = Panel === Stratification ? 'stratification' : Panel === Proportions ? 'proportions' : null
+    if (id && !wizard) {
+        await act(async () => {
+            activateIn(recipeActivationPath(['activation', 'contexts', 'root'], 'design'), id)
+        })
+    }
     current ? await answerEvidence(current) : await settled()
 }
 
-const view = Panel =>
+// The recipe the design stratifies by, with the legend it was styled with.
+const CLASSIFICATION = {
+    id: 'classification-1', type: 'CLASSIFICATION', revision: 1, model: {},
+    layers: {userDefinedVisualizations: {'this-recipe': [
+        {id: 'legend', type: 'categorical', bands: ['class'], values: [1], labels: ['Legend'], palette: ['#ff0000']}
+    ]}}
+}
+
+const STRATIFICATION_TITLE = 'process.samplingDesign.panel.stratification.title'
+const PROPORTIONS_TITLE = 'process.samplingDesign.panel.proportions.title'
+
+// The wizard ends at Proportions, which Stratification leads to.
+const wizardPanels = Panel => Panel === Stratification ? ['stratification', 'proportions'] : ['proportions']
+
+const view = (Panel, wizard) =>
     <Provider store={store}>
         <SourceRuntimeProvider>
             <DesignEvidence/>
-            <Recipe id='design'>
-                <EventShield>
-                    <PortalContainer/>
-                    <PortalContainer id='panels'/>
-                    <PortalContext id='panels'><Panel/></PortalContext>
-                </EventShield>
-            </Recipe>
+            <ActivationContext id='root'>
+                <Recipe id='design'>
+                    <PanelWizard initialized={!wizard} panels={wizard ? wizardPanels(Panel) : []}>
+                        <EventShield>
+                            <PortalContainer/>
+                            <PortalContainer id='panels'/>
+                            <PortalContext id='panels'>
+                                <Panel/>
+                                {wizard && Panel === Stratification && <Proportions/>}
+                            </PortalContext>
+                        </EventShield>
+                    </PanelWizard>
+                </Recipe>
+            </ActivationContext>
         </SourceRuntimeProvider>
     </Provider>
 

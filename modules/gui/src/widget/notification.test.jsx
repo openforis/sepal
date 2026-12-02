@@ -1,28 +1,28 @@
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
-// The notification widget is ours; a fake that records what is on screen stands in for it.
-const shown = new Map()
-vi.mock('./notifications', () => ({
-    Notifications: {
-        info: ({id, ...notification}) => shown.set(id, {level: 'info', ...notification}),
-        warning: ({id, ...notification}) => shown.set(id, {level: 'warning', ...notification}),
-        dismiss: id => shown.delete(id)
-    }
-}))
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
-const {Notification} = await import('./notification')
+import {Notification} from './notification'
+import {manuallyDismissed$, published$} from './notificationPublisher'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
+stubMessages(key => key)
+
 describe('a declarative notification', () => {
-    let root, container
+    let root, container, published, dismissed, subscriptions
 
     const render = props => act(() => root.render(<Notification id='n' {...props}/>))
 
     beforeEach(() => {
-        shown.clear()
+        published = []
+        dismissed = []
+        subscriptions = [
+            published$.subscribe(notification => published.push(notification)),
+            manuallyDismissed$.subscribe(id => dismissed.push(id))
+        ]
         container = document.createElement('div')
         document.body.appendChild(container)
         root = createRoot(container)
@@ -31,28 +31,34 @@ describe('a declarative notification', () => {
     afterEach(() => {
         act(() => root.unmount())
         container.remove()
+        subscriptions.forEach(subscription => subscription.unsubscribe())
     })
 
     it('is on screen while the component is, at its level, for as long as the component lives', () => {
         render({level: 'warning', message: 'changed'})
 
-        expect(shown.get('n')).toMatchObject({level: 'warning', message: 'changed', timeout: 0, dismissable: false})
+        expect(published).toEqual([expect.objectContaining({
+            id: 'n', level: 'warning', message: 'changed', timeout: 0, dismissable: false
+        })])
     })
 
-    it('follows its props', () => {
+    it('follows its props, updating the same notification in place', () => {
         render({message: 'first'})
 
         render({message: 'second'})
 
-        expect(shown.size).toBe(1)
-        expect(shown.get('n').message).toBe('second')
+        expect(published.map(({id, message}) => ({id, message}))).toEqual([
+            {id: 'n', message: 'first'},
+            {id: 'n', message: 'second'}
+        ])
     })
 
     it('passes content through', () => {
         const content = () => null
+
         render({message: 'm', content})
 
-        expect(shown.get('n').content).toBe(content)
+        expect(published[0].content).toBe(content)
     })
 
     it('goes when the component does', () => {
@@ -60,6 +66,6 @@ describe('a declarative notification', () => {
 
         act(() => root.render(null))
 
-        expect(shown.size).toBe(0)
+        expect(dismissed).toEqual(['n'])
     })
 })

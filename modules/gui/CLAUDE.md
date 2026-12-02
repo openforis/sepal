@@ -7,7 +7,7 @@ React 19 single-page application (the SEPAL frontend).
 ```bash
 npm start       # Vite dev server
 npm run build   # Production build (Vite)
-npm test        # Vitest (vitest.config.js): the files it lists share long-lived workers, the rest run isolated
+npm test        # Vitest (vitest.config.js): every file shares long-lived workers
 npm test -- --config vite.config.js  # Vitest with every file isolated, to tell whether a failure comes from sharing
 npm run lint    # ESLint (src/)
 ```

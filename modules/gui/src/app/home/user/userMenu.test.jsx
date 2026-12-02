@@ -102,13 +102,13 @@ describe('the user menu', () => {
         expect(selectableLabels()).toContain('user.changePassword.label')
     })
 
-    it('shows the Google icon for a user connected to their Google account, and the user icon otherwise', () => {
-        render({googleAccount: true})
-        const googleIcon = menuIcon()
-        act(() => root.unmount())
-        render({googleAccount: false})
+    it.each([
+        {account: 'connected to their Google account', googleAccount: true, icon: 'google'},
+        {account: 'not connected to a Google account', googleAccount: false, icon: 'user'}
+    ])('shows the $icon icon for a user $account', ({googleAccount, icon}) => {
+        render({googleAccount})
 
-        expect([googleIcon, menuIcon()]).toEqual(['google', 'user'])
+        expect(menuIcon()).toBe(icon)
     })
 
     it('carries the hint that points users at it', () => {

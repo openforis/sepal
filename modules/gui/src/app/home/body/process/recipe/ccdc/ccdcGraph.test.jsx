@@ -1,30 +1,29 @@
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
 import {initStore} from '~/store'
-
-const graph = vi.hoisted(() => ({props: null}))
-vi.mock('~/widget/graph', () => ({
-    Graph: props => {
-        graph.props = props
-        return <div/>
-    },
-    graphColor: name => name
-}))
-vi.mock('~/translate', () => ({msg: key => key}))
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {useDygraphs} from '~/widget/dygraphs.test.fixtures'
 
 import {ccdcChart} from './ccdcChart'
 import {CCDCGraph} from './ccdcGraph'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-let root, container
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
+
+// What the Graph widget handed the chart renderer (Dygraph, which draws on canvas).
+const charts = useDygraphs()
+const drawn = () => charts.at(-1).options
+
+let root, container, releaseStore
 
 afterEach(() => {
     act(() => root?.unmount())
     container?.remove()
+    releaseStore?.()
 })
 
 describe('the charted point readout', () => {
@@ -41,7 +40,7 @@ describe('the charted point readout', () => {
         expect(readout().textContent).toContain('2020-01-01')
         expect(readout().textContent).toContain('0.5')
 
-        hover(graph.props.data.length - 1, 0.95)
+        hover(drawn().file.length - 1, 0.95)
 
         expect(readout().style.right).toBe('')
     })
@@ -77,7 +76,7 @@ describe('the chart range selector', () => {
     ])('is available only when observations span an interval: $dates', ({dates, available}) => {
         show(undefined, {observations: {features: dates.map(date => ({properties: {date: {value: date}, value: 0.5}}))}})
 
-        expect(graph.props.showRangeSelector).toBe(available)
+        expect(drawn().showRangeSelector).toBe(available)
     })
 })
 
@@ -93,7 +92,7 @@ function segmentsFrom(start) {
 }
 
 const show = (segments, chart = {}) => {
-    initStore(createStore((state = {dimensions: {width: 1024, height: 768}}) => state))
+    releaseStore = initStore(createStore((state = {dimensions: {width: 1024, height: 768}}) => state))
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -110,11 +109,11 @@ const show = (segments, chart = {}) => {
     ))
 }
 
-const hover = (row, x) => act(() => graph.props.highlightCallback(
-    null, graph.props.data[row][0].getTime(), [{name: 'observations', x}], row
+const hover = (row, x) => act(() => drawn().highlightCallback(
+    null, drawn().file[row][0].getTime(), [{name: 'observations', x}], row
 ))
 
-const rowAt = time => graph.props.data.findIndex(([date]) => date.getTime() === time)
+const rowAt = time => drawn().file.findIndex(([date]) => date.getTime() === time)
 
 const MODEL_FIELDS = ['model', 'startDate', 'endDate', 'rmse', 'magnitude', 'observationCount']
 
