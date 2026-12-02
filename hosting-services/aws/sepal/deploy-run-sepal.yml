@@ -11,13 +11,12 @@
     - deploy-modules.yml
 
   tasks:
-    # Its checks alert on containers being recreated; deploy-run-gui.yml starts it again. A subset deploy leaves monit
-    # disabled too, so a reboot doesn't start it alerting on the modules left out.
+    # Its checks alert on containers being recreated; deploy-run-gui.yml starts it again
     - name: Stop monit
       systemd:
         name: monit
         state: stopped
-        enabled: "{{ start_monit | default(true) | bool }}"
+        enabled: yes
         masked: no
 
     - name: Run modules

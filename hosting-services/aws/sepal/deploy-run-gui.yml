@@ -6,9 +6,6 @@
   become: yes
   gather_facts: false
 
-  vars_files:
-    - deploy-modules.yml
-
   tasks:
     # The footer's build number and commit, which the gui serves from this folder. Not in the env file, so the gui
     # container keeps running across deploys of an unchanged gui.
@@ -24,16 +21,13 @@
         content: "{{ {'buildNumber': version | string, 'gitCommit': lookup('env', 'RELEASE_COMMIT')} | to_json }}\n"
         mode: "0644"
 
-    # A subset deploy runs the gui only when its modules name it
     - name: Run gui
       include_role:
         name: run-module
       vars:
         module: gui
-      when: modules | selectattr('module', 'equalto', 'gui') | list | length > 0
 
     - name: Start monit
       systemd:
         name: monit
         state: started
-      when: start_monit | default(true) | bool

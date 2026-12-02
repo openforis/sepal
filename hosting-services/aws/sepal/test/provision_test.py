@@ -13,6 +13,7 @@ import unittest
 
 SEPAL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 TIMESTAMP = re.compile(r'^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ')
+STAMP = re.compile(TIMESTAMP.pattern + r'\[provision\] ')
 INSTANCES = ['provision-sepal.yml', 'provision-sepal-storage.yml', 'provision-sepal-apps.yml']
 
 
@@ -110,14 +111,14 @@ class ProvisionTest(unittest.TestCase):
             self.assertIn(line, lines)
         self.assertTrue(any(re.match(r'^\[ami\] Built the worker AMI in \d+m\d\ds$', line) for line in lines), lines)
 
-    def test_each_provision_line_starts_with_its_time_once(self):
+    def test_each_provision_line_starts_with_its_time_and_the_provision_phase_once(self):
         self.scripts.without_worker_ami()
 
         result = self.scripts.run('provision.sh')
 
         self.assertEqual(result.returncode, 0, result.stdout)
         for line in result.stdout.splitlines():
-            self.assertRegex(line, TIMESTAMP)
+            self.assertRegex(line, STAMP)
             self.assertNotRegex(untimed(line), TIMESTAMP)
 
     def test_a_provision_ends_with_its_total_time(self):
@@ -133,7 +134,7 @@ class ProvisionTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertRegex(untimed_lines(result)[-1], r'^Provision failed after \d+m\d\ds$')
 
-    def test_each_worker_ami_build_line_starts_with_its_time(self):
+    def test_each_worker_ami_build_line_starts_with_its_time_and_the_provision_phase(self):
         self.scripts.without_worker_ami()
 
         result = self.scripts.run('build-worker-ami.sh')
@@ -141,12 +142,12 @@ class ProvisionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn('packer built the worker AMI', untimed_lines(result))
         for line in result.stdout.splitlines():
-            self.assertRegex(line, TIMESTAMP)
+            self.assertRegex(line, STAMP)
         self.assertRegex(untimed_lines(result)[-1], r'^Built the worker AMI in \d+m\d\ds$')
 
 
 def untimed(line):
-    return TIMESTAMP.sub('', line)
+    return STAMP.sub('', line)
 
 
 def untimed_lines(result):
