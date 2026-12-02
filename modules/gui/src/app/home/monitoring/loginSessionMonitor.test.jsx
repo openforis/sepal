@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client'
 import {legacy_createStore as createStore} from 'redux'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
+import {event$} from '~/api/ws'
 import {isolatePreviousUsername} from '~/previousUsername.test.fixtures'
 import {initStore} from '~/store'
 import {stubMessages} from '~/stubMessages.test.fixtures'
@@ -14,13 +15,6 @@ import {LoginSessionMonitor} from './loginSessionMonitor'
 // (a password reset in another tab, a logout, an admin lock). The tab must not linger on a page it
 // is no longer authorized for: it reloads, and lands wherever the browser's current cookie says.
 // When that is another account, the user is told, since nothing in this tab asked for it.
-
-// The real module opens a live WebSocket as soon as it is imported.
-const {event$} = await vi.hoisted(async () => {
-    const {Subject} = await import('rxjs')
-    return {event$: new Subject()}
-})
-vi.mock('~/api/ws', () => ({event$}))
 
 stubMessages((key, values) => `${key} ${JSON.stringify(values)}`)
 

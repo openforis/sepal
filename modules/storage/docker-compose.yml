@@ -34,7 +34,7 @@ services:
         nofile:
           soft: 65536
           hard: 65536
-    image: "${DOCKER_REGISTRY_HOST:-localhost}/openforis/storage:${SEPAL_VERSION:-latest}"
+    image: "${STORAGE_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/storage:${SEPAL_VERSION:-latest}}"
     container_name: storage
     init: true
     volumes:

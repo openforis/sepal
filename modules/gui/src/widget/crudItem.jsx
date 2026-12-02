@@ -86,7 +86,7 @@ class _CrudItem extends React.Component {
     }
 
     renderTitle() {
-        const {title, highlightTitle, titleClassName, titleTooltip, titleTooltipDisabled, titleTooltipPlacement} = this.props
+        const {title, highlightTitle, titleClassName, titleTooltip, titleTooltipClickTrigger, titleTooltipDisabled, titleTooltipPlacement} = this.props
         if (!title) {
             return null
         }
@@ -98,7 +98,7 @@ class _CrudItem extends React.Component {
         // Opt-in full-title tooltip (e.g. for an ellipsized label). Default: no title tooltip, unchanged.
         const tooltipped = titleTooltip
             ? (
-                <Tooltip msg={titleTooltip} placement={titleTooltipPlacement} disabled={titleTooltipDisabled}>
+                <Tooltip msg={titleTooltip} placement={titleTooltipPlacement} clickTrigger={titleTooltipClickTrigger} disabled={titleTooltipDisabled}>
                     {titleElement}
                 </Tooltip>
             )
@@ -387,6 +387,7 @@ CrudItem.propTypes = {
     title: PropTypes.oneOfType([PropTypes.string, PropTypes.element]),
     titleClassName: PropTypes.string,
     titleTooltip: PropTypes.any,
+    titleTooltipClickTrigger: PropTypes.any,
     titleTooltipDisabled: PropTypes.any,
     titleTooltipPlacement: PropTypes.string,
     tooltipPlacement: PropTypes.string,

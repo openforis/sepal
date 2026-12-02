@@ -1,4 +1,6 @@
-- name: Configure Sepal instance
+# Prepares the main host while the deployed release keeps running: deploy-run-sepal.yml and deploy-run-gui.yml
+# recreate its containers once every host is prepared.
+- name: Prepare Sepal instance
   hosts: all
   user: ec2-user
   become: yes
@@ -6,36 +8,8 @@
   gather_subset:
     - network
 
-  # bin/deploy verifies the images of the modules it finds as "module: <name>"
-  vars:
-    modules:
-      - {module: logger}
-      - {module: backup}
-      - {module: rabbitmq}
-      - {module: email}
-      - {module: postgres}
-      - {module: postgres-backup}
-      - {module: gee}
-      - {module: user}
-      - {module: budget}
-      - {module: app-manager}
-      - {module: worker}
-      - {module: message}
-      - {module: recipe}
-      - {module: task-manager}
-      - {module: scene}
-      - {module: user-assets}
-      - {module: user-files}
-      - {module: gui}
-      - {module: ceo-gateway}
-      - {module: ssh-gateway}
-      - {module: terminal}
-      - {module: gateway}
-      - {module: caddy}
-
-    # Images modules start containers from themselves, outside compose. bin/deploy verifies them as "image: <name>".
-    images:
-      - {image: task}
+  vars_files:
+    - deploy-modules.yml
 
   pre_tasks:
     - set_fact:
@@ -43,17 +17,10 @@
         # The interface's other address
         sepal_ssh_ip: >-
           {{ ([main_interface.ipv4] + main_interface.ipv4_secondaries | default([])) | map(attribute='address')
-             | reject('equalto', ansible_default_ipv4.address) | first }}
+             | reject('equalto', ansible_facts.default_ipv4.address) | first }}
         syslog_address: "udp://{{ ec2_private_ip_address }}"
       vars:
-        main_interface: "{{ hostvars[inventory_hostname]['ansible_' ~ ansible_default_ipv4.interface] }}"
-
-    # syslog address
-    - name: Write syslog_address to /tmp/syslog-address
-      copy:
-        dest: /tmp/syslog-address
-        content: "{{ syslog_address }}"
-      delegate_to: localhost
+        main_interface: "{{ ansible_facts[ansible_facts.default_ipv4.interface] }}"
 
     # bash prompt
     - name: Set bash prompt
@@ -93,14 +60,6 @@
       yum:
         name: [monit, multitail, htop, rsyslog, python3-docker, '@Development Tools']
 
-    # A subset deploy leaves monit disabled too, so a reboot doesn't start it alerting on the modules left out
-    - name: Stop monit
-      systemd:
-        name: monit
-        state: stopped
-        enabled: "{{ start_monit | default(true) | bool }}"
-        masked: no
-
     - name: Configure monit/1
       copy:
         src: "monit/sepal/monit.d/"
@@ -117,25 +76,16 @@
         group: "root"
         mode: "0600"
 
+    # One rsync keeps the checks' symlinks as links; a directory copy stats and copies each file separately
     - name: Configure monit/3
-      copy:
+      ansible.posix.synchronize:
         src: "monit/sepal/check/"
         dest: "/usr/local/bin/"
-        owner: "root"
-        group: "root"
-        mode: "0755"
-
-    - name: Remove the checks of the retired MySQL and scene-metadata containers
-      file:
-        path: "/usr/local/bin/{{ item }}"
-        state: absent
-      loop:
-        - dockercheck-mysql
-        - dockercheck-mysql-admin
-        - dockercheck-mysql-backup
-        - dockercheck-scene-metadata
-        - dockercheck-scene-metadata-redis
-        - redismemcheck-scene-metadata-redis
+        checksum: yes
+        times: no
+        owner: no
+        group: no
+        rsync_opts: [--chmod=F755]
 
     - name: Configure monit/4
       template:
@@ -252,9 +202,10 @@
       delay: 2
       until: node.stdout is search("Leader")      
 
-    - name: Write token to /tmp/swarm-token
+    # For the apps and storage hosts to join, once every host is prepared
+    - name: Write the swarm join token
       copy:
-        dest: /tmp/swarm-token
+        dest: "{{ swarm_token_file }}"
         content: "{{ swarm_init.swarm_facts.JoinTokens.Worker }}"
       delegate_to: localhost
 
@@ -308,6 +259,18 @@
           SEPAL_SSH_IP={{ sepal_ssh_ip }}
           SYSLOG_ADDRESS={{ syslog_address }}
 
+    - name: Resolve module image digests
+      command: python3 {{ playbook_dir }}/images.py env {{ version }} {{ ((modules | map(attribute='module') | list) + (images | map(attribute='image') | list)) | join(' ') }}
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      register: module_images
+
+    - name: Creating env-images file
+      copy:
+        dest: "/etc/sepal/env.d/env-images"
+        content: "{{ module_images.stdout }}\n"
+
     - name: Assemble a single env file
       ansible.builtin.assemble:
         src: /etc/sepal/env.d
@@ -325,7 +288,7 @@
     - import_role: {name: aws-mount-efs}
     - import_role: {name: docker-login}
 
-    # Every release pulls a full set of images, so older ones are removed first to leave room for it. docker rmi
+    # Older images are removed before the pull to leave room for the images that changed. docker rmi
     # refuses an image a container still uses: the running release, and task containers still running the
     # release that started them, keep theirs.
     - name: Remove unused images of other releases
@@ -337,36 +300,10 @@
         docker image prune --force
       changed_when: false
 
-    # Pulling all images up front, before any container is recreated, keeps running modules untouched
-    # when a pull fails and leaves each module's downtime to the recreate itself
+    # Pulled before any host recreates a container, so a failed pull leaves the deployed release running
     - name: Pull module images
       shell: >
         printf '%s\n' {{ ((modules | map(attribute='module') | list) + (images | map(attribute='image') | list)) | join(' ') }}
         | xargs -P 0 -I MODULE docker pull --quiet
         {{ lookup('env', 'DOCKER_REGISTRY_HOST') }}/openforis/MODULE:{{ version }}
       changed_when: false
-
-    # Their data stays under /data as an archive: /data/mysql holds the last MySQL state
-    - name: Remove the retired MySQL and scene-metadata containers
-      command: docker rm --force mysql mysql-admin mysql-backup scene-metadata scene-metadata-redis
-      changed_when: false
-      failed_when: false
-
-    - name: Run modules
-      include_role:
-        name: run-module
-      vars:
-        module: "{{ entry.module }}"
-      loop: "{{ modules }}"
-      loop_control:
-        loop_var: entry
-        label: "{{ entry.module }}"
-
-  post_tasks:
-    - name: Start monit
-      systemd:
-        name: monit
-        state: started
-        enabled: yes
-        masked: no
-      when: start_monit | default(true) | bool

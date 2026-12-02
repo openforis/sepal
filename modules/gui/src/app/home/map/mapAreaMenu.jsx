@@ -285,6 +285,7 @@ class _MapAreaMenuPanel extends React.Component {
                 })}
                 titleClassName={styles.overlayTitle}
                 titleTooltip={label}
+                titleTooltipClickTrigger={false}
                 titleTooltipDisabled={this.state.dragging}
                 titleTooltipPlacement='top'
                 tooltipPlacement={OVERLAY_ACTION_TOOLTIP_PLACEMENT}

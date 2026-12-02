@@ -334,9 +334,9 @@
   },
   "footer": {
     "buildNumber": "",
-    "buildNumberCopied": "",
     "gitCommit": "",
-    "gitCommitCopied": ""
+    "sourceCode": "",
+    "version": ""
   },
   "format": {
     "dollars": "",

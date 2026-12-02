@@ -38,6 +38,3 @@ FROM production AS test
 CMD ["npm", "test"]
 
 FROM production
-# Release metadata stays out of the test image, whose ID decides whether its suite runs
-ARG BUILD_NUMBER
-ENV BUILD_NUMBER=$BUILD_NUMBER

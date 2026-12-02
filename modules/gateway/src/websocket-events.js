@@ -3,7 +3,6 @@ import {firstValueFrom} from 'rxjs'
 import {
     CLIENT_DOWN,
     CLIENT_UP,
-    CLIENT_VERSION_MISMATCH,
     GOOGLE_ACCESS_TOKEN_ADDED,
     GOOGLE_ACCESS_TOKEN_REMOVED,
     GOOGLE_ACCESS_TOKEN_UPDATED,
@@ -91,11 +90,6 @@ const initializeEvents = ({servers, clients, userStore, event$}) => {
         // clientDown$.next({username, clientId})
     }
     
-    const clientVersionMismatch = ({username, clientId}) => {
-        log.debug(`${clientTag(username, clientId)} version mismatch`)
-        clients.sendEventToClient(username, clientId, CLIENT_VERSION_MISMATCH)
-    }
-
     const loginSessionInvalidated = ({username, sessionId, reason}) => {
         log.debug(`${userTag(username)} login session invalidated: ${reason}`)
         clients.sendEventToSession(sessionId, LOGIN_SESSION_INVALIDATED, {reason})
@@ -177,8 +171,6 @@ const initializeEvents = ({servers, clients, userStore, event$}) => {
                 return clientUp(data)
             case CLIENT_DOWN:
                 return clientDown(data)
-            case CLIENT_VERSION_MISMATCH:
-                return clientVersionMismatch(data)
             case LOGIN_SESSION_INVALIDATED:
                 return loginSessionInvalidated(data)
             case SUBSCRIPTION_UP:

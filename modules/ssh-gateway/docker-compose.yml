@@ -10,7 +10,7 @@ services:
         nofile:
           soft: 65536
           hard: 65536
-    image: "${DOCKER_REGISTRY_HOST:-localhost}/openforis/ssh-gateway:${SEPAL_VERSION:-latest}"
+    image: "${SSH_GATEWAY_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/ssh-gateway:${SEPAL_VERSION:-latest}}"
     container_name: ssh-gateway
     volumes:
       - "${SEPAL_DATA_DIR}/ssh-gateway:/data"

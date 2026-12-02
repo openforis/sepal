@@ -35,6 +35,12 @@ Three-layer WebSocket system:
 
 Client registry in `websocket-client.js` (in-memory, keyed by clientId). Server registry in `websocket-server.js` (keyed by module name).
 
+**gui version** (`guiVersion.js`, `guiVersionRoute.js`): the gui is not an uplink module, so it gets no user data. The
+gateway reads `http://gui/version.json` once it listens, retrying while the gui cannot answer, and again on each
+`POST /gui/started`, which the gui container sends when it starts. That route sits outside `/api`, so Caddy never
+forwards it. Browsers get the version as a `guiVersion` event when they connect and whenever it changes, and compare
+it with their own. GUIs from before this report a build number instead, and get `clientVersionMismatch`.
+
 ### Sandbox App Routing
 - `sandboxSessionManager.resolveTarget` attributes a proxied sandbox request to a host in this
   order: kernel-id probe (Jupyter `/api/kernels/:id/` paths, probes candidate hosts) → app-path

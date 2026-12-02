@@ -10,7 +10,7 @@ services:
         nofile:
           soft: 65536
           hard: 65536
-    image: "${DOCKER_REGISTRY_HOST:-localhost}/openforis/rabbitmq:${SEPAL_VERSION:-latest}"
+    image: "${RABBITMQ_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/rabbitmq:${SEPAL_VERSION:-latest}}"
     container_name: rabbitmq
     ports:
       - "127.0.0.1:5672:5672"

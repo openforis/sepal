@@ -6,7 +6,7 @@ services:
     build:
       context: ../..
       dockerfile: ./modules/message/Dockerfile
-    image: "${DOCKER_REGISTRY_HOST:-localhost}/openforis/message:${SEPAL_VERSION:-latest}"
+    image: "${MESSAGE_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/message:${SEPAL_VERSION:-latest}}"
     container_name: message
     init: true
     environment:

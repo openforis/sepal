@@ -30,7 +30,7 @@ not implementation history; recipe-specific issues are deferred unless explicitl
 - `email`, `terminal`, `user-assets`, `user-files`, `storage`, `ssh-gateway`, `scene`, `ceo-gateway`, `r-proxy`, `message`, `recipe`, `budget`
 
 **Infrastructure modules** (Docker-only, no application code):
-- `caddy`, `postgres` (with `pgadmin`), `postgres-backup`, `rabbitmq`, `prometheus`, `logger`
+- `caddy`, `postgres` (with `pgadmin`), `backup`, `rabbitmq`, `prometheus`, `logger`
 
 **Build-only modules** (images only, not runnable services):
 - `sandbox-base`, `sandbox` - User sandbox images (`app-manager` and `r-proxy` also build on `sandbox-base`, so the binaries they build for sandboxes match its libraries)
@@ -224,6 +224,18 @@ When adding a new deployable module (or renaming an existing one), you MUST upda
 `modules/ops/script/build-and-push-images.sh` to include `build <module>` and `push <module>`
 entries for it. This script builds and pushes all production Docker images; a module missing
 from it will not be deployed.
+
+A deployed module's compose `image:` line must use
+`${<M>_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/<m>:${SEPAL_VERSION:-latest}}` so the deploy can pin
+it by digest, and deploys leave a module whose image is unchanged running. Images must therefore build
+identically from unchanged sources: keep build numbers, commits and timestamps out of them. Modules run by
+`deploy-run-sepal-apps.yml` or `deploy-run-sepal-storage.yml` must also be listed in the `host_images` of the matching
+`deploy-prepare-*.yml`, and `deploy-modules.yml` lists the main host's modules and every other image they run in
+`images`; `modules/ops/test/image-pinning.test.sh` checks these.
+
+`deploy.sh` first prepares every host at once (`deploy-prepare-*.yml`: packages, configuration, env files, image
+pulls), changing no running container, then recreates containers on every host at once (`deploy-run-*.yml`), and
+the gui last, on its own (`deploy-run-gui.yml`).
 
 Jenkins tests are temporarily skipped by default while their runtime and reliability are improved. Set
 `SKIP_TESTS=false` (clear the job's checkbox) to enable them; skipped builds leave the saved test record unchanged.

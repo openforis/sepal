@@ -1,0 +1,31 @@
+# The main host's modules, in the order deploy-run-sepal.yml runs them; deploy-run-gui.yml runs the gui last.
+# bin/deploy verifies the images of the modules it finds as "module: <name>".
+modules:
+  - {module: logger}
+  - {module: backup}
+  - {module: rabbitmq}
+  - {module: email}
+  - {module: postgres}
+  - {module: gee}
+  - {module: user}
+  - {module: budget}
+  - {module: app-manager}
+  - {module: worker}
+  - {module: message}
+  - {module: recipe}
+  - {module: task-manager}
+  - {module: scene}
+  - {module: user-assets}
+  - {module: user-files}
+  - {module: ceo-gateway}
+  - {module: ssh-gateway}
+  - {module: terminal}
+  - {module: gateway}
+  - {module: caddy}
+  - {module: gui}
+
+# Images that are not a module's own: those modules start containers from outside compose (task), and those a compose
+# file runs next to its module's image (pgadmin). bin/deploy verifies them as "image: <name>".
+images:
+  - {image: task}
+  - {image: pgadmin}

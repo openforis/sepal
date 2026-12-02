@@ -30,6 +30,7 @@ function usage() {
     echo "  -w, --wait        wait for a build that doesn't exist yet, checking every minute."
     echo "  -i, --ignore-version  deploy hosts on an Amazon Linux release behind the one in aws-common/env as they are."
     echo "  -u, --update-version  upgrade hosts on an Amazon Linux release behind the one in aws-common/env to it."
+    echo "  -S, --sequential  run one playbook at a time, instead of one per host at once, stopping at the first failure."
     echo "  -h, --help        print this usage."
     echo ""
     if [ ! -z "$ERROR" ]; then
@@ -284,6 +285,8 @@ function run_docker_image() {
     -v $CONFIG_DIR:/etc/sepal/conf.d \
     -e PROJECT_DIR=/usr/local/lib/sepal \
     -e AMAZON_LINUX_RELEASE_ACTION=$RELEASE_ACTION \
+    -e RELEASE_COMMIT=$RELEASE_COMMIT \
+    -e SEPAL_SEQUENTIAL=${SEQUENTIAL:-false} \
     "${AWS_COMMON_ARGS[@]}" \
     sepal-deploy \
     bash -c "/usr/local/lib/sepal/hosting-services/$SCRIPT_PATH $BUILD_NUMBER /etc/sepal/conf.d"
@@ -335,6 +338,10 @@ case $key in
     ;;
     -u|--update-version)
     UPDATE_VERSION=true
+    shift # past argument
+    ;;
+    -S|--sequential)
+    SEQUENTIAL=true
     shift # past argument
     ;;
     -h|--help)
@@ -406,6 +413,9 @@ elif [ -z "$LOCAL" ]; then
 else
     warn_local
 fi
+
+# The commit the build was made from, which the deployed GUI shows: unknown to a local deploy without the build's tag
+RELEASE_COMMIT=${GIT_COMMIT:-$(git -C $PROJECT_DIR rev-parse --verify --quiet "refs/tags/build-$BUILD_NUMBER^{commit}" || true)}
 
 ABSOLUTE_SCRIPT_PATH=$PROJECT_DIR/hosting-services/$SCRIPT_PATH
 if [ ! -f "$ABSOLUTE_SCRIPT_PATH" ]; then

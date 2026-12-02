@@ -1,0 +1,3 @@
+check program backup-age with path /usr/local/bin/backupcheck
+    every 60 cycles
+    if status != 0 then exec "/usr/local/bin/pushover-notify 0"

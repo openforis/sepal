@@ -17,7 +17,7 @@
         "ioredis": "^6.1.0",
         "lodash": "^4.18.1",
         "log4js": "^6.9.1",
-        "minimatch": "^11.0.9",
+        "minimatch": "^11.0.10",
         "sepal": "../../lib/js/shared"
     },
     "imports": {
