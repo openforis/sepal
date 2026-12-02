@@ -146,17 +146,13 @@ A clean build (`build-and-push-images.sh <version> --clean`):
   `--no-cache` bypasses the BuildKit cache without emptying it.
 - Runs every test suite, whatever the job's test record holds. `SKIP_TESTS`, cleared for this job, still skips
   them. As in other builds, failed, cancelled and skipping builds leave the record unchanged.
-- Empties the R package caches. It stops r-proxy and r-proxy-redis, checks that their containers mount exactly
-  `/data/r-proxy/repo`, `/data/r-proxy/site-library` and `/data/r-proxy-redis`, deletes what those directories
-  hold (keeping the directories), then starts both and waits until they are healthy. A failure stops the build
-  before it pushes anything.
+- Restarts r-proxy and r-proxy-redis and waits until both are healthy. A failure stops the build before it
+  pushes anything. The R package cache and build queue persist, so the rebuilt sandbox installs available
+  compatible binaries and compiles packages on cache misses.
 
-A cancelled clean build can leave the caches partly emptied and r-proxy stopped. The next build restarts r-proxy
-before anything needs it, and the next clean build empties the caches again. Shared launcher recovery removes
-the owned `sepal-r-cache-reset` container first, including after a force-killed build and before an older hotfix
-branch runs. An unowned container with that name or a removal failure stops recovery and the build. This recovery
-requires the updated ops image; deploy it before running clean builds. Nothing restores the emptied caches:
-r-proxy rebuilds packages on demand, so the sandbox build after a reset takes longer.
+The next build restarts r-proxy if a cancellation interrupted its restart. Shared launcher recovery still removes
+an owned `sepal-r-cache-reset` container left by a legacy build before starting another build. An unowned container
+with that name or a removal failure blocks recovery.
 
 To activate it, once registry cleanup is accepted and the tests are fast and reliable enough:
 
