@@ -24,6 +24,7 @@ vi.mock('~/app/home/body/process/recipe/retrieve/withRetrieveOutput', () => ({
         <Component {...props} retrieveOutput={capture.read} readRetrieveOutput={() => capture.read}/>
 }))
 vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
+vi.mock('~/widget/userAgent', () => ({isMobile: () => false}))
 
 vi.mock('~/app/home/body/process/recipeFormPanel', () => ({
     RecipeFormPanel: ({children, accepts, onApply}) => {
@@ -34,7 +35,8 @@ vi.mock('~/app/home/body/process/recipeFormPanel', () => ({
     recipeFormPanel: () => Component => Component
 }))
 
-vi.mock('~/app/home/body/process/recipeList/projects', () => ({updateProject: vi.fn()}))
+const rememberFolderDefaults = vi.hoisted(() => vi.fn())
+vi.mock('~/app/home/body/process/recipeList/folderActions', () => ({rememberFolderDefaults}))
 vi.mock('~/classComponent', () => ({asFunctionalComponent: () => Component => Component}))
 vi.mock('~/connect', () => ({connect: () => Component => Component}))
 vi.mock('~/translate', () => ({msg: key => Array.isArray(key) ? key.join('.') : key}))
@@ -179,8 +181,8 @@ const baseProps = ({formInputs, submitTask = vi.fn(), ...overrides} = {}) => ({
     submitTask,
     // Every declared type's migration fallback, for its verified scalar bands.
     task: {fallbackPyramidingPolicy: {'.default': 'mean'}},
-    projectId: null,
-    projects: [],
+    folderId: null,
+    folders: [],
     recipePlaceholder: 'recipe',
     recipeTitle: 'Recipe',
     scaleTicks: [10, 30],
@@ -456,6 +458,24 @@ describe('resolution and submission lifecycle', () => {
         expect(submitTask.mock.calls[0][0]).toEqual({
             recipe: RECIPE,
             retrieveOptions: expect.objectContaining({bands: ['scalar'], destination: 'DRIVE', fileDimensions: 2560})
+        })
+    })
+
+    it('remembers the destination as the folder\'s defaults', () => {
+        const folder = {id: 'folder-1', name: 'Kenya', defaultWorkspaceFolder: 'kept/workspace'}
+        mount(baseProps({
+            formInputs: inputs({bands: ['scalar'], destination: 'GEE'}),
+            folderId: folder.id,
+            folders: [folder]
+        }))
+        answer(ready([band('scalar', 0)]))
+        passMinimum()
+
+        capture.onApply({bands: ['scalar'], destination: 'GEE', assetId: 'users/x/mosaic', fileDimensionsMultiple: 10, shardSize: 256})
+
+        expect(rememberFolderDefaults).toHaveBeenCalledWith(folder.id, {
+            defaultAssetFolder: 'users/x',
+            defaultWorkspaceFolder: 'kept/workspace'
         })
     })
 

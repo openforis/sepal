@@ -120,7 +120,7 @@ export class RecipeSession {
             takeUntil(this.#disposal),
             switchMap(gzippedContents => api.recipe.save$({
                 id: recipe.id,
-                projectId: recipe.projectId,
+                folderId: recipe.folderId,
                 type: recipe.type,
                 name: recipe.title || recipe.placeholder,
                 gzippedContents,

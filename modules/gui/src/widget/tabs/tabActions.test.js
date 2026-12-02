@@ -11,6 +11,7 @@ vi.mock('~/action-builder', () => ({
                 action.sets.push({path, value})
                 return chain
             },
+            del: () => chain,
             dispatch: () => dispatched.push(action)
         }
         return chain
@@ -19,7 +20,9 @@ vi.mock('~/action-builder', () => ({
 vi.mock('~/translate', () => ({msg: key => key}))
 vi.mock('~/uuid', () => ({uuid: () => 'uuid'}))
 
-import {reorderedTabs, setTabPlaceholder} from './tabActions'
+import {select} from '~/store'
+
+import {closeTab, reorderedTabs, setTabPlaceholder} from './tabActions'
 
 const tab = id => ({id, title: `title-${id}`})
 
@@ -54,6 +57,48 @@ describe('reorderedTabs', () => {
     })
 })
 
+describe('closeTab', () => {
+    beforeEach(() => {
+        dispatched.length = 0
+    })
+
+    it('closes an open tab', async () => {
+        select.mockReturnValue([tab('a'), tab('b')])
+
+        closeTab('a', 'process')
+        await new Promise(resolve => setImmediate(resolve))
+
+        expect(dispatched.map(({type}) => type)).toEqual(['CLOSING_TAB', 'CLOSE_TAB'])
+    })
+
+    it('selects the next tab when the selected tab closes', async () => {
+        givenTabs([tab('a'), tab('b'), tab('c')], 'b')
+
+        closeTab('b', 'process')
+        await new Promise(resolve => setImmediate(resolve))
+
+        expect(selectedAfterClose()).toEqual('c')
+    })
+
+    it('keeps the selected tab when a tab in the background closes', async () => {
+        givenTabs([tab('a'), tab('b'), tab('c')], 'c')
+
+        closeTab('a', 'process')
+        await new Promise(resolve => setImmediate(resolve))
+
+        expect(selectedAfterClose()).toEqual('c')
+    })
+
+    it('leaves the tabs alone when none has the id', async () => {
+        select.mockReturnValue([tab('a')])
+
+        closeTab('removed-recipe', 'process')
+        await new Promise(resolve => setImmediate(resolve))
+
+        expect(dispatched).toEqual([])
+    })
+})
+
 describe('setTabPlaceholder', () => {
     beforeEach(() => {
         dispatched.length = 0
@@ -79,3 +124,9 @@ describe('setTabPlaceholder', () => {
         expect(dispatched[0].sets[0].value).toBe('widget.tabs.newTab')
     })
 })
+
+const givenTabs = (tabs, selectedTabId) =>
+    select.mockImplementation(path => path[1] === 'selectedTabId' ? selectedTabId : tabs)
+
+const selectedAfterClose = () =>
+    dispatched.find(({type}) => type === 'CLOSE_TAB').sets.find(({path}) => path[1] === 'selectedTabId').value

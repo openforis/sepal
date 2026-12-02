@@ -89,15 +89,19 @@ class _Input extends React.Component {
         onClick && onClick(e)
     }
 
+    // The clear button is laid over the end of the row rather than placed in it, where it would widen the box.
     renderContent() {
         return (
-            <Layout type='horizontal-nowrap' spacing='compact'>
-                {this.renderSearch()}
-                {this.renderPrefix()}
-                {this.renderInput()}
-                {this.renderSuffix()}
-                {this.renderButtons()}
-            </Layout>
+            <React.Fragment>
+                <Layout type='horizontal-nowrap' spacing='compact'>
+                    {this.renderSearch()}
+                    {this.renderPrefix()}
+                    {this.renderInput()}
+                    {this.renderSuffix()}
+                    {this.renderButtons()}
+                </Layout>
+                {this.isClearable() ? this.renderClearButton() : null}
+            </React.Fragment>
         )
     }
 
@@ -131,6 +135,7 @@ class _Input extends React.Component {
                     trigger='focus'>
                     <input
                         ref={this.ref}
+                        className={this.isClearable() ? styles.clearable : null}
                         type={this.isSearchInput() ? 'text' : type}
                         name={name}
                         value={value}
@@ -223,25 +228,24 @@ class _Input extends React.Component {
     }
 
     renderButtons() {
-        const {value, buttons, onAccept, onCancel} = this.props
-        return value && this.isSearchInput()
-            ? this.renderClearButton()
-            : buttons || onAccept || onCancel
-                ? (
-                    <ButtonGroup
-                        layout='horizontal-nowrap'
-                        dimmed>
-                        {this.renderCancelButton()}
-                        {this.renderAcceptButton()}
-                        {buttons}
-                    </ButtonGroup>
-                )
-                : null
+        const {buttons, onAccept, onCancel} = this.props
+        return !this.isSearchInput() && (buttons || onAccept || onCancel)
+            ? (
+                <ButtonGroup
+                    layout='horizontal-nowrap'
+                    dimmed>
+                    {this.renderCancelButton()}
+                    {this.renderAcceptButton()}
+                    {buttons}
+                </ButtonGroup>
+            )
+            : null
     }
 
     renderClearButton() {
         return (
             <ButtonGroup
+                className={styles.clear}
                 layout='horizontal-nowrap'
                 dimmed>
                 <Button
@@ -297,6 +301,11 @@ class _Input extends React.Component {
     isSearchInput() {
         const {type} = this.props
         return type === 'search'
+    }
+
+    isClearable() {
+        const {value} = this.props
+        return this.isSearchInput() && !!value
     }
 
     componentDidMount() {

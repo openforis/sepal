@@ -68,12 +68,15 @@ Trace wiring from the composition root; identify roles by their boundaries, not 
 [Recipe's wiring](../modules/recipe/src/main.js), with setup omitted:
 
 ```js
-const repository = new RecipeRepository(db)
-const recipeService = new RecipeService(repository)
+const recipeService = new RecipeService({
+    recipeRepository: new RecipeRepository(db),
+    folderRepository: new FolderRepository(db),
+    placementRepository: new PlacementRepository(db)
+})
 const routes = createRoutes({recipeService, requireAuth})
 ```
 
-`RecipeService` is application code; `RecipeRepository` is its persistence adapter. The routes are an
+`RecipeService` is application code; the three repositories are its persistence adapters. The routes are an
 inbound adapter: they extract `principal` and `recipeId` from HTTP and call `recipeService.loadRecipe`.
 
 Shared `db.withTransaction` and `db.withConnection` belong inside persistence adapters. Keep connection

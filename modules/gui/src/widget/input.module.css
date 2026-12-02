@@ -1,4 +1,6 @@
 .input {
+    /* The clear button's fixed-width icon: 1.25em at the button's .9rem. */
+    --clear-button-width: 1.125rem;
     position: relative;
 }
 
@@ -49,4 +51,22 @@
 .input input::placeholder,
 .input textarea::placeholder {
     color: var(--text-placeholder-color);
+}
+
+.input .clear {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: var(--clear-button-width);
+    justify-content: center;
+}
+
+/* Room for the clear button, so text never runs under it. Where the box takes its width from its content, a
+   percentage padding counts as zero, so min() keeps this padding from widening the box; max() keeps the 2px the
+   browser gives a text field, which that width counts, so the box does not shrink either; min-width: 0 lets the
+   input shrink inside the box instead. */
+.input input.clearable {
+    min-width: 0;
+    padding-right: max(2px, min(var(--clear-button-width), 100%));
 }

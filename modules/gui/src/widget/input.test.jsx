@@ -52,6 +52,43 @@ describe('Input autocomplete', () => {
     })
 })
 
+describe('Input search clear button', () => {
+    let root
+    let container
+
+    const render = props => act(() => root.render(<Input type='search' onChange={() => {}} {...props}/>))
+
+    const clearButton = () => container.querySelector('button')
+
+    beforeEach(() => {
+        container = document.createElement('div')
+        document.body.appendChild(container)
+        root = createRoot(container)
+    })
+
+    afterEach(() => {
+        act(() => root.unmount())
+        container.remove()
+    })
+
+    it('shows the clear button only once the box has text', () => {
+        render({value: ''})
+        expect(clearButton()).toBeNull()
+
+        render({value: 'kenya'})
+        expect(clearButton()).not.toBeNull()
+    })
+
+    it('clears the box once it has text', () => {
+        const onChange = vi.fn()
+        render({value: 'kenya', onChange})
+
+        act(() => clearButton().click())
+
+        expect(onChange).toHaveBeenCalledWith({target: {value: ''}})
+    })
+})
+
 describe('Input caret keys', () => {
     let root
     let container

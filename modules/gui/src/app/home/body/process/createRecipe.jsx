@@ -11,8 +11,8 @@ import {publishEvent} from '~/eventPublisher'
 import {select} from '~/store'
 import {simplifyString, splitString} from '~/string'
 import {msg} from '~/translate'
-import {Button} from '~/widget/button'
 import {Buttons} from '~/widget/buttons'
+import {ButtonSelect} from '~/widget/buttonSelect'
 import {CrudItem} from '~/widget/crudItem'
 import {FastList} from '~/widget/fastList'
 import {Layout} from '~/widget/layout'
@@ -26,7 +26,7 @@ import {getRecipeType} from './recipeTypeRegistry'
 
 const mapStateToProps = state => {
     return {
-        projectId: select('process.projectId'),
+        folderId: select('process.folderId'),
         panel: state.ui && state.ui.createRecipe,
         modal: state.ui && state.ui.modal
     }
@@ -44,24 +44,24 @@ export const closePanel = () =>
         .del('ui.modal')
         .dispatch()
 
-const createRecipe = ({projectId, recipeId, type, tabPlaceholder}) => {
+const createRecipe = ({folderId, recipeId, type, tabPlaceholder}) => {
     publishEvent('create_recipe', {recipe_type: type})
-    setTabType({projectId, recipeId, type, tabPlaceholder})
+    setTabType({folderId, recipeId, type, tabPlaceholder})
     closePanel()
 }
 
-const setTabType = ({projectId, recipeId, type, tabPlaceholder}) => {
+const setTabType = ({folderId, recipeId, type, tabPlaceholder}) => {
     const placeholder = `${tabPlaceholder}_${moment().format('YYYY-MM-DD_HH-mm-ss')}`
     const recipe = {
         id: recipeId,
-        projectId,
+        folderId,
         type,
         title: select(['process.tabs', {id: recipeId}, 'title']),
         placeholder,
         ui: {unsaved: true}
     }
-    return actionBuilder('SET_TAB_TYPE', {projectId, recipeId, type, tabPlaceholder})
-        .merge(['process.tabs', {id: recipeId}], {projectId, placeholder, type})
+    return actionBuilder('SET_TAB_TYPE', {folderId, recipeId, type, tabPlaceholder})
+        .merge(['process.tabs', {id: recipeId}], {folderId, placeholder, type})
         .merge(['process.loadedRecipes', recipeId], recipe)
         .dispatch()
 }
@@ -81,6 +81,7 @@ class _CreateRecipe extends React.Component {
         this.showRecipeTypeInfo = this.showRecipeTypeInfo.bind(this)
         this.setTextFilter = this.setTextFilter.bind(this)
         this.setTagFilter = this.setTagFilter.bind(this)
+        this.onAddSelected = this.onAddSelected.bind(this)
     }
 
     state = {
@@ -102,16 +103,22 @@ class _CreateRecipe extends React.Component {
     renderButton() {
         const {modal} = this.props
         return (
-            <Button
+            <ButtonSelect
                 look='add'
                 icon='plus'
                 shape='pill'
-                label='Add recipe'
+                label={msg('process.recipe.newRecipe.label')}
                 keybinding='Ctrl+n'
-                onClick={showRecipeTypes}
+                hPlacement='over'
+                options={[
+                    {value: 'recipe', icon: 'file-circle-plus', label: msg('process.recipe.newRecipe.label')},
+                    {value: 'folder', icon: 'folder-plus', label: msg('process.folder.add')}
+                ]}
                 tooltip={msg('process.recipe.newRecipe.tooltip')}
                 tooltipPlacement='left'
-                tooltipDisabled={modal}/>
+                tooltipDisabled={modal}
+                onClick={showRecipeTypes}
+                onSelect={this.onAddSelected}/>
         )
     }
 
@@ -237,11 +244,11 @@ class _CreateRecipe extends React.Component {
     }
 
     renderRecipeType(recipeType, hovered) {
-        const {projectId, recipeId} = this.props
+        const {folderId, recipeId} = this.props
         return (
             <RecipeType
                 key={recipeType.id}
-                projectId={projectId}
+                folderId={folderId}
                 recipeId={recipeId}
                 type={recipeType}
                 onInfo={() => this.showRecipeTypeInfo(recipeType.id)}
@@ -252,9 +259,14 @@ class _CreateRecipe extends React.Component {
         )
     }
 
+    onAddSelected({value}) {
+        const {onCreateFolder} = this.props
+        value === 'folder' ? onCreateFolder() : showRecipeTypes()
+    }
+
     createRecipe(recipeType) {
-        const {projectId, recipeId} = this.props
-        createRecipe({projectId, recipeId, type: recipeType.id, tabPlaceholder: recipeType.labels.tabPlaceholder})
+        const {folderId, recipeId} = this.props
+        createRecipe({folderId, recipeId, type: recipeType.id, tabPlaceholder: recipeType.labels.tabPlaceholder})
     }
 
     showRecipeTypeInfo(type) {
@@ -323,7 +335,8 @@ export const CreateRecipe = compose(
 
 CreateRecipe.propTypes = {
     recipeId: PropTypes.string.isRequired,
-    recipeTypes: PropTypes.array.isRequired
+    recipeTypes: PropTypes.array.isRequired,
+    onCreateFolder: PropTypes.func.isRequired
 }
 
 class RecipeType extends React.Component {
@@ -353,7 +366,7 @@ class RecipeType extends React.Component {
     }
 
     createRecipe() {
-        const {projectId, recipeId, type: {id: recipeTypeId, labels: {tabPlaceholder}}} = this.props
-        createRecipe({projectId, recipeId, type: recipeTypeId, tabPlaceholder})
+        const {folderId, recipeId, type: {id: recipeTypeId, labels: {tabPlaceholder}}} = this.props
+        createRecipe({folderId, recipeId, type: recipeTypeId, tabPlaceholder})
     }
 }

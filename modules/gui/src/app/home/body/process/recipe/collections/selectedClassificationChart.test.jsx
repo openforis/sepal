@@ -474,7 +474,7 @@ async function open({type, chart: {CHART_OPERATIONS, ChartPixel}, RecipeActions}
             recipes: LISTING,
             recipeListing: {checkedAt: Date.now()},
             saveStates: {},
-            projects: [],
+            folders: [],
             tabs: []
         }
     }

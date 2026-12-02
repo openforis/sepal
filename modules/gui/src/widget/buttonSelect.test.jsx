@@ -6,9 +6,10 @@ vi.mock('~/connect', () => ({connect: () => Component => Component}))
 vi.mock('~/widget/floatingBox', () => ({FloatingBox: ({children}) => <div className='options'>{children}</div>}))
 vi.mock('~/widget/list', () => ({ScrollableList: () => null}))
 vi.mock('~/widget/button', () => ({
-    Button: ({icon, iconType, size, air, additionalClassName, hint, tooltipDisabled, onClick}) =>
+    Button: ({icon, iconType, size, air, additionalClassName, hint, keybinding, tooltipDisabled, onClick}) =>
         <button
             onClick={onClick}
+            data-keybinding={keybinding}
             data-icon={icon}
             data-icon-type={iconType}
             data-size={size}
@@ -61,6 +62,14 @@ describe('ButtonSelect', () => {
             hint: 'true',
             tooltipDisabled: 'true'
         })
+    })
+
+    // A shortcut stands for a click on the button, so a split button gives it to its action, not to its options.
+    it('gives its keybinding to the action of a split button, not to the chevron', () => {
+        act(() => root.render(<ButtonSelect options={[]} keybinding='Ctrl+n' onClick={() => null}/>))
+
+        expect([...container.querySelectorAll('button')].map(({dataset}) => dataset.keybinding))
+            .toEqual(['Ctrl+n', undefined])
     })
 
     // The tooltip would otherwise sit on top of the options it describes.

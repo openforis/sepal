@@ -309,7 +309,6 @@ class _AppList extends React.Component {
                 shape='circle'
                 size='small'
                 icon='cog'
-                iconSize='xs'
                 additionalClassName={configurable ? null : styles.placeholder}
                 disabled={!configurable}
                 tooltip={configurable ? msg('apps.admin.tooltip') : null}

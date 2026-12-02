@@ -816,7 +816,7 @@ const sessionState = ({alerts, tabs}) => ({
         recipes: LISTING,
         recipeListing: {checkedAt: Date.now()},
         saveStates: {},
-        projects: [],
+        folders: [],
         tabs
     },
     assets: {user: [STATS_ASSET, OTHER_ASSET].map(id => ({id, updateTime: 'T1'})), other: []},

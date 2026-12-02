@@ -27,16 +27,28 @@ export const addTab = (statePath, type, placeholder = msg('widget.tabs.newTab'))
     return tab
 }
 
+// Callers may close what was never opened, such as each recipe of a removal. A path to a tab that is not there
+// would add it, and closing it would then select the tab after it: with several, an empty tab shows for a moment.
 export const closeTab = (id, statePath, nextId) => {
+    if (!select([statePath, 'tabs'])?.some(tab => tab.id === id)) {
+        return
+    }
     actionBuilder('CLOSING_TAB')
         .set([statePath, 'tabs', {id}, 'ui.closing'], true)
         .dispatch()
     setImmediate(() =>
         actionBuilder('CLOSE_TAB')
-            .set([statePath, 'selectedTabId'], nextId || nextSelectedTabId(id, statePath))
+            .set([statePath, 'selectedTabId'], nextId || selectedAfterClosing(id, statePath))
             .del([statePath, 'tabs', {id}])
             .dispatch()
     )
+}
+
+const selectedAfterClosing = (id, statePath) => {
+    const selectedTabId = select([statePath, 'selectedTabId'])
+    return selectedTabId && selectedTabId !== id
+        ? selectedTabId
+        : nextSelectedTabId(id, statePath)
 }
 
 export const renameTab = (title, tabPath, onTitleChanged) => {

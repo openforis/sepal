@@ -5,8 +5,8 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 // Capture what the title passes to the shared Tooltip; a passthrough avoids the real Tooltip's store deps.
 const {tooltipProps} = vi.hoisted(() => ({tooltipProps: []}))
 vi.mock('~/widget/tooltip', () => ({
-    Tooltip: ({msg, placement, disabled, children}) => {
-        tooltipProps.push({msg, placement, disabled})
+    Tooltip: ({msg, placement, allowFullWidth, disabled, visible, onVisibleChange, children}) => {
+        tooltipProps.push({msg, placement, allowFullWidth, disabled, visible, onVisibleChange})
         return children
     }
 }))
@@ -174,4 +174,61 @@ describe('CrudItem error mark', () => {
 
     // The row's first element: what a reader meets first, at the row's start.
     const leadingElement = container => container.querySelector(`.${styles.content}`)
+})
+
+describe('CrudItem lines', () => {
+    const lines = container => container.querySelector('[class*="info"]')
+
+    it('keeps each line to one when asked for a single line', () => {
+        const container = mount({title: 'Optical mosaic', description: 'nairobi_mosaic', singleLine: true})
+        expect(lines(container).className).toMatch(/nowrap/)
+    })
+
+    it('lets a line wrap otherwise', () => {
+        const container = mount({title: 'Optical mosaic', description: 'nairobi_mosaic'})
+        expect(lines(container).className).not.toMatch(/nowrap/)
+    })
+})
+
+describe('CrudItem description tooltip', () => {
+    const DESCRIPTION = 'Kenya/2024/nairobi_mosaic'
+
+    it('opens while the row cuts the description', () => {
+        const container = mount({description: DESCRIPTION, descriptionTooltip: DESCRIPTION, singleLine: true})
+
+        hoverDescription(container, {scrollWidth: 300, clientWidth: 120})
+
+        expect(descriptionTooltip().visible).toBe(true)
+        expect(descriptionTooltip().placement).toBe('bottom')
+        expect(descriptionTooltip().allowFullWidth).toBe(true)
+    })
+
+    it('stays closed while the whole description shows', () => {
+        const container = mount({description: DESCRIPTION, descriptionTooltip: DESCRIPTION, singleLine: true})
+
+        hoverDescription(container, {scrollWidth: 120, clientWidth: 120})
+
+        expect(descriptionTooltip().visible).toBe(false)
+    })
+
+    it('takes the pointer, which the rest of the item lets through to its row', () => {
+        const container = mount({description: DESCRIPTION, descriptionTooltip: DESCRIPTION})
+
+        expect(container.querySelector(`.${styles.description}`).className).toContain(styles.tooltipped)
+    })
+
+    const descriptionTooltip = () => tooltipProps.filter(({msg}) => msg === DESCRIPTION).at(-1)
+
+    // The tooltip asks to open once the pointer rests on the text, as rc-tooltip does after its delay.
+    const hoverDescription = (container, {scrollWidth, clientWidth}) => {
+        const description = container.querySelector(`.${styles.description}`)
+        Object.defineProperties(description, {
+            scrollWidth: {value: scrollWidth},
+            clientWidth: {value: clientWidth},
+            scrollHeight: {value: 24},
+            clientHeight: {value: 24}
+        })
+        act(() => description.dispatchEvent(new MouseEvent('mouseover', {bubbles: true})))
+        act(() => descriptionTooltip().onVisibleChange(true))
+    }
 })

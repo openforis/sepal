@@ -174,5 +174,7 @@ Tooltip.propTypes = {
     top: PropTypes.bool,
     topLeft: PropTypes.bool,
     topRight: PropTypes.bool,
+    // Passed through to rc-tooltip: false holds the popup hidden without unwrapping the children.
+    visible: PropTypes.bool,
     onVisibleChange: PropTypes.func
 }

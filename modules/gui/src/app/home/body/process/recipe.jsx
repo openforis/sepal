@@ -1,6 +1,6 @@
 import _ from 'lodash'
 import React from 'react'
-import {catchError, defer, map, of, throwError} from 'rxjs'
+import {catchError, concatWith, defer, EMPTY, map, of, switchMap, throwError} from 'rxjs'
 
 import {actionBuilder, scopedActionBuilder} from '~/action-builder'
 import api from '~/apiRegistry'
@@ -14,6 +14,7 @@ import {uuid} from '~/uuid'
 import {downloadObjectZip$} from '~/widget/download'
 import {addTab, closeTab} from '~/widget/tabs/tabActions'
 
+import {folderWrites} from './folderWrites'
 import {isDraft} from './recipeSession/draftAgreement'
 import {saveStatePath} from './recipeSession/recipeCache'
 import {
@@ -69,7 +70,7 @@ const updateRecipeList = recipe =>
     actionBuilder('SET_RECIPES')
         .assign(['process.recipes', {id: recipe.id}], {
             id: recipe.id,
-            projectId: recipe.projectId,
+            folderId: recipe.folderId,
             name: recipe.title || recipe.placeholder,
             type: recipe.type
         })
@@ -129,15 +130,40 @@ export const exportRecipe$ = recipe =>
         data: serialize(_.omit(recipe, NON_CONTENT))
     })
 
-export const loadProjects$ = () =>
-    api.project.loadAll$().pipe(
-        map(projects => actionBuilder('SET_PROJECTS', {projects})
-            .set('process.projects', projects)
+const MAX_FOLDER_RELOADS = 2
+
+// A listing is applied only if no folder write started since it was asked for: a write answers with the whole
+// list, so an older listing would undo it. After a write it is asked for again, at most twice. If a write starts
+// during the last asking as well, that answer is applied only to a first load, which would otherwise show no list;
+// a list already shown waits for the writes' own answers and the reloads they push.
+export const loadFolders$ = () => {
+    const attempt$ = (reloads = 0) =>
+        folderWrites.idle$().pipe(
+            concatWith(defer(() => {
+                const mark = folderWrites.mark()
+                return api.folder.loadAll$().pipe(
+                    switchMap(folders => {
+                        if (folderWrites.mark().sequence === mark.sequence) {
+                            return of(folders)
+                        } else if (reloads < MAX_FOLDER_RELOADS) {
+                            return attempt$(reloads + 1)
+                        } else {
+                            return select('process.folders') ? EMPTY : of(folders)
+                        }
+                    })
+                )
+            }))
+        )
+    return attempt$().pipe(
+        map(folders => actionBuilder('SET_FOLDERS', {folders})
+            .set('process.folders', folders)
             .dispatch())
     )
+}
 
-// The first listing of the session, merged like any other (recipeListing.js). Its evidence dates from when it was asked
-// for, and while it is in flight no other refresh is started.
+// The whole listing: the session's first, and each reload after a refused list write or another tab's change. It is
+// merged like any other (recipeListing.js): its evidence dates from when it was asked for, and while it is in flight
+// the listing refresh starts no other.
 export const loadRecipes$ = () => defer(() => {
     const request = startListingRequest()
     setListingState(refreshingListing(select(LISTING_STATE_PATH), request.startedAt))
@@ -222,36 +248,6 @@ export const duplicateRecipe$ = (sourceRecipeId, destinationRecipeId) =>
     api.recipe.load$(sourceRecipeId).pipe(
         map(sourceRecipe => duplicateRecipe(sourceRecipe, destinationRecipeId))
     )
-
-export const removeRecipes$ = recipeIds =>
-    api.recipe.remove$(recipeIds).pipe(
-        map(() =>
-            _.transform(recipeIds, (actionBuilder, recipeId) => {
-                forgetRecipeSaveState(recipeId)
-                actionBuilder
-                    .del(['process.recipes', {id: recipeId}])
-                    .del(['process.loadedRecipes', recipeId])
-            }, actionBuilder('REMOVE_RECIPES', {recipeIds}).set(LISTING_STATE_PATH, touched(recipeIds))).dispatch()
-        )
-    )
-
-export const moveRecipes$ = (recipeIds, projectId) => {
-    const loadedRecipes = select('process.loadedRecipes') || []
-    const request = startListingRequest()
-    return api.recipe.move$(recipeIds, projectId).pipe(
-        map(response => {
-            const {recipes, listingState} = mergeListing(request, response)
-            recipeIds
-                .filter(id => loadedRecipes[id])
-                .reduce(
-                    (builder, id) => builder.set(['process.loadedRecipes', id, 'projectId'], projectId),
-                    actionBuilder('MOVE_RECIPES', {recipeIds, projectId})
-                        .set('process.recipes', recipes)
-                        .set(LISTING_STATE_PATH, touchedListing(listingState, recipeIds))
-                ).dispatch()
-        })
-    )
-}
 
 export const addRecipe = recipe => {
     const tab = addTab('process')
