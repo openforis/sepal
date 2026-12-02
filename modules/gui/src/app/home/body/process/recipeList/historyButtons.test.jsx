@@ -1,46 +1,43 @@
-import {act} from 'react'
-import {createRoot} from 'react-dom/client'
+import {act, isValidElement} from 'react'
+import {renderToStaticMarkup} from 'react-dom/server'
+import {of} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-const world = vi.hoisted(() => ({history: undefined, undo: vi.fn(), redo: vi.fn()}))
+import {guiRoot} from '~/guiRoot.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import * as tooltip from '~/widget/tooltip'
 
-vi.mock('~/connect', () => ({connect: () => Component => props => <Component {...props} history={world.history}/>}))
-vi.mock('~/store', () => ({select: () => world.history}))
-vi.mock('~/translate', () => ({
-    msg: (key, values) => values?.action ? `${key}|${values.action}` : key
-}))
-vi.mock('~/widget/tooltip', async () => {
-    const {isValidElement} = await import('react')
-    const {renderToStaticMarkup} = await import('react-dom/server')
-    const textOf = msg => isValidElement(msg)
-        ? new DOMParser().parseFromString(renderToStaticMarkup(msg), 'text/html').body.textContent
-        : msg
-    return {Tooltip: ({msg, children}) => <span data-tooltip={textOf(msg)}>{children}</span>}
+import {stubPanelFunctions} from '../recipeSession/panelDependencies.test.fixtures'
+import {HistoryButtons} from './historyButtons'
+import {historyEntries} from './historyEntries'
+import {setHistoryEntries} from './listHistory'
+
+const world = {history: undefined, undo: vi.fn(() => of(null)), redo: vi.fn(() => of(null))}
+
+stubMessages((key, values) => values?.action ? `${key}|${values.action}` : key)
+
+const textOf = msg => isValidElement(msg)
+    ? new DOMParser().parseFromString(renderToStaticMarkup(msg), 'text/html').body.textContent
+    : msg
+stubPanelFunctions(tooltip, {
+    Tooltip: ({msg, children}) => <span data-tooltip={textOf(msg)}>{children}</span>
 })
-vi.mock('~/action-builder', () => ({actionBuilder: () => ({})}))
-vi.mock('./listRefusals', () => ({historyRefused: () => {}}))
-vi.mock('./listHistory', async importOriginal => ({
-    ...await importOriginal(),
-    undo: world.undo,
-    redo: world.redo
-}))
-
-const {HistoryButtons} = await import('./historyButtons')
-
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 let container
 let unmount
 let removeFocused
 
 beforeEach(() => {
-    world.history = undefined
-    world.undo.mockReset()
-    world.redo.mockReset()
+    world.history = {undo: [{label: 'move'}], redo: [{label: 'create folder'}], running: false}
+    world.undo.mockClear()
+    world.redo.mockClear()
+    setHistoryEntries({...historyEntries, test: {undo: world.undo, redo: world.redo}})
 })
 
 afterEach(() => {
     unmount?.()
+    unmount = null
+    setHistoryEntries(historyEntries)
     document.activeElement?.blur?.()
     removeFocused?.()
     removeFocused = null
@@ -56,6 +53,7 @@ describe('HistoryButtons', () => {
     })
 
     it('shows no button when there is nothing to undo or redo', () => {
+        world.history = undefined
         mount()
 
         expect(container.querySelector('[data-icon="rotate-left"]')).toBeNull()
@@ -155,15 +153,16 @@ describe('HistoryButtons', () => {
 })
 
 const mount = props => {
-    container = document.createElement('div')
-    document.body.appendChild(container)
-    const root = createRoot(container)
-    act(() => root.render(<HistoryButtons {...props}/>))
-    unmount = () => {
-        act(() => root.unmount())
-        container.remove()
-        unmount = null
+    const history = world.history && {...world.history}
+    for (const stack of ['undo', 'redo']) {
+        if (history) {
+            history[stack] = history[stack].map((entry, index) => ({...entry, kind: 'test', historyId: `${stack}-${index}`}))
+        }
     }
+    const root = guiRoot({process: {listHistory: history}})
+    container = root.container
+    root.render(<HistoryButtons {...props}/>)
+    unmount = root.dispose
 }
 
 const element = (tag, attributes = {}) => {
