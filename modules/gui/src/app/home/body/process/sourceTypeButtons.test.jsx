@@ -2,9 +2,10 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
 import {initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import lookStyles from '~/style/look.module.css'
 import {EventShield} from '~/widget/eventShield'
 import {Form} from '~/widget/form'
@@ -16,16 +17,18 @@ import {SourceKind} from './sourceTypeButtons'
 // kind not yet chosen starts as the one declared, where the form starts; a saved one is kept; choosing the other is an
 // edit its caller is told of. The picker here shows which kind it is for, and the kind buttons it is given.
 
-vi.mock('~/translate', () => ({msg: key => key}))
+stubMessages(key => key)
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-let root, container, form, changes
+let root, container, form, changes, restoreStore
 
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    restoreStore?.()
+    restoreStore = null
 })
 
 describe.each([
@@ -77,7 +80,7 @@ const open = async ({defaultKind, recipe, kind}) => {
         )
     })
     const store = createStore((state = {dimensions: {width: 1024, height: 768}}, action) => action.reduce ? action.reduce(state) : state)
-    initStore(store)
+    restoreStore = initStore(store)
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)

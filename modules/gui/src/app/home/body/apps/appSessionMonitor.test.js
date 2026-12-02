@@ -5,14 +5,13 @@ import {stubMessages} from '~/stubMessages.test.fixtures'
 // appSessionMonitor imports ~/api/ws for event$; importing the real module
 // triggers a live WebSocket connection (needs window._sepal_global_), which
 // isn't set up in the test environment — stub it so we can exercise the
-// pure handlers below without pulling that in. Same for the api registry
-// (re-assert), translate and notifications (takeover message).
+// pure handlers below without pulling that in. Notifications are stubbed for the
+// takeover message.
 vi.mock('~/api/ws', () => ({
     event$: {pipe: () => ({subscribe: () => ({unsubscribe: () => {}})})},
     clientId$: {subscribe: () => ({unsubscribe: () => {}})},
     getClientId: () => undefined
 }))
-vi.mock('~/apiRegistry', () => ({default: {apps: {}}}))
 stubMessages(key => key)
 vi.mock('~/widget/notifications', () => ({Notifications: {warning: () => {}}}))
 

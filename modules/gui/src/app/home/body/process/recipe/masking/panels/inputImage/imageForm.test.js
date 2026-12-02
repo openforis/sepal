@@ -1,10 +1,8 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
 
 // What the input panel does with an answer about the selected source. The panel still copies bands and
 // presentation into the model - saved recipes depend on it - so the question is only which answers may be
 // written there.
-
-vi.mock('~/widget/layout', () => ({Layout: () => null}))
 
 const {ImageForm} = await import('./imageForm')
 

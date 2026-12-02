@@ -8,41 +8,27 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {effectiveSettings} from '#sepal/recipe/changeAlerts/processing'
 import {PRIMARY_IMAGE} from '#sepal/recipe/type/changeAlerts'
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {stubPanelApi} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import {selectFrom} from '~/stateUtils'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
-// Mounts the real lifecycle and observation against a Redux store; remote reads and presentation are faked.
+// Mounts the real lifecycle and observation against a Redux store; only remote reads are faked.
 const assetMetadata$ = vi.fn()
 const loadRecipe$ = vi.fn()
 // The token Earth Engine reports for every asset: the update time the asset store lists for it.
-const versions = vi.hoisted(() => ({current: 0}))
-vi.mock('~/apiRegistry', async () => {
-    const {of} = await import('rxjs')
-    return {default: {
-        gee: {
-            assetMetadata$: (...args) => assetMetadata$(...args),
-            assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: `v${versions.current}`}))})
-        },
-        recipe: {load$: (...args) => loadRecipe$(...args)}
-    }}
-})
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/widget/form/assetCombo', () => ({FormAssetCombo: () => null}))
-vi.mock('~/sources', () => ({getAvailableBands: ({dataSets}) => dataSets.map(dataSet => dataSet.toLowerCase())}))
-vi.mock('../ccdc/ccdcRecipe', () => ({getAllVisualizations: recipe => recipe.model.templates || []}))
-vi.mock('~/app/home/body/process/recipeTypeRegistry', async () => {
-    const {describeSegments$} = await import('../ccdc/segmentDescription')
-    const {describeSegmentsAsset$} = await import('../ccdc/segmentsAsset')
-    return {
-        getRecipeType: type => ({
-            CCDC: {describeSegments$},
-            ASSET_MOSAIC: {describeSegments$: ({recipe}) => describeSegmentsAsset$(recipe.model.assetDetails.assetId)}
-        })[type]
-    }
-})
+const versions = {current: 0}
+stubPanelApi(() => ({
+    gee: {
+        assetMetadata$: (...args) => assetMetadata$(...args),
+        assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: `v${versions.current}`}))})
+    },
+    recipe: {load$: (...args) => loadRecipe$(...args)}
+}))
+stubMessages(key => key)
 
+const {registerRecipeTypes} = await import('../../recipeTypes')
 const {SourceEvidenceSync} = await import('../sources/sourceEvidenceSync')
 const {changeAlertsObservation} = await import('./referenceObservation')
 const {baseBandsOf} = await import('../sources/segmentEvidence')
@@ -56,9 +42,11 @@ const SEGMENTS_ASSET = 'users/x/segments'
 const WRAPPED_ASSET = 'masking-over-asset'
 const ASSET_MOSAIC = 'asset-mosaic-1'
 
-let root, container, store
+let root, container, store, withdrawTypes
 
 beforeEach(() => {
+    withdrawTypes = registerRecipeTypes()
+    versions.current = 0
     assetMetadata$.mockReset()
     loadRecipe$.mockReset()
     loadRecipe$.mockReturnValue(throwError(() => new Error('Recipe not found')))
@@ -70,7 +58,7 @@ afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
-    vi.restoreAllMocks()
+    withdrawTypes()
 })
 
 describe('selecting a recipe as the reference', () => {
@@ -80,7 +68,7 @@ describe('selecting a recipe as the reference', () => {
         sync({selection})
 
         expect(reference()).toEqual(selection)
-        expect(baseBandsOf(alertsRecipe(), PRIMARY_IMAGE).map(({name}) => name)).toEqual(['red', 'nir'])
+        expect(baseBandsOf(alertsRecipe(), PRIMARY_IMAGE).map(({name}) => name)).toEqual(expect.arrayContaining(['red', 'nir']))
     })
 
     it('does not reset the monitoring configuration the user has chosen', () => {
@@ -110,7 +98,7 @@ describe('the producer of a selected recipe', () => {
         expect(sources().dataSets).toBeUndefined()
         expect(alertsRecipe().model.options).toEqual({})
         expect(effective().options.corrections).toEqual([])
-        expect(baseBandsOf(alertsRecipe(), PRIMARY_IMAGE).map(({name}) => name)).toEqual(['sentinel_1'])
+        expect(baseBandsOf(alertsRecipe(), PRIMARY_IMAGE).map(({name}) => name)).toEqual(['VV', 'VH', 'ratio_VV_VH', 'orbit'])
     })
 
     it('is the asset a wrapper leads to, whose exported configuration is read without writing monitoring settings', async () => {
@@ -166,34 +154,34 @@ describe('the producer settings monitoring takes', () => {
 
     // What is not taken is no change: the user's edits stay, as for any producer setting that has not changed.
     it.each([
-        ['its breakpoint bands', async () => update(CCDC, {sources: {dataSets: {LANDSAT: ['RED', 'NIR']}, breakpointBands: ['nir']}})],
+        ['its breakpoint bands', async () => update(CCDC, {sources: {dataSets: {LANDSAT: ['LANDSAT_8', 'LANDSAT_9']}, breakpointBands: ['nir']}})],
         ['its Classification', async () => {
             await hold(PRODUCER_CLASSIFICATION)
-            await update(CCDC, {sources: {dataSets: {LANDSAT: ['RED', 'NIR']}, classification: PRODUCER_CLASSIFICATION.id}})
+            await update(CCDC, {sources: {dataSets: {LANDSAT: ['LANDSAT_8', 'LANDSAT_9']}, classification: PRODUCER_CLASSIFICATION.id}})
         }]
     ])('leave the monitoring settings the user edited alone when a recipe producer changes only %s', async (_case, change) => {
         sync({selection: {type: 'RECIPE_REF', id: MASKING}})
         await settled()
-        await update(ALERTS, {sources: {...sources(), dataSets: {LANDSAT: ['SWIR1']}}})
+        await update(ALERTS, {sources: {...sources(), dataSets: {LANDSAT: ['LANDSAT_7']}}})
 
         await change()
 
-        expect(sources().dataSets).toEqual({LANDSAT: ['SWIR1']})
+        expect(sources().dataSets).toEqual({LANDSAT: ['LANDSAT_7']})
     })
 
     it.each([
         ['its breakpoint bands', {breakpointBands: ['nir']}],
         ['the Classification it names', {classification: 'colleagues-classification'}]
     ])('leave the monitoring settings the user edited alone when an asset is re-exported changing only %s', async (_case, ignored) => {
-        assetStates({dateFormat: 2, recipe_sources: JSON.stringify({dataSets: {LANDSAT: ['RED']}})})
+        assetStates({dateFormat: 2, recipe_sources: JSON.stringify({dataSets: {LANDSAT: ['LANDSAT_8']}})})
         sync({selection: {type: 'ASSET', id: SEGMENTS_ASSET}})
         await settled()
-        await update(ALERTS, {sources: {...sources(), dataSets: {LANDSAT: ['NIR']}}})
+        await update(ALERTS, {sources: {...sources(), dataSets: {LANDSAT: ['LANDSAT_9']}}})
 
-        assetStates({dateFormat: 2, recipe_sources: JSON.stringify({dataSets: {LANDSAT: ['RED']}, ...ignored})})
+        assetStates({dateFormat: 2, recipe_sources: JSON.stringify({dataSets: {LANDSAT: ['LANDSAT_8']}, ...ignored})})
         await reExport()
 
-        expect(sources().dataSets).toEqual({LANDSAT: ['NIR']})
+        expect(sources().dataSets).toEqual({LANDSAT: ['LANDSAT_9']})
     })
 
     it('leave a Classification Change Alerts already saved as it is', async () => {
@@ -214,19 +202,19 @@ describe('an observation repeated for another reason', () => {
         await settled()
 
         await update(ALERTS, {
-            sources: {...sources(), dataSets: {LANDSAT: ['SWIR1']}},
+            sources: {...sources(), dataSets: {LANDSAT: ['LANDSAT_7']}},
             options: {corrections: []}
         })
         await update(CCDC, {dates: {startDate: '2016-01-01', endDate: '2021-01-01'}})
 
-        expect(sources().dataSets).toEqual({LANDSAT: ['SWIR1']})
+        expect(sources().dataSets).toEqual({LANDSAT: ['LANDSAT_7']})
         expect(alertsRecipe().model.options).toEqual({corrections: []})
     })
 })
 
 describe('an asset re-exported under the same selection', () => {
     it('refreshes reference facts without changing consumer settings or its saved date fallback', async () => {
-        assetStates({dateFormat: 2, recipe_sources: JSON.stringify({dataSets: {LANDSAT: ['RED']}})})
+        assetStates({dateFormat: 2, recipe_sources: JSON.stringify({dataSets: {LANDSAT: ['LANDSAT_8']}})})
         sync({selection: {type: 'ASSET', id: SEGMENTS_ASSET}})
         await settled()
         expect(effective().reference.dateFormat).toBe(2)
@@ -243,15 +231,15 @@ describe('an asset re-exported under the same selection', () => {
     })
 
     it('does not restore settings the user edited when only its date representation changed', async () => {
-        assetStates({dateFormat: 2, recipe_sources: JSON.stringify({dataSets: {LANDSAT: ['RED']}})})
+        assetStates({dateFormat: 2, recipe_sources: JSON.stringify({dataSets: {LANDSAT: ['LANDSAT_8']}})})
         sync({selection: {type: 'ASSET', id: SEGMENTS_ASSET}})
         await settled()
-        await update(ALERTS, {sources: {dataSets: {LANDSAT: ['NIR']}, band: 'nir'}})
+        await update(ALERTS, {sources: {dataSets: {LANDSAT: ['LANDSAT_9']}, band: 'nir'}})
 
-        assetStates({dateFormat: 1, recipe_sources: JSON.stringify({dataSets: {LANDSAT: ['RED']}})})
+        assetStates({dateFormat: 1, recipe_sources: JSON.stringify({dataSets: {LANDSAT: ['LANDSAT_8']}})})
         await reExport()
 
-        expect(sources()).toEqual({dataSets: {LANDSAT: ['NIR']}, band: 'nir'})
+        expect(sources()).toEqual({dataSets: {LANDSAT: ['LANDSAT_9']}, band: 'nir'})
     })
 })
 
@@ -259,7 +247,7 @@ describe('a consumer whose own configuration has lost a dependency', () => {
     it('can initialize a newly selected source despite obsolete monitoring dependencies', async () => {
         sync({
             selection: {type: 'RECIPE_REF', id: 'missing-reference'},
-            sources: {classification: 'deleted-1', dataSets: {LANDSAT: ['SWIR1']}}
+            sources: {classification: 'deleted-1', dataSets: {LANDSAT: ['LANDSAT_7']}}
         })
         await settled()
         expect(alertsRecipe().ui.sourceEvidence.status).toBe('UNAVAILABLE')
@@ -267,23 +255,23 @@ describe('a consumer whose own configuration has lost a dependency', () => {
         await update(ALERTS, {reference: {type: 'RECIPE_REF', id: CCDC}})
 
         expect(alertsRecipe().ui.sourceEvidence.status).toBe('OBSERVED')
-        expect(processing().defaults.sources.dataSets).toEqual({LANDSAT: ['RED', 'NIR']})
+        expect(processing().defaults.sources.dataSets).toEqual({LANDSAT: ['LANDSAT_8', 'LANDSAT_9']})
     })
 })
 
 describe('a source that could not be read and then can', () => {
     it('leaves monitoring settings the user edited since the last answer alone', async () => {
         const exported = {
-            recipe_sources: JSON.stringify({dataSets: {LANDSAT: ['RED']}}),
+            recipe_sources: JSON.stringify({dataSets: {LANDSAT: ['LANDSAT_8']}}),
             recipe_options: JSON.stringify({corrections: ['SR']})
         }
         assetStates(exported)
         sync({selection: {type: 'ASSET', id: SEGMENTS_ASSET}})
         await settled()
         expect(sources()).toEqual({})
-        expect(processing().defaults.sources.dataSets).toEqual({LANDSAT: ['RED']})
+        expect(processing().defaults.sources.dataSets).toEqual({LANDSAT: ['LANDSAT_8']})
         await update(ALERTS, {
-            sources: {...sources(), dataSets: {LANDSAT: ['NIR']}},
+            sources: {...sources(), dataSets: {LANDSAT: ['LANDSAT_9']}},
             options: {corrections: []}
         })
 
@@ -295,7 +283,7 @@ describe('a source that could not be read and then can', () => {
         await reExport()
 
         expect(alertsRecipe().ui.sourceEvidence.status).toBe('OBSERVED')
-        expect(sources().dataSets).toEqual({LANDSAT: ['NIR']})
+        expect(sources().dataSets).toEqual({LANDSAT: ['LANDSAT_9']})
         expect(alertsRecipe().model.options).toEqual({corrections: []})
     })
 
@@ -321,12 +309,12 @@ describe('a source that cannot be read', () => {
 
         sync({
             selection: {type: 'ASSET', id: SEGMENTS_ASSET},
-            sources: {band: 'nir', dataSets: {LANDSAT: ['NIR']}}
+            sources: {band: 'nir', dataSets: {LANDSAT: ['LANDSAT_9']}}
         })
         await settled()
 
         expect(alertsRecipe().ui.sourceEvidence.status).toBe('UNAVAILABLE')
-        expect(sources()).toEqual({band: 'nir', dataSets: {LANDSAT: ['NIR']}})
+        expect(sources()).toEqual({band: 'nir', dataSets: {LANDSAT: ['LANDSAT_9']}})
         expect(reference()).toEqual({type: 'ASSET', id: SEGMENTS_ASSET})
     })
 })
@@ -347,17 +335,17 @@ describe('a response for a selection that has been replaced', () => {
             held.complete()
         })
 
-        expect(processing().defaults.sources.dataSets).toEqual({LANDSAT: ['RED', 'NIR']})
+        expect(processing().defaults.sources.dataSets).toEqual({LANDSAT: ['LANDSAT_8', 'LANDSAT_9']})
         expect(reference()).toEqual({type: 'RECIPE_REF', id: MASKING})
     })
 })
 
 describe('selecting a segments asset as the reference', () => {
     it('reads the segment description and monitoring settings from the same asset response', async () => {
-        const exported = {dataSets: {LANDSAT: ['RED']}}
+        const exported = {dataSets: {LANDSAT: ['LANDSAT_8']}}
         assetMetadata$
             .mockReturnValueOnce(of(assetMetadata({recipe_sources: JSON.stringify(exported)})))
-            .mockReturnValue(of(assetMetadata({recipe_sources: JSON.stringify({dataSets: {LANDSAT: ['NIR']}})})))
+            .mockReturnValue(of(assetMetadata({recipe_sources: JSON.stringify({dataSets: {LANDSAT: ['LANDSAT_9']}})})))
         const recipe = {type: 'CHANGE_ALERTS', model: {reference: {type: 'ASSET', id: SEGMENTS_ASSET}}}
 
         const evidence = await firstValueFrom(changeAlertsObservation.observe$({
@@ -510,11 +498,10 @@ const ccdcRecipe = () => ({
     id: CCDC,
     type: 'CCDC',
     model: {
-        sources: {dataSets: {LANDSAT: ['RED', 'NIR']}},
+        sources: {dataSets: {LANDSAT: ['LANDSAT_8', 'LANDSAT_9']}},
         options: {corrections: ['SR']},
         ccdcOptions: {dateFormat: 1},
-        dates: {startDate: '2015-01-01', endDate: '2021-01-01'},
-        templates: [{id: 'v-red'}]
+        dates: {startDate: '2015-01-01', endDate: '2021-01-01'}
     }
 })
 

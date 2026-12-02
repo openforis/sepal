@@ -3,40 +3,38 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {NEVER, of} from 'rxjs'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {selectFrom} from '~/stateUtils'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {ActivationContext} from '~/widget/activation/activationContext'
+import {EventShield} from '~/widget/eventShield'
+import {PortalContainer} from '~/widget/portal'
+
+import {SetUpRecipe, WizardRecipe} from './closeRecipe.test.fixtures'
+import {Process} from './process'
+import * as recipeTypes from './recipeTypes'
 
 // Closing an unsaved recipe while another recipe's set-up wizard is left open in a tab not shown, through the real
 // process tabs, close and save dialogs, activation and the wizard's recipe form panel. The dialog about the recipe being
 // closed is that recipe's: the other recipe's wizard, holding its own panels open, neither keeps it from opening nor is
 // changed by it. Recipe types stand in for Masking and Optical Mosaic; their contents are not what is tested.
 
-vi.mock('~/apiRegistry', () => ({default: {
+stubMessages((key, values) => values ? `${key} ${JSON.stringify(values)}` : key)
+
+stubPanelApi(() => ({
     recipe: {loadAll$: () => of([]), save$: () => NEVER, load$: () => NEVER},
     project: {loadAll$: () => of([])}
-}}))
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
-vi.mock('~/widget/tooltip', () => ({Tooltip: ({children}) => children}))
-vi.mock('./processMenu', () => ({ProcessMenu: () => null}))
-vi.mock('./recipeImageLayers', () => ({recipeRendererFor: () => undefined}))
-vi.mock('./imageLayerSources', () => ({createImageLayerSourceResolver: () => () => ({})}))
-const types = vi.hoisted(() => ({}))
-vi.mock('./recipeTypes', async () => {
-    const {addRecipeType} = await import('./recipeTypeRegistry')
-    return {registerRecipeTypes: () => {
-        addRecipeType({id: 'WIZARD', labels: {name: 'Wizard'}, imageSource: false, components: {recipe: types.WizardRecipe}, sourceRequirements: []})
-        addRecipeType({id: 'SET_UP', labels: {name: 'Set up'}, imageSource: false, components: {recipe: types.SetUpRecipe}, sourceRequirements: []})
-    }}
-})
+}))
 
-Object.assign(types, await import('./closeRecipe.test.fixtures'))
-const {Process} = await import('./process')
-const {ActivationContext} = await import('~/widget/activation/activationContext')
-const {PortalContainer} = await import('~/widget/portal')
-const {EventShield} = await import('~/widget/eventShield')
+stubPanelFunctions(recipeTypes, {registerRecipeTypes: () => () => {}})
+
+registerPanelRecipeTypes(() => [
+    {id: 'WIZARD', labels: {name: 'Wizard'}, imageSource: false, components: {recipe: WizardRecipe}, sourceRequirements: []},
+    {id: 'SET_UP', labels: {name: 'Set up'}, imageSource: false, components: {recipe: SetUpRecipe}, sourceRequirements: []}
+])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 

@@ -5,33 +5,47 @@ import {legacy_createStore as createStore} from 'redux'
 import {isObservable, of, ReplaySubject, Subject, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {ccdcMeasures, ccdcOutputBands} from '#sepal/recipe/type/ccdc'
+import * as assetDestination from '~/app/home/body/process/recipe/retrieve/assetDestination'
+import {SourceEvidenceSync} from '~/app/home/body/process/recipe/sources/sourceEvidenceSync'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {bandsAnswer} from '~/app/home/body/process/sourceRuntime/bandsAnswer.test.fixtures'
 import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {EventShield} from '~/widget/eventShield'
 import {PortalContainer, PortalContext} from '~/widget/portal'
+import * as tooltip from '~/widget/tooltip'
+
+import {default as ccdc} from '../../../ccdc/ccdc'
+import {Retrieve as CcdcRetrieve} from '../../../ccdc/panels/retrieve/retrieve'
+import {Retrieve as SliceRetrieve} from '../../../ccdcSlice/panels/retrieve/retrieve'
+import {sliceObservation} from '../../../ccdcSlice/sliceObservation'
+import {Retrieve as ClassificationRetrieve} from '../../../classification/panels/retrieve/retrieve'
+import {Retrieve as OpticalRetrieve} from '../../../opticalMosaic/panels/retrieve/retrieve'
+import {Retrieve as PhenologyRetrieve} from '../../../phenology/panels/retrieve/retrieve'
+import {Retrieve as RegressionRetrieve} from '../../../regression/panels/retrieve/retrieve'
+import {retrieveAvailability} from '../../../requirements/operationAvailability'
+import {useRetrieveDelivery} from '../../../retrieve/retrieveDelivery.test.fixtures'
+import {assessRetrieveSelection, readRetrieveOutput} from '../../../retrieve/retrieveOutput'
+import {maskingObservation} from '../../maskingSourceEvidence'
+import {getPreSetVisualizations} from '../../visualizations'
+import {Retrieve} from './retrieve'
 
 // Retrieving through Masking the way a user does: the bands the panel's own output resolution describes are
-// shown by the real band control, clicked, and applied through the real Retrieve panel, form and submission.
-// Earth Engine, recipe reads, task submission and panel activation are the substitutes; the asset destination
+// shown by the real band control, clicked, and applied through the real Retrieve panel, form, activation and
+// submission. Earth Engine, recipe reads and the task service are the substitutes; the asset destination
 // widget, which checks Earth Engine, is not rendered.
 
-const submitted = vi.hoisted(() => [])
-const delivery = vi.hoisted(() => ({response: null, notifications: [], events: []}))
-const geeReads = vi.hoisted(() => [])
+const geeReads = []
 // What Earth Engine answers for a band request, where the scenario needs one observed.
-const observed = vi.hoisted(() => ({answer: null}))
-const listed = vi.hoisted(() => ({recipes: []}))
+const observed = {answer: null}
+const listed = {recipes: []}
 
-vi.mock('~/apiRegistry', () => ({default: {
+stubPanelApi(() => ({
     gee: {
-        assetVersions$: ({ids}) => ({
-            subscribe: ({next}) => {
-                next({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
-                return {unsubscribe: () => {}}
-            }
-        }),
+        assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))}),
         bands$: args => {
             geeReads.push(args)
             const answer = observed.answer?.(args)
@@ -50,73 +64,41 @@ vi.mock('~/apiRegistry', () => ({default: {
         load$: id => throwError(() => new Error(`Unexpected recipe load: ${id}`)),
         // Storage lists what the session lists: nothing is saved elsewhere while a panel is open here.
         loadAll$: () => of(listed.recipes)
-    },
-    tasks: {
-        submit$: task => {
-            submitted.push(task)
-            return delivery.response || of(task)
-        }
     }
-}}))
+}))
+const delivery = useRetrieveDelivery()
 // The key stands for the message, with any values it names appended, so a message that has to identify
 // something is asserted on what it identifies rather than on which key it used.
-vi.mock('~/translate', () => ({
-    msg: (key, values) => [
-        Array.isArray(key) ? key.join('.') : key,
-        ...Object.values(values || {})
-    ].join(' ')
-}))
-vi.mock('~/user', () => ({isGoogleAccount: () => true}))
-vi.mock('~/eventPublisher', () => ({publishEvent: event => delivery.events.push(event)}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: notification => delivery.notifications.push(notification)}}))
+stubMessages((key, values) => [
+    Array.isArray(key) ? key.join('.') : key,
+    ...Object.values(values || {})
+].join(' '))
 // The one destination widget that checks Earth Engine: it names the asset, picks a strategy and reports that
 // its check has settled. Array bands can only go to Earth Engine, so a CCDC export needs it.
-vi.mock('~/app/home/body/process/recipe/retrieve/assetDestination', () => ({
+stubPanelFunctions(assetDestination, {
     AssetDestination: ({assetInput, strategyInput, onValidityCheckChange}) => {
         useEffect(() => {
             assetInput.set('users/x/segments')
             strategyInput.set('fail')
-            onValidityCheckChange(false)
         }, [])
+        // Its check settles whenever the panel asks it again, as a settled check does.
+        useEffect(() => onValidityCheckChange(false))
         return null
     }
-}))
-vi.mock('~/widget/tooltip', () => ({Tooltip: ({children}) => children}))
-// Whether the panel closed itself, as it does when its action is withdrawn.
-const activation = vi.hoisted(() => ({closed: false}))
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: () => Component => props => (
-        <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => (activation.closed = true)}}/>
-    )
-}))
-// The registry as production wires Masking's and CCDC's entries.
-const registered = vi.hoisted(() => ({}))
-vi.mock('~/app/home/body/process/recipeTypeRegistry', async () => {
-    const {getPreSetVisualizations} = await import('../../visualizations')
-    return {
-        getRecipeType: type => type === 'MASKING'
-            ? {id: 'MASKING', getPreSetVisualizations}
-            : registered[type] || {id: type, getDateRange: () => [], getPreSetVisualizations: () => []}
-    }
 })
-
-const {ccdcMeasures, ccdcOutputBands} = await import('#sepal/recipe/type/ccdc')
-const {SourceEvidenceSync} = await import('~/app/home/body/process/recipe/sources/sourceEvidenceSync')
-const {maskingObservation} = await import('../../maskingSourceEvidence')
-const {Retrieve} = await import('./retrieve')
-const {Retrieve: ClassificationRetrieve} = await import('../../../classification/panels/retrieve/retrieve')
-const {Retrieve: CcdcRetrieve} = await import('../../../ccdc/panels/retrieve/retrieve')
-const {Retrieve: SliceRetrieve} = await import('../../../ccdcSlice/panels/retrieve/retrieve')
-const {Retrieve: OpticalRetrieve} = await import('../../../opticalMosaic/panels/retrieve/retrieve')
-const {Retrieve: PhenologyRetrieve} = await import('../../../phenology/panels/retrieve/retrieve')
-const {default: ccdc} = await import('../../../ccdc/ccdc')
-const {retrieveAvailability} = await import('../../../requirements/operationAvailability')
-registered.CCDC = ccdc()
+stubPanelFunctions(tooltip, {Tooltip: ({children}) => children})
+// The registry as production wires Masking's and CCDC's entries; every other type the scenarios hold is a bare one.
+registerPanelRecipeTypes(() => [
+    {id: 'MASKING', imageSource: true, getPreSetVisualizations},
+    ccdc(),
+    ...BARE_TYPES.map(id => ({id, getDateRange: () => [], getPreSetVisualizations: () => []}))
+])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 // The panel's own minimum, matched here rather than imported: a change to it must be a deliberate change to
 // these expectations too.
+const FOR_SUBMISSION = true
 const MINIMUM_LOADING_MS = 500
 const PAST_MINIMUM_MS = MINIMUM_LOADING_MS + 50
 
@@ -132,16 +114,16 @@ it('dispatches an Optical Mosaic through Apply and reports a service rejection a
     await click('process.retrieve.apply')
     unsubscribe()
 
-    expect(activation.closed).toBe(true)
-    expect(submitted).toHaveLength(1)
-    expect(submitted[0]).toMatchObject({
+    expect(panelOpen()).toBe(false)
+    expect(delivery.tasks).toHaveLength(1)
+    expect(delivery.tasks[0]).toMatchObject({
         operation: 'image.GEE',
         params: {
             title: 'process.retrieve.form.task.GEE Optical mosaic at Apply',
             image: {bands: {selection: ['red', 'nir']}, pyramidingPolicy: {red: 'mean', nir: 'mean'}}
         }
     })
-    expect(delivery.events).toContain('submit_task')
+    expect(eventNames()).toContain('submit_task')
     expect(delivery.notifications).toEqual([])
 
     await act(async () => root.unmount())
@@ -161,8 +143,8 @@ it('refuses the Optical Mosaic export when evidence expires as the options are s
     unsubscribe()
 
     expect(store.getState().process.loadedRecipes[recipe.id].ui.retrieve.assetId).toBe('users/x/segments')
-    expect(submitted).toEqual([])
-    expect(delivery.events).not.toContain('submit_task')
+    expect(delivery.tasks).toEqual([])
+    expect(eventNames()).not.toContain('submit_task')
     expect(delivery.notifications).toEqual([{message: 'process.retrieve.error.imageOutput'}])
 })
 
@@ -193,19 +175,59 @@ describe('applying a CCDC Slice', () => {
         })
 
         expect(saved().segmentBands).toEqual([])
-        expect(activation.closed).toBe(false)
-        expect(submitted).toEqual([])
+        expect(panelOpen()).toBe(true)
+        expect(delivery.tasks).toEqual([])
 
         await act(async () => store.dispatch(withListing(listing)))
         await act(async () => submitForm())
 
         expect(saved().segmentBands).toEqual(['tStart'])
-        expect(activation.closed).toBe(true)
-        expect(submitted).toHaveLength(1)
-        expect(submitted[0].params.image).toMatchObject({
+        expect(panelOpen()).toBe(false)
+        expect(delivery.tasks).toHaveLength(1)
+        expect(delivery.tasks[0].params.image).toMatchObject({
             bands: {selection: ['ndvi', 'tStart']},
             pyramidingPolicy: {ndvi: 'mean', tStart: 'mean'}
         })
+    })
+})
+
+describe('a saved CCDC Slice selection once the slice has answered', () => {
+    const sliceSaving = retrieve => ({
+        id: 'slice-1', type: 'CCDC_SLICE', title: 'A slice',
+        model: {
+            source: {type: 'RECIPE_REF', id: CCDC.id},
+            date: {dateType: 'SINGLE', date: '2020-01-01'},
+            options: {gapStrategy: 'MASK', harmonics: 3}
+        },
+        ui: {retrieve: {destination: 'GEE', segmentBands: [], ...retrieve}}
+    })
+    const openSlice = slice => open({recipes: [slice, CCDC], id: slice.id, Panel: SliceRetrieve, observation: sliceObservation})
+    const sliceBands = () => delivery.tasks.map(({params}) => params.image.bands.selection)
+
+    it('lets go of the base bands and measures it no longer offers, and submits the rest', async () => {
+        observed.answer = ({recipe}) => ccdcOutputBands(ccdcMeasures({model: recipe.model}))
+
+        await openSlice(sliceSaving({baseBands: ['ndvi', 'ghost'], bandTypes: ['value', 'coefs'], segmentBands: ['tStart']}))
+        await click('process.ccdcSlice.panel.retrieve.apply')
+
+        expect(sliceBands()).toEqual([['ndvi', 'tStart']])
+    })
+
+    it('is left as saved through a failed read of the slice, submitting nothing until it answers', async () => {
+        const failing = answering()
+        const saved = sliceSaving({baseBands: ['ndvi'], bandTypes: ['value'], segmentBands: ['tStart']})
+
+        await openSlice(saved)
+        await failing.fail()
+        await click('process.ccdcSlice.panel.retrieve.apply')
+
+        expect(delivery.tasks).toEqual([])
+
+        observed.answer = ({recipe}) => ccdcOutputBands(ccdcMeasures({model: recipe.model}))
+        await editRecipe(CCDC.id, {model: {...CCDC.model, revised: true}})
+        await click('process.ccdcSlice.panel.retrieve.apply')
+
+        expect(sliceBands()).toEqual([['ndvi', 'tStart']])
     })
 })
 
@@ -217,8 +239,8 @@ describe('retrieving a generated index from Masking over an optical mosaic', () 
         await click('process.retrieve.form.destination.DRIVE')
         await click('process.retrieve.apply')
 
-        expect(submitted).toHaveLength(1)
-        expect(submitted[0].params.image.bands).toEqual({selection: ['nbr']})
+        expect(delivery.tasks).toHaveLength(1)
+        expect(delivery.tasks[0].params.image.bands).toEqual({selection: ['nbr']})
         expect(geeReads).toEqual([])
     })
 })
@@ -237,8 +259,8 @@ describe('retrieving from Masking over an Asset recipe that filters its collecti
         await click('process.retrieve.form.destination.DRIVE')
         await click('process.retrieve.apply')
 
-        expect(submitted).toHaveLength(1)
-        expect(submitted[0].params.image.bands).toEqual({selection: ['nir']})
+        expect(delivery.tasks).toHaveLength(1)
+        expect(delivery.tasks[0].params.image.bands).toEqual({selection: ['nir']})
     })
 })
 
@@ -255,8 +277,8 @@ describe('retrieving a CCDC measure it does not break on, through Masking', () =
         await click('process.retrieve.form.destination.GEE')
         await click('process.retrieve.apply')
 
-        expect(submitted).toHaveLength(1)
-        expect(submitted[0].params.image.bands).toEqual({selection: ['tStart', 'red_coefs']})
+        expect(delivery.tasks).toHaveLength(1)
+        expect(delivery.tasks[0].params.image.bands).toEqual({selection: ['tStart', 'red_coefs']})
     })
 
     // Masking preserves what CCDC declares of its bands; its own fallback never reaches an array band.
@@ -269,7 +291,7 @@ describe('retrieving a CCDC measure it does not break on, through Masking', () =
         await click('process.retrieve.form.destination.GEE')
         await click('process.retrieve.apply')
 
-        expect(submitted[0].params.image.pyramidingPolicy).toEqual({red_coefs: 'sample', tStart: 'sample'})
+        expect(delivery.tasks[0].params.image.pyramidingPolicy).toEqual({red_coefs: 'sample', tStart: 'sample'})
     })
 })
 
@@ -305,7 +327,7 @@ describe('a saved band snapshot that disagrees with the catalogue', () => {
         await open({recipes: [staleSnapshot(), CCDC], id: MASKED_CCDC.id})
         await click('process.retrieve.apply')
 
-        expect(submitted).toEqual([])
+        expect(delivery.tasks).toEqual([])
     })
 
     it('keeps the saved selection through loading and submits exactly it once resolved', async () => {
@@ -319,8 +341,8 @@ describe('a saved band snapshot that disagrees with the catalogue', () => {
         await answer.arrive(catalogue())
         await click('process.retrieve.apply')
 
-        expect(submitted).toHaveLength(1)
-        expect(submitted[0].params.image.bands).toEqual({selection: ['tStart', 'red_coefs']})
+        expect(delivery.tasks).toHaveLength(1)
+        expect(delivery.tasks[0].params.image.bands).toEqual({selection: ['tStart', 'red_coefs']})
     })
 
     it('drops a saved band the catalogue does not hold once it answers, and submits the rest', async () => {
@@ -337,8 +359,8 @@ describe('a saved band snapshot that disagrees with the catalogue', () => {
 
         await click('process.retrieve.apply')
 
-        expect(submitted).toHaveLength(1)
-        expect(submitted[0].params.image.bands).toEqual({selection: ['tStart']})
+        expect(delivery.tasks).toHaveLength(1)
+        expect(delivery.tasks[0].params.image.bands).toEqual({selection: ['tStart']})
     })
 
     // A failure shows nothing about which bands exist, so the next answer is what decides the selection.
@@ -356,8 +378,8 @@ describe('a saved band snapshot that disagrees with the catalogue', () => {
         await answer.arrive(catalogue())
         await click('process.retrieve.apply')
 
-        expect(submitted).toHaveLength(1)
-        expect(submitted[0].params.image.bands).toEqual({selection: ['tStart', 'red_coefs']})
+        expect(delivery.tasks).toHaveLength(1)
+        expect(delivery.tasks[0].params.image.bands).toEqual({selection: ['tStart', 'red_coefs']})
     })
 
     it('offers nothing and explains itself when the resolution fails', async () => {
@@ -369,10 +391,11 @@ describe('a saved band snapshot that disagrees with the catalogue', () => {
         expect(offers(STALE)).toBe(false)
         expect(offers('tStart')).toBe(false)
         expect(shown()).toContain('process.retrieve.error.imageOutput')
+        expect(shown()).not.toContain('Earth Engine is unreachable')
 
         await click('process.retrieve.apply')
 
-        expect(submitted).toEqual([])
+        expect(delivery.tasks).toEqual([])
     })
 
     // The user edits the recipe while an answer is outstanding. The replacement resolves from configuration
@@ -415,8 +438,8 @@ describe('a selected band the catalogue does not hold', () => {
 
         await click('process.retrieve.apply')
 
-        expect(submitted).toHaveLength(1)
-        expect(submitted[0].params.image.bands).toEqual({selection: ['tStart']})
+        expect(delivery.tasks).toHaveLength(1)
+        expect(delivery.tasks[0].params.image.bands).toEqual({selection: ['tStart']})
     })
 
     it('stays gone when the catalogue holds it again', async () => {
@@ -426,8 +449,8 @@ describe('a selected band the catalogue does not hold', () => {
         await editRecipe(MASKED_CCDC.id, {model: {...MASKED_CCDC.model, imageMask: {type: 'RECIPE_REF', id: CCDC.id, revised: true}}})
         await click('process.retrieve.apply')
 
-        expect(submitted).toHaveLength(1)
-        expect(submitted[0].params.image.bands).toEqual({selection: ['tStart']})
+        expect(delivery.tasks).toHaveLength(1)
+        expect(delivery.tasks[0].params.image.bands).toEqual({selection: ['tStart']})
     })
 
     // An empty selection is not "all bands": the user chooses again.
@@ -436,13 +459,13 @@ describe('a selected band the catalogue does not hold', () => {
 
         await click('process.retrieve.apply')
 
-        expect(submitted).toEqual([])
+        expect(delivery.tasks).toEqual([])
 
         await click('ndvi_coefs')
         await click('process.retrieve.apply')
 
-        expect(submitted).toHaveLength(1)
-        expect(submitted[0].params.image.bands).toEqual({selection: ['ndvi_coefs']})
+        expect(delivery.tasks).toHaveLength(1)
+        expect(delivery.tasks[0].params.image.bands).toEqual({selection: ['ndvi_coefs']})
     })
 })
 
@@ -466,9 +489,9 @@ describe('retrieving from a Classification whose classifier changes', () => {
 
         await click('process.retrieve.apply')
 
-        expect(submitted).toHaveLength(1)
-        expect(submitted[0].params.image.bands).toEqual({selection: ['class']})
-        expect(submitted[0].params.image.pyramidingPolicy).toEqual({class: 'mode'})
+        expect(delivery.tasks).toHaveLength(1)
+        expect(delivery.tasks[0].params.image.bands).toEqual({selection: ['class']})
+        expect(delivery.tasks[0].params.image.pyramidingPolicy).toEqual({class: 'mode'})
     })
 })
 
@@ -480,9 +503,22 @@ describe('retrieving from a Phenology with a saved band it does not offer', () =
         await open({recipes: [saved], id: PHENOLOGY.id, Panel: PhenologyRetrieve})
         await click('process.retrieve.apply')
 
-        expect(submitted).toHaveLength(1)
-        expect(submitted[0].params.image.bands).toEqual({selection: ['background']})
+        expect(delivery.tasks).toHaveLength(1)
+        expect(delivery.tasks[0].params.image.bands).toEqual({selection: ['background']})
         expect(geeReads).toEqual([])
+    })
+})
+
+// A panel that retrieves all bands says so whatever its saved form holds.
+describe('retrieving from a Regression, which has no band choice', () => {
+    it('submits every band, ignoring a stale manual selection saved beside it', async () => {
+        const saved = {...REGRESSION, ui: {retrieve: {destination: 'GEE', useAllBands: false, bands: ['ghost']}}}
+
+        await open({recipes: [saved, MOSAIC], id: REGRESSION.id, Panel: RegressionRetrieve, observation: null})
+        await click('process.retrieve.apply')
+
+        expect(delivery.tasks).toHaveLength(1)
+        expect(delivery.tasks[0].params.image.bands).toEqual({selection: ['regression']})
     })
 })
 
@@ -501,27 +537,23 @@ describe('retrieving CCDC measures', () => {
         await open({recipes: [saved], id: CCDC.id, Panel: CcdcRetrieve})
         await click('process.retrieve.apply')
 
-        expect(submitted).toHaveLength(1)
-        expect(submitted[0].params.image.bands).toEqual(['red'])
+        expect(delivery.tasks).toHaveLength(1)
+        expect(delivery.tasks[0].params.image.bands).toEqual(['red'])
     })
 
     // A breakpoint band is the recipe's configuration, not a saved choice: Retrieve is withdrawn for it, and Sources says
     // why.
-    it('closes once its collection no longer carries a breakpoint band, naming Sources, and submits nothing', async () => {
+    it('closes once its collection no longer carries a breakpoint band, naming Sources', async () => {
         observed.answer = catalogue
         const breakingOnThermal = {...CCDC, model: {...CCDC.model, sources: {...CCDC.model.sources, breakpointBands: ['thermal']}}}
         await open({recipes: [retrieving(['red'], breakingOnThermal)], id: CCDC.id, Panel: CcdcRetrieve})
         expect(offers('red')).toBe(true)
-        expect(activation.closed).toBe(false)
+        expect(panelOpen()).toBe(true)
 
         await editRecipe(CCDC.id, {model: onSentinel2(breakingOnThermal).model})
 
-        expect(activation.closed).toBe(true)
+        expect(panelOpen()).toBe(false)
         expect(retrieveGate(CCDC.id)).toMatchObject({withdraw: true, code: 'CONFIGURATION_UNMET', section: CCDC_SOURCES})
-
-        await click('process.retrieve.apply')
-
-        expect(submitted).toEqual([])
     })
 
     // A MEDOID collection keeps each scene's acquisition dates; they are metadata, not measures to fit.
@@ -544,23 +576,19 @@ describe('retrieving CCDC measures', () => {
             await open({recipes: [saved], id: CCDC.id, Panel: CcdcRetrieve})
             await click('process.retrieve.apply')
 
-            expect(submitted).toHaveLength(1)
-            expect(submitted[0].params.image.bands).toEqual(['red'])
+            expect(delivery.tasks).toHaveLength(1)
+            expect(delivery.tasks[0].params.image.bands).toEqual(['red'])
         })
 
-        it('closes as it opens over a configured date breakpoint, naming Sources, and submits nothing', async () => {
+        it('closes as it opens over a configured date breakpoint, naming Sources', async () => {
             observed.answer = catalogue
             const breakingOnDates = {...CCDC, model: {...CCDC.model, sources: {...CCDC.model.sources, breakpointBands: ['unixTimeDays']}}}
             const saved = medoid(retrieving(['red'], breakingOnDates))
 
             await open({recipes: [saved], id: CCDC.id, Panel: CcdcRetrieve})
 
-            expect(activation.closed).toBe(true)
+            expect(panelOpen()).toBe(false)
             expect(retrieveGate(CCDC.id)).toMatchObject({withdraw: true, code: 'CONFIGURATION_UNMET', section: CCDC_SOURCES})
-
-            await click('process.retrieve.apply')
-
-            expect(submitted).toEqual([])
         })
     })
 })
@@ -600,7 +628,7 @@ describe('what makes the panel resolve again', () => {
 
         await click('process.retrieve.apply')
 
-        expect(submitted).toEqual([])
+        expect(delivery.tasks).toEqual([])
 
         await answer.arrive(ccdcOutputBands(ccdcMeasures({model: CCDC.model})))
 
@@ -650,8 +678,8 @@ describe('a change to the producer behind the mask', () => {
 
         await click('process.retrieve.apply')
 
-        expect(submitted).toHaveLength(1)
-        expect(submitted[0].params.image.bands).toEqual({selection: ['tStart']})
+        expect(delivery.tasks).toHaveLength(1)
+        expect(delivery.tasks[0].params.image.bands).toEqual({selection: ['tStart']})
     })
 
     it('withholds its choices and blocks submission when the source cannot be read again', async () => {
@@ -665,7 +693,7 @@ describe('a change to the producer behind the mask', () => {
 
         await click('process.retrieve.apply')
 
-        expect(submitted).toEqual([])
+        expect(delivery.tasks).toEqual([])
     })
 
     it('offers what the producer provides once it can be read again', async () => {
@@ -682,8 +710,8 @@ describe('a change to the producer behind the mask', () => {
         await click(THERMAL)
         await click('process.retrieve.apply')
 
-        expect(submitted).toHaveLength(1)
-        expect(submitted[0].params.image.bands).toEqual({selection: ['tStart', THERMAL]})
+        expect(delivery.tasks).toHaveLength(1)
+        expect(delivery.tasks[0].params.image.bands).toEqual({selection: ['tStart', THERMAL]})
     })
 })
 
@@ -724,7 +752,7 @@ describe('the view a panel opens with', () => {
 
         await click('process.retrieve.apply')
 
-        expect(submitted).toEqual([])
+        expect(delivery.tasks).toEqual([])
 
         await answer.arrive(ccdcOutputBands(ccdcMeasures({model: CCDC.model})))
 
@@ -744,7 +772,8 @@ describe('the view a panel opens with', () => {
     })
 })
 
-// Masking preserves a declared source's description, and with it each band's declared policy.
+// Masking preserves a declared source's description, and with it each band's declared policy. Decided from the read
+// of the session alone, as Retrieve decides it: no panel, and nothing read from Earth Engine.
 describe.each([
     ['a regression', () => REGRESSION, 'regression', 'mean'],
     ['an unsupervised classification', () => CLUSTERS, 'class', 'mode'],
@@ -766,18 +795,25 @@ describe.each([
     ['a time-scan Radar Mosaic', () => RADAR_TIME_SCAN, 'VV_const', 'mean'],
     ['a time-scan Radar Mosaic', () => RADAR_TIME_SCAN, 'VH_phase', 'sample']
 ])('retrieving from Masking over %s', (_source, source, band, policy) => {
-    it(`exports its ${band} band to Earth Engine under ${policy}, reading nothing`, async () => {
+    it(`exports its ${band} band to Earth Engine under ${policy}`, () => {
         const masked = maskingOver(source())
+        const recipes = [masked, source(), MOSAIC, CLASSIFICATION]
+        const read = readRetrieveOutput({
+            state: {process: {
+                loadedRecipes: Object.fromEntries(recipes.map(recipe => [recipe.id, recipe])),
+                recipeListing: {checkedAt: Date.now()}
+            }},
+            recipeId: masked.id,
+            heldFor: () => null
+        })
 
-        await open({recipes: [masked, source(), MOSAIC, CLASSIFICATION], id: masked.id})
-        await click(band)
-        await click('process.retrieve.form.destination.GEE')
-        await click('process.retrieve.apply')
+        const {decision, requirements} = assessRetrieveSelection({
+            output: read.output, pending: read.pending, names: [band], destination: 'GEE'
+        }, FOR_SUBMISSION)
 
-        expect(submitted).toHaveLength(1)
-        expect(submitted[0].params.image.bands).toEqual({selection: [band]})
-        expect(submitted[0].params.image.pyramidingPolicy).toEqual({[band]: policy})
-        expect(geeReads).toEqual([])
+        expect(decision.status).toBe('RETRIEVABLE')
+        expect(requirements.selectedBandNames).toEqual([band])
+        expect(requirements.pyramidingPolicy).toEqual({[band]: policy})
     })
 })
 
@@ -797,9 +833,9 @@ describe('retrieving from Masking over a Change Alerts recipe', () => {
         await click('process.retrieve.form.destination.GEE')
         await click('process.retrieve.apply')
 
-        expect(submitted).toHaveLength(1)
-        expect(submitted[0].params.image.bands).toEqual({selection: [band]})
-        expect(submitted[0].params.image.pyramidingPolicy).toEqual({[band]: policy})
+        expect(delivery.tasks).toHaveLength(1)
+        expect(delivery.tasks[0].params.image.bands).toEqual({selection: [band]})
+        expect(delivery.tasks[0].params.image.pyramidingPolicy).toEqual({[band]: policy})
         expect(geeReads).toEqual([REFERENCE_BANDS_READ])
     })
 
@@ -812,9 +848,9 @@ describe('retrieving from Masking over a Change Alerts recipe', () => {
         await click('process.retrieve.form.destination.DRIVE')
         await click('process.retrieve.apply')
 
-        expect(submitted).toHaveLength(1)
-        expect(submitted[0].params.image.bands).toEqual({selection: ['confirmation_date']})
-        expect(submitted[0].params.image).not.toHaveProperty('pyramidingPolicy')
+        expect(delivery.tasks).toHaveLength(1)
+        expect(delivery.tasks[0].params.image.bands).toEqual({selection: ['confirmation_date']})
+        expect(delivery.tasks[0].params.image).not.toHaveProperty('pyramidingPolicy')
         expect(geeReads).toEqual([REFERENCE_BANDS_READ])
     })
     it('submits nothing while its reference asset cannot be described', async () => {
@@ -825,7 +861,7 @@ describe('retrieving from Masking over a Change Alerts recipe', () => {
         await click('process.retrieve.form.destination.DRIVE')
         await click('process.retrieve.apply')
 
-        expect(submitted).toEqual([])
+        expect(delivery.tasks).toEqual([])
         expect(geeReads).toEqual([REFERENCE_BANDS_READ])
     })
 })
@@ -843,9 +879,9 @@ describe('retrieving from Masking over a recipe described by observation', () =>
         await click('process.retrieve.form.destination.GEE')
         await click('process.retrieve.apply')
 
-        expect(submitted).toHaveLength(1)
-        expect(submitted[0].params.image.bands).toEqual({selection: ['class']})
-        expect(submitted[0].params.image.pyramidingPolicy).toEqual({class: 'mean'})
+        expect(delivery.tasks).toHaveLength(1)
+        expect(delivery.tasks[0].params.image.bands).toEqual({selection: ['class']})
+        expect(delivery.tasks[0].params.image.pyramidingPolicy).toEqual({class: 'mean'})
     })
 
     it('exports an array band to Earth Engine alone and keeps only the selected scalar style', async () => {
@@ -866,12 +902,12 @@ describe('retrieving from Masking over a recipe described by observation', () =>
         await click('process.retrieve.form.destination.GEE')
         await click('process.retrieve.apply')
 
-        expect(submitted).toHaveLength(1)
-        expect(submitted[0].params.image).toMatchObject({
+        expect(delivery.tasks).toHaveLength(1)
+        expect(delivery.tasks[0].params.image).toMatchObject({
             bands: {selection: ['class', 'probability']},
             pyramidingPolicy: {class: 'mean', probability: 'sample'}
         })
-        expect(submitted[0].params.image.visualizations).toEqual([selected])
+        expect(delivery.tasks[0].params.image.visualizations).toEqual([selected])
     })
 
     it('offers nothing until its source has been described', async () => {
@@ -880,6 +916,114 @@ describe('retrieving from Masking over a recipe described by observation', () =>
         await open({recipes: [MASKED_ASSET, ASSET_RECIPE], id: MASKED_ASSET.id})
 
         expect(offers('class')).toBe(false)
+    })
+})
+
+// Array bands can only go to Earth Engine; scalar bands go anywhere. What the panel offers and submits follows the
+// selection, from one decision (retrieveDestinationCompatibility.test.js holds the rule itself).
+describe('the destinations of a described output', () => {
+    const MIXED = [{name: 'array', arrayDimensions: 1}, {name: 'scalar', arrayDimensions: 0}]
+    const ALL = ['GEE', 'DRIVE', 'SEPAL']
+
+    const saved = (bands, destination = 'DRIVE') => ({...MASKED_ASSET, ui: {retrieve: {destination, bands}}})
+    const opening = async (answer, retrieve, args = {}) => {
+        observed.answer = () => answer
+        await open({recipes: [retrieve, ASSET_RECIPE], id: retrieve.id, ...args})
+    }
+    const enabled = () => ALL.filter(destination => {
+        const button = buttons().find(button => button.textContent === `process.retrieve.form.destination.${destination}`)
+        return button && !button.disabled
+    })
+    const submittedTo = () => delivery.tasks.map(({operation}) => operation)
+
+    it.each([
+        ['scalar bands alone', ['scalar'], ALL],
+        ['an array band', ['array'], ['GEE']],
+        ['an array band beside a scalar', ['scalar', 'array'], ['GEE']],
+        ['no band while a verified scalar could still be chosen', [], ALL]
+    ])('offers for %s the destinations that can hold it', async (_case, bands, expected) => {
+        await opening(MIXED, saved(bands, 'GEE'))
+
+        expect(enabled()).toEqual(expected)
+    })
+
+    it('offers only Earth Engine for no band when the output holds arrays alone', async () => {
+        await opening([{name: 'first', arrayDimensions: 1}, {name: 'second', arrayDimensions: 2}], saved([], 'GEE'))
+
+        expect(enabled()).toEqual(['GEE'])
+
+        await click('process.retrieve.apply')
+
+        expect(delivery.tasks).toEqual([])
+    })
+
+    it('moves a Drive selection to Earth Engine once an array band is added, and leaves it there once it is removed', async () => {
+        await opening(MIXED, saved(['scalar']))
+        expect(enabled()).toEqual(ALL)
+
+        await click('array')
+
+        expect(enabled()).toEqual(['GEE'])
+
+        await click('array')
+
+        expect(enabled()).toEqual(ALL)
+
+        await click('process.retrieve.apply')
+
+        expect(submittedTo()).toEqual(['image.GEE'])
+        expect(delivery.tasks[0].params.image.bands).toEqual({selection: ['scalar']})
+    })
+
+    it('submits a Drive selection to Earth Engine once an array band is added', async () => {
+        await opening(MIXED, saved(['scalar']))
+
+        await click('array')
+        await click('process.retrieve.apply')
+
+        expect(submittedTo()).toEqual(['image.GEE'])
+        expect(delivery.tasks[0].params.image.bands).toEqual({selection: ['array', 'scalar']})
+    })
+
+    it('submits the scalar selection to Drive with the file dimensions its settings give', async () => {
+        await opening(MIXED, saved(['scalar']))
+
+        await click('process.retrieve.apply')
+
+        expect(submittedTo()).toEqual(['image.DRIVE'])
+        expect(delivery.tasks[0].params.image).toMatchObject({bands: {selection: ['scalar']}, fileDimensions: 2560})
+        expect(delivery.tasks[0].params.image).not.toHaveProperty('pyramidingPolicy')
+    })
+
+    it('fails closed for a band of unknown dimensionality, withdrawing Retrieve rather than offering a scalar renderer', async () => {
+        await opening([{name: 'unknown'}], saved(['unknown']))
+
+        expect(panelOpen()).toBe(false)
+        expect(retrieveGate(MASKED_ASSET.id)).toMatchObject({withdraw: true, code: 'SOURCE_UNSUITABLE'})
+        expect(delivery.tasks).toEqual([])
+    })
+
+    it('clears a workspace export once an array band is added and no Google account offers another destination', async () => {
+        await opening(MIXED, saved(['scalar'], 'SEPAL'), {googleAccount: false})
+        expect(shown()).toContain('process.retrieve.form.workspacePath.label')
+
+        await click('array')
+
+        expect(shown()).not.toContain('process.retrieve.form.workspacePath.label')
+
+        await click('process.retrieve.apply')
+
+        expect(delivery.tasks).toEqual([])
+    })
+
+    it('offers a user without a Google account only the workspace, which an array band cannot go to', async () => {
+        await opening(MIXED, saved(['array'], 'SEPAL'), {googleAccount: false})
+
+        expect(enabled()).toEqual([])
+
+        await click('process.retrieve.apply')
+
+        expect(delivery.tasks).toEqual([])
     })
 })
 
@@ -907,12 +1051,12 @@ describe('a description of a source before it changed', () => {
         await change()
         await click('process.retrieve.apply')
 
-        expect(submitted).toEqual([])
+        expect(delivery.tasks).toEqual([])
 
         await answer.arrive(SCALAR)
         await click('process.retrieve.apply')
 
-        expect(submitted).toHaveLength(1)
+        expect(delivery.tasks).toHaveLength(1)
     })
 
     // A click can land after the session changed and before anything has rendered that change, so whether the
@@ -930,10 +1074,10 @@ describe('a description of a source before it changed', () => {
             apply.click()
         })
 
-        expect(submitted).toEqual([])
+        expect(delivery.tasks).toEqual([])
     })
 
-    it('exports nothing the source has since become that its destination cannot hold', async () => {
+    it('never exports to the Drive it was saved for what the source has since become, an array it cannot hold', async () => {
         await openDescribed()
         const answer = answering()
 
@@ -941,7 +1085,7 @@ describe('a description of a source before it changed', () => {
         await answer.arrive([{name: 'class', arrayDimensions: 1}])
         await click('process.retrieve.apply')
 
-        expect(submitted).toEqual([])
+        expect(delivery.tasks.map(({operation}) => operation)).toEqual(['image.GEE'])
     })
 })
 
@@ -1190,13 +1334,13 @@ const open = async (args = {}) => {
     await advanceBy(PAST_MINIMUM_MS)
 }
 
-const mountPanel = ({recipes = [MASKING, MOSAIC], id = MASKING.id, Panel = Retrieve, observation = maskingObservation} = {}) => {
+const mountPanel = async ({recipes = [MASKING, MOSAIC], id = MASKING.id, Panel = Retrieve, observation = maskingObservation, googleAccount = true} = {}) => {
     const [, ...sources] = recipes
     listed.recipes = sources.map(({id, type}) => ({id, name: id, type}))
     store = createStore(
         (state = {
             dimensions: {width: 1024, height: 768},
-            user: {currentUser: {googleTokens: {}}},
+            user: {currentUser: googleAccount ? {googleTokens: {}} : {}},
             process: {
                 loadedRecipes: Object.fromEntries(recipes.map(recipe => [recipe.id, recipe])),
                 recipes: sources.map(({id, type}) => ({id, name: id, type})),
@@ -1209,7 +1353,7 @@ const mountPanel = ({recipes = [MASKING, MOSAIC], id = MASKING.id, Panel = Retri
     const container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
-    return act(async () => root.render(
+    await act(async () => root.render(
         <Provider store={store}>
             <PortalContainer/>
             <PortalContainer id='test-portal'/>
@@ -1217,16 +1361,27 @@ const mountPanel = ({recipes = [MASKING, MOSAIC], id = MASKING.id, Panel = Retri
                 <EventShield>
                     <SourceRuntimeProvider>
                         <RuntimeProbe/>
-                        <Recipe id={id}>
+                        <PanelRecipe id={id}>
                             {observation && <SourceEvidenceSync observation={observation}/>}
                             <Panel/>
-                        </Recipe>
+                        </PanelRecipe>
                     </SourceRuntimeProvider>
                 </EventShield>
             </PortalContext>
         </Provider>
     ))
+    await openPanel(id, 'retrieve')
 }
+
+// The panel closes itself, as it does when its action is withdrawn.
+const panelOpen = () => document.querySelector('form') !== null
+
+const eventNames = () => delivery.events.map(({event}) => event)
+
+const BARE_TYPES = [
+    'CCDC_SLICE', 'MOSAIC', 'ASSET_MOSAIC', 'REGRESSION', 'UNSUPERVISED_CLASSIFICATION', 'INDEX_CHANGE', 'CLASSIFICATION',
+    'CLASS_CHANGE', 'REMAPPING', 'PHENOLOGY', 'PYEO_ALERTS', 'LANDTRENDR', 'BAYTS_ALERTS', 'RADAR_MOSAIC', 'CHANGE_ALERTS'
+]
 
 const RuntimeProbe = withSourceRuntime()(({sourceRuntime}) => {
     runtime = sourceRuntime
@@ -1332,13 +1487,8 @@ afterEach(() => {
     act(() => root?.unmount())
     vi.useRealTimers()
     document.body.innerHTML = ''
-    submitted.length = 0
-    delivery.response = null
-    delivery.notifications.length = 0
-    delivery.events.length = 0
     geeReads.length = 0
     observed.answer = null
-    activation.closed = false
     store = null
     runtime = null
 })

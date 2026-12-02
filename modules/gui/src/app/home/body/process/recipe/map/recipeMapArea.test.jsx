@@ -127,6 +127,30 @@ describe('a Band Math map area', () => {
         expect(previews.constructed).toHaveLength(2)
         expect(selectedVisualization()).toEqual(STYLE)
     })
+
+    it('keeps the presentation overlays it saved while its image is withdrawn, and draws them again when the image returns', async () => {
+        await open(bandMathRecipe([OUTPUT]))
+        await act(async () => actionBuilder('SAVE_PALETTE_CONFIG')
+            .set(['process.loadedRecipes', ID, 'layers.areas.center.featureLayers'],
+                savedFeatureLayers().map(entry => entry.sourceId === 'palette' ? {...entry, layerConfig: {kept: true}} : entry))
+            .dispatch())
+        await settled()
+        const saved = savedFeatureLayers()
+        expect(saved.map(({sourceId}) => sourceId)).toContain('palette')
+        expect(paletteDrawn()).toBe(true)
+
+        await setOutputs([])
+
+        expect(mapped.image).toBeNull()
+        expect(paletteDrawn()).toBe(false)
+        expect(savedFeatureLayers()).toEqual(saved)
+
+        await setOutputs([OUTPUT])
+
+        expect(savedFeatureLayers()).toEqual(saved)
+        expect(mapped.image).toBe(previews.constructed.at(-1))
+        expect(paletteDrawn()).toBe(true)
+    })
 })
 
 describe('a Stack map area', () => {
@@ -354,6 +378,11 @@ async function toggleOverlay(label) {
 }
 
 const overlayEnabled = label => overlayToggle(label).getAttribute('aria-pressed') === 'true'
+
+const paletteDrawn = () => document.querySelector('[class*=palette]') !== null
+
+const savedFeatureLayers = () =>
+    selectFrom(store.getState(), ['process.loadedRecipes', ID, 'layers.areas.center.featureLayers'])
 
 const selectedVisualization = () =>
     selectFrom(store.getState(), ['process.loadedRecipes', ID, 'layers.areas.center.imageLayer.layerConfig.visParams'])

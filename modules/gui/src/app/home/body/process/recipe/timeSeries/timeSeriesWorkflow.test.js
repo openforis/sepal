@@ -1,32 +1,18 @@
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
+
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+import {maskableImage, maskImage} from '../masking/panels/inputImage/recipeSection'
+import {useRetrieveDelivery} from '../retrieve/retrieveDelivery.test.fixtures'
+import timeSeries from './timeSeries'
+import {submitRetrieveRecipeTask} from './timeSeriesRecipe'
 
 // What a time series is used for, which declaring its count map must leave as it was: it is kept out of other
 // recipes' source pickers, and its Retrieve downloads a measure of its collection to SEPAL. Through the real
-// registration and the real task submission; only the task API and what they report to are replaced.
+// registration and the real task submission; only the task service is replaced.
 
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/app/home/body/process/recipe/retrieve/recipeOutputPath', () => ({getTaskInfo: () => ({})}))
-
-const submitted = vi.hoisted(() => [])
-vi.mock('~/apiRegistry', () => ({
-    default: {
-        tasks: {
-            submit$: task => {
-                submitted.push(task)
-                return {subscribe: () => {}}
-            }
-        }
-    }
-}))
-
-const {default: timeSeries} = await import('./timeSeries')
-const {submitRetrieveRecipeTask} = await import('./timeSeriesRecipe')
-const {maskableImage, maskImage} = await import('../masking/panels/inputImage/recipeSection')
-
-beforeEach(() => {
-    submitted.length = 0
-})
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
+const delivery = useRetrieveDelivery()
 
 describe('a time series', () => {
     it('is offered to a Masking neither as the image to mask nor as its mask', () => {
@@ -47,7 +33,7 @@ describe('a time series', () => {
 
         submitRetrieveRecipeTask(recipe)
 
-        expect(submitted).toEqual([expect.objectContaining({
+        expect(delivery.tasks).toEqual([expect.objectContaining({
             operation: 'timeseries.download',
             params: expect.objectContaining({
                 title: 'process.retrieve.form.task.SEPAL',
