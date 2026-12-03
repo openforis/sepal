@@ -8,6 +8,7 @@ services:
       dockerfile: ./modules/task-manager/Dockerfile
     image: "${TASK_MANAGER_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/task-manager:${SEPAL_VERSION:-latest}}"
     container_name: task-manager
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     init: true
     volumes:
       # Root-equivalent access to the main host: task containers are started on its daemon.

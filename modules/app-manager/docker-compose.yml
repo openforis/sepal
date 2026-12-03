@@ -12,6 +12,7 @@ services:
           hard: 65536
     image: "${APP_MANAGER_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/app-manager:${SEPAL_VERSION:-latest}}"
     container_name: app-manager
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     init: true
     volumes:
       - "${SEPAL_DATA_DIR}/sepal/shiny:/shiny"

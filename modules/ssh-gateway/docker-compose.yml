@@ -12,6 +12,7 @@ services:
           hard: 65536
     image: "${SSH_GATEWAY_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/ssh-gateway:${SEPAL_VERSION:-latest}}"
     container_name: ssh-gateway
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     volumes:
       - "${SEPAL_DATA_DIR}/ssh-gateway:/data"
       - "${SEPAL_DATA_DIR}/user/home:/home" # Users home directories with ssh keys

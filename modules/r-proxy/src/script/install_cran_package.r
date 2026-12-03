@@ -13,10 +13,13 @@ library(remotes)
 
 .libPaths(lib)
 
+# CRAN tarballs are already built. Rebuilding them reruns build-stage \Sexpr code in the Rd files, which can
+# need packages the package only suggests (party needs bibtex).
+#
 # install.packages() only warns when a package fails to install. A previously installed version would
 # then pass the load check below and get bundled under the requested version.
 withCallingHandlers(
-    install_version(name, version = version, repos = repo, lib = lib, upgrade = 'always'),
+    install_version(name, version = version, repos = repo, lib = lib, upgrade = 'always', build = FALSE),
     warning = function(w) if (grepl('had non-zero exit status', conditionMessage(w))) stop(conditionMessage(w), call. = FALSE)
 )
 

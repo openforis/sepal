@@ -5,6 +5,7 @@ services:
       dockerfile: jenkins.dockerfile
     image: jenkins
     container_name: jenkins
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - jenkins:/var/jenkins_home
@@ -35,6 +36,7 @@ services:
       dockerfile: registry.dockerfile
     image: docker-registry
     container_name: docker-registry
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     volumes:
       - registry:/var/lib/registry
     ports:
@@ -56,6 +58,7 @@ services:
       dockerfile: ./modules/ops/caddy.dockerfile
     image: openforis/ops-caddy:latest
     container_name: caddy
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     depends_on:
       jenkins:
         condition: service_healthy

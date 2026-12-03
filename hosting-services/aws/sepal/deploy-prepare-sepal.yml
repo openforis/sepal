@@ -258,6 +258,7 @@
           SEPAL_IP={{ sepal_ip }}
           SEPAL_SSH_IP={{ sepal_ssh_ip }}
           SYSLOG_ADDRESS={{ syslog_address }}
+          CONTAINER_MEMORY_LIMIT={{ (ansible_memtotal_mb / 2) | int }}m
 
     - name: Resolve module image digests
       command: python3 {{ playbook_dir }}/images.py env {{ version }} {{ ((modules | map(attribute='module') | list) + (images | map(attribute='image') | list)) | join(' ') }}

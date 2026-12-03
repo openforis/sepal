@@ -12,6 +12,7 @@ services:
           hard: 65536
     image: "${CADDY_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/caddy:${SEPAL_VERSION:-latest}}"
     container_name: caddy
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     ports:
       - "${SEPAL_IP}:${SEPAL_HTTP_PORT:-80}:80"
       - "${SEPAL_IP}:${SEPAL_HTTPS_PORT:-443}:443"

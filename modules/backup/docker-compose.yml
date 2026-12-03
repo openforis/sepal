@@ -8,6 +8,7 @@ services:
       dockerfile: ./modules/backup/Dockerfile
     image: "${BACKUP_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/backup:${SEPAL_VERSION:-latest}}"
     container_name: backup
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     volumes:
       - "${SEPAL_DATA_DIR}/ssh-gateway:/data/ssh-gateway:ro"
       - "${SEPAL_DATA_DIR}/user/home:/data/user/home:ro"
