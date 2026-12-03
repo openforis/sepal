@@ -611,7 +611,7 @@ const open = async ({type = 'CCDC', breakpointBands = ['ndvi'], ccdcOptions = MO
             saveStates: {},
             recipes: fake.listing.map(entry => entry.id === ID ? {...entry, type} : entry),
             recipeListing: {checkedAt: Date.now()},
-            projects: []
+            folders: []
         }
     }
     store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)

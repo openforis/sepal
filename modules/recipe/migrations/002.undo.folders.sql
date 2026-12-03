@@ -1,0 +1,2 @@
+ALTER TABLE recipe DROP COLUMN IF EXISTS folder_id;
+DROP TABLE IF EXISTS folder;

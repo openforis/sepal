@@ -49,6 +49,8 @@ export const FastList = compose(
     })
 )
 
+// Rows not drawn count at the height of one sampled row, so rows of different heights, such as wrapped ones, make
+// the scroll length an estimate in a long list.
 FastList.propTypes = {
     itemKey: PropTypes.func.isRequired,
     items: PropTypes.array.isRequired,
@@ -199,11 +201,15 @@ class _FastListContent extends React.PureComponent {
     renderItem(item, index, firstRenderedItem) {
         const {itemKey, itemRenderer, children} = this.props
         const {keyboardHover} = this.state
+        // Undefined, never false, for a row the keyboard has not reached: false would hold it back
+        // from the hover the pointer gives it.
+        const hovered = (keyboardHover - firstRenderedItem) === index || undefined
         return (
             <FastListItem
                 item={item}
+                index={firstRenderedItem + index}
                 key={itemKey(item)}
-                hovered={(keyboardHover - firstRenderedItem) === index}
+                hovered={hovered}
                 onMouseEnter={this.handleItemMouseEnter}
                 onMouseLeave={this.handleItemMouseLeave}>
                 {itemRenderer || children}
@@ -212,6 +218,7 @@ class _FastListContent extends React.PureComponent {
     }
 
     initScrollable(element) {
+        this.listElement = element
         if (element) {
             this.reset()
         }
@@ -284,16 +291,30 @@ class _FastListContent extends React.PureComponent {
             : NOT_HOVERED
     }
 
-    // Calculated rather than scrolled to from the element, as the item might be outside the rendered ones.
     scrollToKeyboardHover() {
         const {scrollable: {scrollTop, clientHeight, setScrollTop}} = this.props
         const {keyboardHover} = this.state
         if (keyboardHover !== NOT_HOVERED) {
-            const {itemHeight, itemSpacing} = this.getItemHeight()
-            const itemTop = keyboardHover * itemHeight
-            const itemBottom = itemTop + itemHeight - itemSpacing
-            setScrollTop(Math.min(itemTop, Math.max(scrollTop, itemBottom - clientHeight)))
+            const {top, bottom} = this.getDrawnItemBounds(keyboardHover) || this.getItemBounds(keyboardHover)
+            setScrollTop(Math.min(top, Math.max(scrollTop, bottom - clientHeight)))
         }
+    }
+
+    // Calculated rather than taken from the element, as the item might be outside the rendered ones.
+    getItemBounds(index) {
+        const {itemHeight, itemSpacing} = this.getItemHeight()
+        const top = index * itemHeight
+        return {top, bottom: top + itemHeight - itemSpacing}
+    }
+
+    getDrawnItemBounds(index) {
+        const element = this.listElement?.querySelector(`[data-fast-list-index="${index}"]`)
+        if (!element) {
+            return null
+        }
+        const list = this.listElement.getBoundingClientRect()
+        const item = element.getBoundingClientRect()
+        return {top: item.top - list.top, bottom: item.bottom - list.top}
     }
 
     handleEnter() {
@@ -366,9 +387,11 @@ const FastListContent = compose(
 
 class FastListItem extends React.PureComponent {
     render() {
-        const {item, hovered, children, onMouseEnter, onMouseLeave} = this.props
+        const {item, index, hovered, children, onMouseEnter, onMouseLeave} = this.props
         return (
             <div
+                className={styles.item}
+                data-fast-list-index={index}
                 onMouseEnter={() => onMouseEnter(item)}
                 onMouseLeave={onMouseLeave}>
                 {children(item, hovered)}
@@ -379,6 +402,7 @@ class FastListItem extends React.PureComponent {
 
 FastListItem.propTypes = {
     children: PropTypes.func.isRequired,
+    index: PropTypes.number.isRequired,
     item: PropTypes.object.isRequired,
     onMouseEnter: PropTypes.func.isRequired,
     onMouseLeave: PropTypes.func.isRequired,

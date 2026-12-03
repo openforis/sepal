@@ -1,0 +1,5 @@
+/* The popup clamps its width to the room left; without the max-width the picker would spill over its padding. */
+.movePicker {
+    width: 18rem;
+    max-width: 100%;
+}

@@ -1,4 +1,3 @@
-import _ from 'lodash'
 import PropTypes from 'prop-types'
 import React from 'react'
 
@@ -10,45 +9,69 @@ import {Layout} from '~/widget/layout'
 import {ListItem} from '~/widget/listItem'
 
 import {getRecipeType} from '../recipeTypeRegistry'
-import {NO_PROJECT_SYMBOL, PROJECT_RECIPE_SEPARATOR} from './recipeListConstants'
+import {folderDescription} from './folderItem'
+import {branchCounts, locationPath} from './recipeTree'
 
 const mapStateToProps = () => ({
-    projects: select('process.projects')
+    folders: select('process.folders'),
+    recipes: select('process.recipes')
 })
 
 class _RecipeListConfirm extends React.Component {
     render() {
-        const {recipes} = this.props
+        const {items} = this.props
         return (
-            <Layout type='vertical' spacing='tight'>
-                {recipes.map(recipe => this.renderRecipe(recipe))}
+            <Layout type='vertical' spacing='tight' shrink>
+                {items.map(item => item.kind === 'folder'
+                    ? this.renderFolder(item.folder)
+                    : this.renderRecipe(item.recipe))}
             </Layout>
         )
     }
 
+    // The whole branch, as all of it goes with the folder.
+    renderFolder(folder) {
+        const {folders, recipes} = this.props
+        const counts = branchCounts(folders || [], recipes || [], folder.id)
+        return (
+            <ListItem key={folder.id}>
+                <CrudItem
+                    icon='folder-open'
+                    iconSize='lg'
+                    iconVariant='info'
+                    description={folder.name}
+                    metadata={folderDescription(counts)}
+                    {...this.selection(folder.id)}
+                />
+            </ListItem>
+        )
+    }
+
     renderRecipe(recipe) {
-        const {isSelected, onSelect} = this.props
         return (
             <ListItem key={recipe.id}>
                 <CrudItem
                     title={this.getRecipeTypeName(recipe.type)}
                     description={this.getRecipePath(recipe)}
                     timestamp={recipe.updateTime}
-                    selected={isSelected ? isSelected(recipe.id) : undefined}
-                    onSelect={onSelect ? () => onSelect(recipe.id) : undefined}
+                    {...this.selection(recipe.id)}
                 />
             </ListItem>
         )
     }
 
+    selection(id) {
+        const {isSelected, onSelect} = this.props
+        return {
+            selected: isSelected ? isSelected(id) : undefined,
+            onSelect: onSelect ? () => onSelect(id) : undefined
+        }
+    }
+
+    // The whole path, because two folders of the same name can sit in different branches.
     getRecipePath(recipe) {
-        const {projects} = this.props
-        const name = recipe.name
-        const project = _.find(projects, ({id}) => id === recipe.projectId)
-        return [
-            project?.name ?? NO_PROJECT_SYMBOL,
-            name
-        ].join(PROJECT_RECIPE_SEPARATOR)
+        const {folders} = this.props
+        return locationPath(folders, recipe.folderId, recipe.name)
     }
 
     getRecipeTypeName(type) {
@@ -64,7 +87,7 @@ export const RecipeListConfirm = compose(
 )
 
 RecipeListConfirm.propTypes = {
-    recipes: PropTypes.array.isRequired,
+    items: PropTypes.array.isRequired,
     isSelected: PropTypes.func,
     onSelect: PropTypes.func
 }

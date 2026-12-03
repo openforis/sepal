@@ -86,6 +86,6 @@ export const savedDraft = async (store, storage, recipeId) => {
 }
 
 const content = recipe => {
-    const {ui: _ui, revision: _revision, projectId: _projectId, ...rest} = JSON.parse(JSON.stringify(recipe || {}))
+    const {ui: _ui, revision: _revision, folderId: _folderId, ...rest} = JSON.parse(JSON.stringify(recipe || {}))
     return rest
 }

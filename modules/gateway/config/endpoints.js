@@ -169,6 +169,10 @@ const webSocketEndpoints = [
     {
         module: 'message',
         target: `ws://${modules.message}/ws`
+    },
+    {
+        module: 'recipe',
+        target: `ws://${modules.recipe}/ws`
     }
 ]
 

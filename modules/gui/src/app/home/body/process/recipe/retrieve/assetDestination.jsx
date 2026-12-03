@@ -7,7 +7,6 @@ import {withRecipe} from '~/app/home/body/process/recipeContext'
 import {compose} from '~/compose'
 import {connect} from '~/connect'
 import {selectFrom} from '~/stateUtils'
-import {toSafeString} from '~/string'
 import {withSubscriptions} from '~/subscription'
 import {msg} from '~/translate'
 import {currentUser} from '~/user'
@@ -17,9 +16,10 @@ import {CopyButton} from '~/widget/copyButton'
 import {Form} from '~/widget/form'
 
 import {findNonContainerAncestor} from './assetDestinationAncestor'
+import {proposedDestination} from './proposedDestination'
 
 const mapStateToProps = state => ({
-    projects: selectFrom(state, 'process.projects'),
+    folders: selectFrom(state, 'process.folders'),
     assetRoots: selectFrom(state, 'assets.roots'),
     userAssets: selectFrom(state, 'assets.user'),
     tasks: selectFrom(state, 'tasks')
@@ -27,7 +27,7 @@ const mapStateToProps = state => ({
 
 const mapRecipeToProps = recipe => ({
     user: currentUser(),
-    projectId: recipe.projectId,
+    folderId: recipe.folderId,
     recipeName: recipe.title || recipe.placeholder
 })
 
@@ -203,25 +203,14 @@ class _AssetDestination extends React.Component {
     }
 
     defaultAssetId() {
-        const {assetRoots, recipeName} = this.props
-        const project = this.findProject()
-        let assetId
-        if (project?.defaultAssetFolder) {
-            assetId = `${project.defaultAssetFolder}/${recipeName}`
-        } else if (assetRoots && assetRoots.length) {
-            if (project) {
-                const projectDir = toSafeString(project?.name)
-                assetId = `${assetRoots[0]}/${projectDir}/${recipeName}`
-            } else {
-                assetId = `${assetRoots[0]}/${recipeName}`
-            }
-        }
-        return sanitizeEarthEngineAssetId(assetId)
-    }
-
-    findProject() {
-        const {projects, projectId} = this.props
-        return projects.find(({id}) => id === projectId)
+        const {folders, folderId, assetRoots, recipeName} = this.props
+        return sanitizeEarthEngineAssetId(proposedDestination({
+            folders,
+            folderId,
+            defaultField: 'defaultAssetFolder',
+            root: assetRoots?.[0],
+            recipeName
+        }))
     }
 
     hasTaskConflict(assetId) {

@@ -1,0 +1,4 @@
+/* An action can name a folder by its path, a single word with no space for a long line to break at. */
+.tooltip {
+    overflow-wrap: anywhere;
+}
