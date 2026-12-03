@@ -320,7 +320,9 @@ for (attempt in 1:2) {
 "
 
 echo "SEPAL_PROGRESS Installing GitHub R packages"
-R --no-echo -e "remotes::install_url(c($(rVector "${GITHUB_URLS[@]}")), repos='$CRAN_REPO/', build = FALSE)"
+# The CRAN step installed every dependency at its current version. Upgrading would also reinstall, from
+# source, each dependency whose install recorded a non-CRAN origin, as remotes can't tell its version.
+R --no-echo -e "remotes::install_url(c($(rVector "${GITHUB_URLS[@]}")), repos='$CRAN_REPO/', build = FALSE, upgrade = 'never')"
 
 echo "SEPAL_PROGRESS Installing R Torch runtime"
 R --no-echo -e "torch::install_torch(cuda_version = '12.8')"
