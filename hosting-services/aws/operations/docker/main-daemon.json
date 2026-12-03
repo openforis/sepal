@@ -3,7 +3,7 @@
   "builder": {
     "gc": {
       "enabled": true,
-      "defaultKeepStorage": "100GB"
+      "defaultKeepStorage": "200GB"
     }
   }
 }
