@@ -22,8 +22,7 @@ withCallingHandlers(
 
 # remotes records where it installed a package from. A sandbox installing this binary as another package's
 # dependency would then see a package of unknown version, not a CRAN one, and reinstall it from that source.
-remoteFields <- grep('^Remote', names(packageDescription(name, lib.loc = lib)), value = TRUE)
-remotes:::add_metadata(system.file(package = name, lib.loc = lib), setNames(vector('list', length(remoteFields)), remoteFields))
+remotes:::add_metadata(system.file(package = name, lib.loc = lib), list(RemoteType = NULL, RemoteUrl = NULL, RemoteSubdir = NULL))
 
 # check if library can be loaded, otherwise uninstall it and fail
 
