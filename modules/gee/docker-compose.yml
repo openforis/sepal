@@ -12,6 +12,7 @@ services:
           hard: 65536
     image: "${GEE_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/gee:${SEPAL_VERSION:-latest}}"
     container_name: gee
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     init: true
     environment:
       DEPLOY_ENVIRONMENT: "${DEPLOY_ENVIRONMENT}"

@@ -8,6 +8,7 @@ services:
       dockerfile: ./modules/recipe/Dockerfile
     image: "${RECIPE_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/recipe:${SEPAL_VERSION:-latest}}"
     container_name: recipe
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     init: true
     environment:
       DEPLOY_ENVIRONMENT: "${DEPLOY_ENVIRONMENT}"

@@ -7,11 +7,13 @@ import {getLogger} from '#sepal/log'
 
 import {deployEnvironment} from './config.js'
 import {getCurrentCommitHash} from './git.js'
+import {MAX_CONTAINER_MEMORY, memoryLimitOverride} from './memoryLimit.js'
 import executeCommand from './terminal.js'
 
 const log = getLogger('appsService')
 
 const getAppPath = appName => `/var/lib/sepal/app-launcher/apps/${appName}`
+const MEMORY_LIMITS_DIR = '/var/lib/sepal/app-launcher/memory-limits'
 const APPS_NETWORK_FILE = new URL('../config/apps-network.yml', import.meta.url).pathname
 
 const docker = new Docker()
@@ -87,8 +89,9 @@ const startContainer = async appName => {
     try {
         log.info(`Starting ${appName} container...`)
         const composeFilesArgs = await composeFiles(appPath)
+        const memoryLimitFile = await writeMemoryLimitOverride(appName, appPath, composeFilesArgs)
         await executeCommand('docker', [
-            'compose', ...composeFilesArgs, 'up', '-d'
+            'compose', ...composeFilesArgs, '--file', memoryLimitFile, 'up', '-d'
         ], {cwd: appPath})
         
         const containerRunning = await isContainerRunning(appName)
@@ -100,6 +103,16 @@ const startContainer = async appName => {
         log.error(`Failed to start container for ${appName}: ${error.message}`)
         throw error
     }
+}
+
+const writeMemoryLimitOverride = async (appName, appPath, composeFilesArgs) => {
+    const {stdout} = await executeCommand('docker', [
+        'compose', ...composeFilesArgs, 'config', '--format', 'json'
+    ], {cwd: appPath, showStdOut: false})
+    const file = path.join(MEMORY_LIMITS_DIR, `${appName}.json`)
+    await fs.mkdir(MEMORY_LIMITS_DIR, {recursive: true})
+    await fs.writeFile(file, JSON.stringify(memoryLimitOverride(JSON.parse(stdout), MAX_CONTAINER_MEMORY)))
+    return file
 }
 
 const isContainerRunning = async appName => {

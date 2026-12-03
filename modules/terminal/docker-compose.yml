@@ -12,6 +12,7 @@ services:
           hard: 65536
     image: "${TERMINAL_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/terminal:${SEPAL_VERSION:-latest}}"
     container_name: terminal
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     init: true
     volumes:
       - "${SEPAL_DATA_DIR}/user/home:/sepalUsers" # Users home directories with ssh keys

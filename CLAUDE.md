@@ -233,6 +233,13 @@ identically from unchanged sources: keep build numbers, commits and timestamps o
 `deploy-prepare-*.yml`, and `deploy-modules.yml` lists the main host's modules and every other image they run in
 `images`; `modules/ops/test/image-pinning.test.sh` checks these.
 
+No container may take more than half its host's memory, or 80% on the storage host, whose only workload is storage:
+the deploy writes `CONTAINER_MEMORY_LIMIT` to each host's env file and dev-env sets it the same way. Every compose
+service sets `mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}` itself (unset, as in image builds, it means no limit);
+app-launcher caps apps with a generated override, and task-manager sets its task containers' limit itself. Worker
+instances are exempt: the sandbox is their whole workload. `container_memory_test.py` checks the compose files and
+playbooks.
+
 `deploy.sh` first prepares every host at once (`deploy-prepare-*.yml`: packages, configuration, env files, image
 pulls), changing no running container, then recreates containers on every host at once (`deploy-run-*.yml`), and
 the gui last, on its own (`deploy-run-gui.yml`).

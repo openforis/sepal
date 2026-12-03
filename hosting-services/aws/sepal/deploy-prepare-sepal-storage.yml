@@ -192,12 +192,15 @@
         dest: "/etc/sepal/env.d/env-config"
         mode: "0600"
 
+    # Containers may take 80% of memory here, not half: storage is the host's only workload, and storage-redis
+    # stays within its own maxmemory
     - name: Creating env-current file
       copy:
         dest: "/etc/sepal/env.d/env-current"
         content: |
           SEPAL_VERSION={{ version }}
           SYSLOG_ADDRESS={{ syslog_address }}
+          CONTAINER_MEMORY_LIMIT={{ (ansible_memtotal_mb * 0.8) | int }}m
 
     - name: Resolve module image digests
       command: python3 {{ playbook_dir }}/images.py env {{ version }} {{ host_images | join(' ') }}

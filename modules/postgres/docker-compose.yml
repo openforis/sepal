@@ -8,6 +8,7 @@ services:
       dockerfile: ./modules/postgres/Dockerfile
     image: "${POSTGRES_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/postgres:${SEPAL_VERSION:-latest}}"
     container_name: postgres
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
@@ -43,6 +44,7 @@ services:
       dockerfile: ./modules/postgres/Dockerfile.pgadmin
     image: "${PGADMIN_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/pgadmin:${SEPAL_VERSION:-latest}}"
     container_name: pgadmin
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     user: root # the bind-mounted data directory is created root-owned
     environment:
       PGADMIN_CONFIG_SERVER_MODE: "False"

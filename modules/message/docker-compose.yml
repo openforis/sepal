@@ -8,6 +8,7 @@ services:
       dockerfile: ./modules/message/Dockerfile
     image: "${MESSAGE_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/message:${SEPAL_VERSION:-latest}}"
     container_name: message
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     init: true
     environment:
       DEPLOY_ENVIRONMENT: "${DEPLOY_ENVIRONMENT}"

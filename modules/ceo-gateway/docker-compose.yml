@@ -9,6 +9,7 @@ services:
           hard: 65536
     image: "${CEO_GATEWAY_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/ceo-gateway:${SEPAL_VERSION:-latest}}"
     container_name: ceo-gateway
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     init: true
     environment:
       DEPLOY_ENVIRONMENT: "${DEPLOY_ENVIRONMENT}"

@@ -12,6 +12,7 @@ services:
           hard: 65536
     image: "${RABBITMQ_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/rabbitmq:${SEPAL_VERSION:-latest}}"
     container_name: rabbitmq
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     ports:
       - "127.0.0.1:5672:5672"
       - "127.0.0.1:15672:15672"

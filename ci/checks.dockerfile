@@ -1,7 +1,7 @@
 # The test images of the ci/tests.yml suites that no module image holds, one target each
 FROM node:26-trixie AS base
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends gdal-bin parallel python3 python3-gdal shellcheck systemd zstd \
+    && apt-get install -y --no-install-recommends gdal-bin parallel python3 python3-gdal python3-yaml shellcheck systemd zstd \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 
@@ -19,6 +19,8 @@ CMD ["/usr/bin/python3", "-m", "unittest", "discover", "-s", "lib/python/shared"
 
 FROM base AS deploy-scripts
 COPY hosting-services hosting-services
+# For the compose files, which take the containers' memory limit from the deploy
+COPY modules modules
 CMD ["python3", "-m", "unittest", "discover", "-s", "hosting-services/aws/sepal/test", "-p", "*_test.py", "-v"]
 
 FROM base AS shell

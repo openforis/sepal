@@ -4,6 +4,8 @@
 !lib/
 !hosting-services/
 !modules/app-manager/
+!modules/docker-compose.logger.yml
+!modules/*/docker-compose.yml
 !modules/ops/script/
 !modules/ops/test/
 !modules/ops/config/jobs/

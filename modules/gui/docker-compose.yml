@@ -12,6 +12,7 @@ services:
           hard: 65536
     image: "${GUI_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/gui:${SEPAL_VERSION:-latest}}"
     container_name: gui
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     environment:
       DEPLOY_ENVIRONMENT: "${DEPLOY_ENVIRONMENT}"
       BASE_URL: "${SEPAL_ENDPOINT}/"

@@ -12,6 +12,7 @@ services:
           hard: 65536
     image: "${USER_FILES_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/user-files:${SEPAL_VERSION:-latest}}"
     container_name: user-files
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     init: true
     volumes:
       - type: bind

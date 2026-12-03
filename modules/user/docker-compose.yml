@@ -8,6 +8,7 @@ services:
       dockerfile: ./modules/user/Dockerfile
     image: "${USER_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/user:${SEPAL_VERSION:-latest}}"
     container_name: user
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     init: true
     environment:
       DEPLOY_ENVIRONMENT: "${DEPLOY_ENVIRONMENT}"
