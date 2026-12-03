@@ -77,12 +77,12 @@ export const retrievableBands = outputBandNames => {
 // the caller to name and refuse, never to drop - and a measure this vocabulary does not know is no band at all,
 // returned as unrecognized rather than read as another.
 export const sliceRequest = ({output, retrieveOptions}) => {
-    const {baseBands = [], bandTypes = [], segmentBands = []} = retrieveOptions
-    const unrecognized = bandTypes.filter(measure => !Object.hasOwn(MEASURE_SUFFIXES, measure))
-    const recognized = bandTypes.filter(measure => Object.hasOwn(MEASURE_SUFFIXES, measure))
+    const {baseBands, bandTypes, segmentBands} = retrieveOptions
+    const unrecognized = (bandTypes || []).filter(measure => !Object.hasOwn(MEASURE_SUFFIXES, measure))
+    const recognized = (bandTypes || []).filter(measure => Object.hasOwn(MEASURE_SUFFIXES, measure))
     const names = inOrderOf(output.bands.map(({name}) => name), [
-        ...baseBands.flatMap(name => recognized.map(measure => measureBand(name, measure))),
-        ...segmentBands
+        ...(baseBands || []).flatMap(name => recognized.map(measure => measureBand(name, measure))),
+        ...(segmentBands || [])
     ])
     return {names, unrecognized, retrieveOptions: {...retrieveOptions, bands: names}}
 }

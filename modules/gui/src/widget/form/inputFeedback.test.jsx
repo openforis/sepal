@@ -1,34 +1,38 @@
 import {act, useState} from 'react'
 import {createRoot} from 'react-dom/client'
+import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {EventShield} from '~/widget/eventShield'
+import {PortalContainer} from '~/widget/portal'
 
-// A form combo over a real form, told about its input through the form it is in. withForm composes with the Redux
-// connect HOC, which the form contract needs nothing from.
-vi.mock('~/connect', () => ({connect: () => Component => Component}))
-// A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
-    Tooltip: ({msg, disabled, children}) => msg && !disabled && typeof msg !== 'function'
-        ? <span data-tooltip={JSON.stringify([msg].flat())}>{children}</span>
-        : children
-}))
+import {FormCombo} from './combo'
+import {FormContext} from './context'
+import {hoveredTooltipLines} from './feedbackTooltip.test.fixtures'
+import {withForm} from './form'
+import {withInputFeedback} from './inputFeedback'
+import {FormField} from './property'
 
-const {FormCombo} = await import('./combo')
-const {FormContext} = await import('./context')
-const {withForm} = await import('./form')
-const {withInputFeedback} = await import('./inputFeedback')
-const {FormField} = await import('./property')
+// A form combo over a real form, told about its input through the form it is in.
+
+stubMessages(key => key)
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-let root, container, input
+let root, container, input, store, restoreStore
+
+beforeEach(() => vi.useFakeTimers())
 
 afterEach(() => {
     act(() => root?.unmount())
     root = null
     container?.remove()
+    restoreStore?.()
+    restoreStore = null
+    vi.useRealTimers()
 })
 
 describe('an input told about beyond its own constraints', () => {
@@ -112,19 +116,27 @@ const Host = withForm({fields: {measure: new FormField()}})(({inputs, form: plai
 const show = ({told = {}, blocked = () => false, label = 'Measure', tooltip} = {}) => {
     let form
     if (!root) {
-        initStore(createStore(state => state, {dimensions: {width: 1024, height: 768}}))
+        store = createStore(state => state, {dimensions: {width: 1024, height: 768}})
+        restoreStore = initStore(store)
         container = document.createElement('div')
         document.body.appendChild(container)
         root = createRoot(container)
     }
-    act(() => root.render(<Host told={told} blocked={blocked} label={label} tooltip={tooltip} onForm={next => form = next}/>))
+    act(() => root.render(
+        <Provider store={store}>
+            <EventShield>
+                <PortalContainer/>
+                <Host told={told} blocked={blocked} label={label} tooltip={tooltip} onForm={next => form = next}/>
+            </EventShield>
+        </Provider>
+    ))
     return () => form
 }
 
 // What the combo's label says: its errors, warnings or tooltip, as the tooltip of the icon marking them.
 const said = kind => {
-    const tooltip = container.querySelector(`[data-feedback="${kind}"]`)?.closest('[data-tooltip]')
-    return tooltip ? JSON.parse(tooltip.dataset.tooltip) : []
+    const icon = container.querySelector(`[data-feedback="${kind}"]`)
+    return icon ? hoveredTooltipLines(icon) : []
 }
 
 const offersRefresh = () => [...container.querySelectorAll('button')].some(button => button.textContent === 'Refresh')

@@ -1,16 +1,19 @@
 import {Observable} from 'rxjs'
-import {describe, expect, it, vi} from 'vitest'
+import {afterAll, describe, expect, it, vi} from 'vitest'
 
 import {IMAGE_OUTPUT, PIXEL_OBSERVATIONS} from '#sepal/recipe/output/readiness'
 import {PRIMARY_IMAGE} from '#sepal/recipe/type/ccdcSlice'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 import {addRecipeType} from '../../recipeTypeRegistry'
 import {pixelChartAvailability, pixelOperationsAvailability, retrieveAvailability, watchOperations} from './operationAvailability'
 import {PIXEL_SEGMENTS} from './sourceRequirements'
 
-addRecipeType({id: 'UNDECLARED', imageSource: true})
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
+
+afterAll(addRecipeType({id: 'UNDECLARED', imageSource: true}))
 // A type whose segment chart requires something of the source selected for one role.
-addRecipeType({
+afterAll(addRecipeType({
     id: 'CHARTED',
     imageSource: true,
     sourceRequirements: [{
@@ -20,10 +23,10 @@ addRecipeType({
         requirement: {capability: {capability: 'SEGMENTS'}},
         operations: [PIXEL_SEGMENTS]
     }]
-})
+}))
 
 // A CCDC Slice whose export requires something of the source it selects, and of a mask it has no edge for.
-addRecipeType({
+afterAll(addRecipeType({
     id: 'CCDC_SLICE',
     imageSource: true,
     sourceRequirements: [
@@ -42,7 +45,7 @@ addRecipeType({
             operations: [IMAGE_OUTPUT]
         }
     ]
-})
+}))
 
 describe('operations over a recipe whose type declares no requirements of its sources', () => {
     it('are available with nothing known of its sources, as before requirements were declared', () => {

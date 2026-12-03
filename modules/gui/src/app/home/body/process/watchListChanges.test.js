@@ -1,32 +1,35 @@
-import {Subject} from 'rxjs'
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {defer, EMPTY, Subject} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
-const loads = vi.hoisted(() => ({folders: 0, recipes: 0}))
+import * as recipes from './recipe'
+import {stubPanelFunctions} from './recipeSession/panelDependencies.test.fixtures'
+import {watchListChanges} from './watchListChanges'
 
-vi.mock('./recipe', async () => {
-    const {EMPTY, defer} = await import('rxjs')
-    return {
-        loadFolders$: () => defer(() => {
-            loads.folders++
-            return EMPTY
-        }),
-        loadRecipes$: () => defer(() => {
-            loads.recipes++
-            return EMPTY
-        })
-    }
+const loads = {folders: 0, recipes: 0}
+
+stubPanelFunctions(recipes, {
+    loadFolders$: () => defer(() => {
+        loads.folders++
+        return EMPTY
+    }),
+    loadRecipes$: () => defer(() => {
+        loads.recipes++
+        return EMPTY
+    })
 })
 
-const {watchListChanges} = await import('./watchListChanges')
+let downstream$
+
+afterEach(() => downstream$.complete())
 
 beforeEach(() => {
+    downstream$ = new Subject()
     loads.folders = 0
     loads.recipes = 0
 })
 
 describe('watchListChanges', () => {
     it('reloads only the lists a change names', () => {
-        const downstream$ = new Subject()
         watchListChanges(downstream$)
 
         downstream$.next({data: {changed: ['folders']}})
@@ -37,7 +40,6 @@ describe('watchListChanges', () => {
     })
 
     it('reloads both lists when a subscription comes up again after a reconnect', () => {
-        const downstream$ = new Subject()
         watchListChanges(downstream$)
 
         downstream$.next({ready: true})
@@ -50,7 +52,6 @@ describe('watchListChanges', () => {
     })
 
     it('stops reloading once unsubscribed', () => {
-        const downstream$ = new Subject()
         watchListChanges(downstream$).unsubscribe()
 
         downstream$.next({data: {changed: ['folders']}})

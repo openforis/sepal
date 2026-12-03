@@ -1,32 +1,30 @@
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterAll, afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
-import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {addRecipeType} from '~/app/home/body/process/recipeTypeRegistry'
 import {selectFrom} from '~/stateUtils'
+import {currentStore, initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+import {commitRecipe} from '../editing/derivedResult'
+import {readKey, readSourceRequirements} from '../requirements/sourceRequirements'
+import bandMath from './bandMath'
+import {hasUniqueOutputNames, outputNameOf} from './panels/outputBands/outputImages'
 
 // What a commit of Band Math's configuration derives with it (derivations.js), over a real store, judged by what its
 // configuration needs of itself.
 
-vi.mock('~/apiRegistry', async () => {
-    const {NEVER} = await import('rxjs')
-    return {default: {recipe: {save$: () => NEVER, load$: () => NEVER}}}
-})
-vi.mock('~/translate', () => ({msg: key => key}))
+stubMessages(key => key)
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
-const {default: bandMath} = await import('./bandMath')
-const {commitRecipe} = await import('../editing/derivedResult')
-const {readSourceRequirements, readKey} = await import('../requirements/sourceRequirements')
-const {hasUniqueOutputNames, outputNameOf} = await import('./panels/outputBands/outputImages')
-
-addRecipeType(bandMath())
+afterAll(addRecipeType(bandMath()))
 
 const ID = 'band-math-1'
 
-let store
+let store, previousStore
 
-afterEach(disposeInstalledSessions)
+beforeEach(() => previousStore = currentStore())
+afterEach(() => initStore(previousStore))
 
 describe('an input band a chain of calculations reads', () => {
     it('unselected leaves every expression, derived band and output name as it was, and selected again meets them all', () => {
@@ -345,7 +343,7 @@ function open({images, calculations, outputImages}, layers) {
         }
     }
     store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)
-    installStore(store)
+    initStore(store)
 }
 
 // A change committed as a panel's Apply commits it.

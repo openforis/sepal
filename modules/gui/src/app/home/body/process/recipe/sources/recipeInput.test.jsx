@@ -5,53 +5,57 @@ import {legacy_createStore as createStore} from 'redux'
 import {firstValueFrom, NEVER, of, Subject, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
+import {openRecipeById$} from '~/app/home/body/process/recipe'
+import {maskableImage} from '~/app/home/body/process/recipe/masking/panels/inputImage/recipeSection'
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import * as recipeBrowser from '~/app/home/body/process/recipeList/recipeBrowser'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {EventShield} from '~/widget/eventShield'
 import {Form} from '~/widget/form'
 import {withForm} from '~/widget/form/form'
+import {published$} from '~/widget/notificationPublisher'
 import {PortalContainer} from '~/widget/portal'
+
+import {RecipeInput} from './recipeInput'
 
 // A rendered selector over a real store, a real form and the real Combo. What is stubbed is the two remote
 // reads a selection triggers - the recipe read and the band read - so that whether a selection was acted on
 // is observable without a backend.
 
-const {bands$, load$, loadError, browsers} = vi.hoisted(() => ({bands$: vi.fn(), load$: vi.fn(), loadError: vi.fn(), browsers: []}))
-vi.mock('~/apiRegistry', () => ({default: {gee: {bands$}, recipe: {load$, save$: () => NEVER}}}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: loadError}}))
-vi.mock('~/translate', () => ({msg: key => key}))
-// The browser is its own component, with its own test; what it is handed and what it hands back is the
-// contract here.
-vi.mock('~/app/home/body/process/recipeList/recipeBrowser', () => ({
-    RecipeBrowser: props => {
-        browsers.push(props)
-        return <div data-browser/>
-    }
-}))
+const browsers = []
+stubPanelFunctions(recipeBrowser, {RecipeBrowser: props => {
+    browsers.push(props)
+    return <div data-browser/>
+}})
+
+const bands$ = vi.fn()
+const load$ = vi.fn()
+
+stubMessages(key => key)
+
+stubPanelApi(() => ({gee: {bands$}, recipe: {load$, save$: () => NEVER}}))
+
 // Eligibility as the production registrations state it: neither CCDC nor the table recipe is offered as an image.
 // What the segment declaration then says about CCDC is the real one.
-vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({
-    getRecipeType: type => ({id: type, type, imageSource: !['TABLE_ONLY', 'CCDC'].includes(type)}),
-    isImageSource: recipeType => recipeType.imageSource
-}))
-
-const {RecipeInput} = await import('./recipeInput')
-const {openRecipeById$} = await import('~/app/home/body/process/recipe')
-const {maskableImage} = await import(
-    '~/app/home/body/process/recipe/masking/panels/inputImage/recipeSection'
-)
+registerPanelRecipeTypes(() => [
+    {id: 'MOSAIC'},
+    {id: 'TABLE_ONLY', imageSource: false},
+    {id: 'CCDC', imageSource: false}
+])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-let root, container, store, loaded, loading, selected, form
+let root, container, store, loaded, loading, selected, form, notifications, notificationsSubscription
 
 beforeEach(() => {
     loaded = []
     loading = []
     selected = []
-    loadError.mockReset()
+    notifications = []
     browsers.length = 0
+    notificationsSubscription = published$.subscribe(notification => notifications.push(notification))
     bands$.mockReset().mockImplementation(() => of(['red', 'nir']))
     load$.mockReset().mockImplementation(recipeId => of(recipeOf(recipeId)))
 })
@@ -62,7 +66,7 @@ afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
-    vi.restoreAllMocks()
+    notificationsSubscription?.unsubscribe()
 })
 
 describe('the recipe an input belongs to', () => {
@@ -240,7 +244,7 @@ describe('opening the selected recipe', () => {
         load$.mockReturnValue(throwError(() => error))
         await act(async () => openButton().click())
 
-        expect(loadError).toHaveBeenCalledWith({message: 'widget.recipeInput.loadError', error})
+        expect(notifications).toContainEqual(expect.objectContaining({level: 'error', message: 'widget.recipeInput.loadError', error}))
         expect(processState().tabs).toEqual([{id: OWNER}])
         expect(processState().selectedTabId).toBe(OWNER)
         expect(selectedValue()).toBe(OTHER)

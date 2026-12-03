@@ -1,6 +1,8 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
 
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 
 const {getPreSetVisualizations, SENSOR_LABELS, SENSOR_PALETTE} = await import('./visualizations')
 

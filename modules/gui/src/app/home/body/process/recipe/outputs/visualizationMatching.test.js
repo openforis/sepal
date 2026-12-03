@@ -3,6 +3,7 @@ import {describe, expect, it} from 'vitest'
 import {
     findVisualization,
     reconciledSelection,
+    renderableBandNames,
     renderableVisualizations,
     selectionState,
     visualizationsWithAvailableBands,
@@ -140,6 +141,24 @@ describe('renderable visualizations', () => {
 
     it('offers nothing when nothing is established about any band', () => {
         expect(renderableVisualizations([{id: 'a', bands: ['ndvi']}], {ndvi: {}})).toEqual([])
+    })
+})
+
+// What a visualization editor opens on: the bands a style could be drawn over, in the order the layer lists them.
+describe('renderable band names', () => {
+    it('are the scalar bands in output order, excluding arrays and bands of unknown dimensionality', () => {
+        expect(renderableBandNames({
+            coefs: {dataType: {arrayDimensions: 2}},
+            value: {dataType: {arrayDimensions: 0}},
+            start: {dataType: {arrayDimensions: 1}},
+            unknown: {},
+            other: {dataType: {arrayDimensions: 0}}
+        })).toEqual(['value', 'other'])
+    })
+
+    it('are none when every band is array-valued or nothing is known', () => {
+        expect(renderableBandNames({coefs: {dataType: {arrayDimensions: 2}}})).toEqual([])
+        expect(renderableBandNames(undefined)).toEqual([])
     })
 })
 

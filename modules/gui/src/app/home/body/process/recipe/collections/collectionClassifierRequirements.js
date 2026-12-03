@@ -4,6 +4,7 @@ import {CLASSIFICATION_SOURCE} from '#sepal/recipe/source/collectionSources'
 import {msg} from '~/translate'
 
 import {classifiedOutputFallbackLabel} from '../classification/bands'
+import {feedbackMessage} from '../requirements/feedbackMessage'
 import {listed, sourcesFieldRequirement} from '../requirements/fieldRequirement'
 import {referenceFeedback} from '../requirements/referenceFeedback'
 import {periodLabel} from './dataSetPeriodRequirement'
@@ -77,7 +78,7 @@ export const classificationReferenceFeedback = sources => ({
     ...referenceFeedback({
         section: sources,
         roles: [CLASSIFICATION_SOURCE],
-        itemOf: () => ({id: `${sources.id}.classification`, path: CLASSIFICATION_PATH, label: msg(sources.label)})
+        itemOf: () => ({id: `${sources.id}.classification`, path: CLASSIFICATION_PATH, label: feedbackMessage(sources.label)})
     }),
     editor: {
         panel: sources.id,

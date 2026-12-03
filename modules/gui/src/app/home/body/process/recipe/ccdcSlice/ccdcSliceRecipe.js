@@ -5,7 +5,7 @@ import {PRIMARY_IMAGE} from '#sepal/recipe/type/ccdcSlice'
 import api from '~/apiRegistry'
 import {recipeActionBuilder} from '~/app/home/body/process/recipe'
 import {toT} from '~/app/home/body/process/recipe/ccdc/t'
-import {pyramidingPolicies} from '~/app/home/body/process/recipe/retrieve/recipeTaskSubmitter'
+import {pyramidingPolicies} from '~/app/home/body/process/recipe/retrieve/exportRequirements'
 import {normalize} from '~/app/home/map/visParams/visParams'
 import {selectFrom} from '~/stateUtils'
 

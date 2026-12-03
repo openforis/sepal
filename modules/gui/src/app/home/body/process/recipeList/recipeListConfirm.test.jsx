@@ -1,24 +1,22 @@
-import {act} from 'react'
-import {createRoot} from 'react-dom/client'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-const {crudItems} = vi.hoisted(() => ({crudItems: []}))
+import {guiRoot} from '~/guiRoot.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import * as crudItem from '~/widget/crudItem'
 
-vi.mock('~/connect', () => ({connect: () => Component => Component}))
-vi.mock('~/store', () => ({select: () => undefined}))
-vi.mock('~/translate', () => ({msg: (key, values) => values?.count === undefined ? key : `${values.count} ${key}`}))
-vi.mock('~/widget/listItem', () => ({ListItem: ({children}) => children}))
-vi.mock('~/widget/crudItem', () => ({
+import {registerPanelRecipeTypes, stubPanelFunctions} from '../recipeSession/panelDependencies.test.fixtures'
+import {RecipeListConfirm} from './recipeListConfirm'
+
+const crudItems = []
+
+stubMessages((key, values) => values?.count === undefined ? key : `${values.count} ${key}`)
+stubPanelFunctions(crudItem, {
     CrudItem: props => {
         crudItems.push(props)
         return null
     }
-}))
-vi.mock('../recipeTypeRegistry', () => ({
-    getRecipeType: type => ({labels: {name: `${type} recipe`}})
-}))
-
-import {RecipeListConfirm} from './recipeListConfirm'
+})
+registerPanelRecipeTypes(() => ['MOSAIC', 'CCDC'].map(id => ({id, labels: {name: `${id} recipe`}})))
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -39,14 +37,9 @@ const folderItem = folder => ({kind: 'folder', id: folder.id, folder})
 let mounted
 
 const mount = props => {
-    const container = document.createElement('div')
-    document.body.appendChild(container)
-    const root = createRoot(container)
-    act(() => root.render(<RecipeListConfirm folders={folders} recipes={recipes} {...props}/>))
-    mounted.push(() => {
-        act(() => root.unmount())
-        container.remove()
-    })
+    const root = guiRoot({process: {folders, recipes}})
+    root.render(<RecipeListConfirm {...props}/>)
+    mounted.push(root.dispose)
 }
 
 const itemFor = title => crudItems.find(props => props.title === title)
@@ -60,7 +53,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-    mounted.forEach(unmount => unmount())
+    mounted.reverse().forEach(unmount => unmount())
 })
 
 describe('RecipeListConfirm', () => {

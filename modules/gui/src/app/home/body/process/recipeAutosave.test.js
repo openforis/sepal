@@ -1,52 +1,44 @@
 import {legacy_createStore as createStore} from 'redux'
+import {of, Subject} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+
+import {actionBuilder} from '~/action-builder'
+
+import {hasUnsavedWork, openRecipeRevision, recipePath} from './recipe'
+import {draftAgreement} from './recipeSession/draftAgreement'
+import {recipePersistence} from './recipeSession/recipePersistence'
+import {recipeSessionOf} from './recipeSession/recipeSession'
+import {disposeInstalledSessions, installStore} from './recipeSession/recipeSession.test.fixtures'
 
 // Autosave and save evidence over the real store and action builder. Publishing a save state notifies the store's
 // listeners synchronously, re-entering the autosave, and the store copies what it publishes. Mocks that only record
 // actions keep identities and skip those nested notifications, so they cannot show either.
-const server = vi.hoisted(() => ({requests: [], stored: null}))
-
-vi.mock('~/apiRegistry', async () => {
-    const {of, Subject} = await import('rxjs')
-    return {default: {recipe: {
-        save$: request => {
-            const response = new Subject()
-            server.requests.push({request, response})
-            return response
-        },
-        load$: () => of(server.stored)
-    }}}
-})
-vi.mock('~/gzip', async () => {
-    const {of} = await import('rxjs')
-    return {gzip$: recipe => of(recipe)}
-})
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: vi.fn()}}))
-
-const {actionBuilder} = await import('~/action-builder')
-const {initStore} = await import('~/store')
-const {hasUnsavedWork, openRecipeRevision, recipePath} = await import('./recipe')
-const {draftAgreement} = await import('./recipeSession/draftAgreement')
-const {recipeSessionOf, startRecipeSession} = await import('./recipeSession/recipeSession')
+const server = {requests: [], stored: null}
+const persistence = recipePersistence({
+    load$: () => of(server.stored),
+    save$: request => {
+        const response = new Subject()
+        server.requests.push({request, response})
+        return response
+    }
+}, recipe => of(recipe))
+const reportProblem = vi.fn()
 
 const LOADED = {id: 'recipe-1', type: 'BAND_MATH', revision: 1, model: {bands: ['VV', 'VH', 'ratio']}}
 
 let store
 let loaded
-const stores = []
-
 beforeEach(() => {
     server.requests.length = 0
     server.stored = null
+    reportProblem.mockClear()
     loaded = LOADED
     store = storeListing(loaded)
     openRecipeRevision(loaded)
     actionBuilder('OPEN').set('process.tabs', [{id: loaded.id}]).dispatch()
 })
 
-afterEach(() => stores.splice(0).forEach(installed => recipeSessionOf(installed).dispose()))
+afterEach(disposeInstalledSessions)
 
 describe('an edit', () => {
     it('is saved once and settles, though publishing its save state re-enters the autosave', async () => {
@@ -269,10 +261,12 @@ describe('a recipe closed while it is saving', () => {
         close()
         editor.release()
 
-        server.requests[0].response.error({status: 400})
+        const refusal = {status: 400}
+        server.requests[0].response.error(refusal)
         await vi.waitFor(() => expect(saveState().status).toBe('FAILED'))
 
         expect(draft().model.bands).toEqual(['VV', 'VH'])
+        expect(reportProblem).toHaveBeenCalledExactlyOnceWith('FAILED', refusal)
     })
 
     it('keeps a draft whose save conflicts with storage', async () => {
@@ -282,10 +276,12 @@ describe('a recipe closed while it is saving', () => {
         editor.release()
         server.stored = {...loaded, model: {bands: ['HH']}, revision: 7}
 
-        server.requests[0].response.error({status: 503})
+        const error = {status: 503}
+        server.requests[0].response.error(error)
         await vi.waitFor(() => expect(saveState().status).toBe('CONFLICT'))
 
         expect(draft().model.bands).toEqual(['VV', 'VH'])
+        expect(reportProblem).toHaveBeenCalledExactlyOnceWith('CONFLICT', error)
     })
 })
 
@@ -392,10 +388,7 @@ const storeListing = recipe => {
         }
         return action.reduce ? action.reduce(state) : state
     }, {process: {loadedRecipes: {}, recipes: [{id: recipe.id, revision: recipe.revision}], tabs: []}})
-    initStore(created)
-    startRecipeSession(created)
-    stores.push(created)
-    return created
+    return installStore(created, persistence, reportProblem)
 }
 
 // A store installed already holding these records, listed and open, with its session, which starts from them.
@@ -404,10 +397,7 @@ const storeHolding = recipes => {
     const created = createStore((state, action) => action.reduce ? action.reduce(state) : state, {
         process: {loadedRecipes: recipes, recipes: ids.map(id => ({id, revision: 1})), tabs: ids.map(id => ({id})), saveStates: {}}
     })
-    initStore(created)
-    startRecipeSession(created)
-    stores.push(created)
-    return created
+    return installStore(created, persistence, reportProblem)
 }
 
 const edit = bands =>

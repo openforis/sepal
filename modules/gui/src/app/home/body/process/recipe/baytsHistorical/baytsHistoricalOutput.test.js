@@ -1,24 +1,14 @@
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterAll, beforeEach, describe, expect, it} from 'vitest'
+
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 // Masking and Stack over a BAYTS Historical through their real registrations, shared declarations, the common read and
-// the generic Retrieve submission. Only the task API and notifications are replaced.
+// the generic Retrieve submission. Only the sending of the built task is replaced.
 
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/app/home/body/process/recipe/retrieve/recipeOutputPath', () => ({getTaskInfo: () => ({})}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 
-const submitted = vi.hoisted(() => [])
-vi.mock('~/apiRegistry', () => ({
-    default: {
-        tasks: {
-            submit$: task => {
-                submitted.push(task)
-                return {subscribe: () => {}}
-            }
-        }
-    }
-}))
+const submitted = []
+const submitExport = task => submitted.push(task)
 
 const {readImageOutput} = await import('#sepal/recipe/output/readImageOutput')
 const {recipeType} = await import('#sepal/recipe/recipeTypeRegistry')
@@ -30,11 +20,11 @@ const {retrieveTask: maskingTask} = await import('../masking/maskingRecipe')
 const {retrieveTask: stackTask} = await import('../stack/stackRecipe')
 const {buildMapDependencyGraph} = await import('../outputs/mapDependencyGraph')
 const {readRecipeOutput} = await import('../outputs/recipeOutput')
-const {physicalRequest, submitRetrieve} = await import('../retrieve/retrieveOutput')
+const {submitRetrieve} = await import('../retrieve/recipeTaskSubmitter')
 
-addRecipeType(baytsHistorical())
-addRecipeType(masking())
-addRecipeType(stack())
+afterAll(addRecipeType(baytsHistorical()))
+afterAll(addRecipeType(masking()))
+afterAll(addRecipeType(stack()))
 
 beforeEach(() => {
     submitted.length = 0
@@ -120,10 +110,10 @@ const readOf = recipe => {
 const retrieve = (recipe, task, selection) => {
     const output = readOf(recipe)
     return submitRetrieve({
-        recipe,
-        output,
-        pending: false,
-        request: physicalRequest({output, retrieveOptions: {scale: 30, assetId: 'users/x/out', destination: 'GEE', ...selection}}),
-        task
+        read: () => ({recipe, output, pending: false}),
+        retrieveOptions: {scale: 30, assetId: 'users/x/out', destination: 'GEE', ...selection},
+        formatTitle: ({name}) => name,
+        task,
+        submitExport
     })
 }

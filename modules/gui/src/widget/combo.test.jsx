@@ -2,16 +2,17 @@ import {act, useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
-import {initStore} from '~/store'
+import {currentStore, initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import lookStyles from '~/style/look.module.css'
 
 // Which option a Combo's list highlights for the keyboard, through the real list, keybindings and options: after a
 // choice its picker removes - an Add popup, which stays open - the option that followed it; after anything else, as
 // before. Each key is pressed as the document receives it.
 
-vi.mock('~/translate', () => ({msg: key => key}))
+stubMessages(key => key)
 
 const {Combo} = await import('./combo')
 const {EventShield} = await import('./eventShield')
@@ -19,9 +20,10 @@ const {PortalContainer} = await import('./portal')
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-let root, container, store, chosen
+let root, container, store, chosen, previousStore
 
 beforeEach(() => {
+    previousStore = currentStore()
     store = createStore((state = {dimensions: {width: 1024, height: 768}}, action) => action.reduce ? action.reduce(state) : state)
     initStore(store)
     chosen = []
@@ -33,6 +35,7 @@ beforeEach(() => {
 afterEach(async () => {
     await act(async () => root.unmount())
     container.remove()
+    initStore(previousStore)
 })
 
 describe('a picker that stays open, removing what is chosen', () => {

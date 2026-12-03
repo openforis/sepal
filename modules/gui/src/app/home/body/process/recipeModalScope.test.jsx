@@ -3,15 +3,17 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {NEVER} from 'rxjs'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
 import {AssetDestinationBrowser} from '~/app/home/body/browse/assets/assetDestinationBrowser'
 import {RecipeInput} from '~/app/home/body/process/recipe/sources/recipeInput'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {LabelsLayerOptionsPanel} from '~/app/home/map/labelsLayerOptionsPanel'
+import * as ceo from '~/ceo'
 import {compose} from '~/compose'
 import {Enabled} from '~/enabled'
 import {select} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {collectActivatables} from '~/widget/activation/activation'
 import {ActivationContext} from '~/widget/activation/activationContext'
 import {activateIn} from '~/widget/activation/activator'
@@ -30,27 +32,21 @@ import {CeoLogin} from './recipe/classification/panels/trainingData/ceo/ceoLogin
 import {modalSubformPanel as radarSubform} from './recipe/mosaic/panels/radarMosaicOptions/modalSubformPanel'
 import {Recipe, recipeActivationPath} from './recipeContext'
 import {RecipeHome} from './recipeHome'
+import {FolderForm} from './recipeList/folderForm'
+import * as recipeList from './recipeList/recipeList'
+import {stubPanelApi, stubPanelFunctions} from './recipeSession/panelDependencies.test.fixtures'
 
 // Exercise the real recipe boundary, tab owner, activation and forms. Ordinary and previously unknown callers
 // have no scope prop/provider. The landing list is replaced by its real folder dialog, to isolate ownership
 // from listing and CRUD work; APIs and scrolling do not participate in that decision.
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/widget/tooltip', () => ({Tooltip: ({children}) => children}))
-vi.mock('~/apiRegistry', () => ({default: {recipe: {load$: () => NEVER, loadAll$: () => NEVER, save$: () => NEVER}}}))
-vi.mock('~/ceo', () => ({ceoLogin$: () => NEVER}))
-vi.mock('./recipeList/recipeList', async () => {
-    const {FolderForm} = await import('./recipeList/folderForm')
-    return {RecipeList: () => <FolderForm folder={{name: 'Shared folder'}} folderNames={[]} onApply={() => {}} onCancel={() => {}}/>}
-})
-vi.mock('~/widget/scrollable', async () => {
-    const {NEVER} = await import('rxjs')
-    const scrollable = {clientHeight: 0, mouseAway$: NEVER, centerElement: () => {}, scrollElement: () => {}}
-    return {
-        Scrollable: ({children}) => <div>{typeof children === 'function' ? children(scrollable) : children}</div>,
-        withScrollable: () => Component => function WithScrollableStub(props) {
-            return <Component {...props} scrollable={scrollable}/>
-        }
-    }
+stubMessages(key => key)
+
+stubPanelApi(() => ({recipe: {load$: () => NEVER, loadAll$: () => NEVER, save$: () => NEVER}}))
+
+stubPanelFunctions(ceo, {ceoLogin$: () => NEVER})
+
+stubPanelFunctions(recipeList, {
+    RecipeList: () => <FolderForm folder={{name: 'Shared folder'}} folderNames={[]} onApply={() => {}} onCancel={() => {}}/>
 })
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true

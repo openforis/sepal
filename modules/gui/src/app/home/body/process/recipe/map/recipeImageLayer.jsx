@@ -16,11 +16,9 @@ import {msg} from '~/translate'
 import {Notifications} from '~/widget/notifications'
 import {withTab} from '~/widget/tabs/tabContext'
 
-import {getRecipeImageLayer} from '../../recipeImageLayerRegistry'
-import {getRecipeType} from '../../recipeTypeRegistry'
 import {assetEvidenceOfState} from '../../sourceRuntime/assetEvidence'
 import {recordStalenessOfState} from '../../sourceRuntime/recordCurrency'
-import {withSourceRuntime} from '../../sourceRuntime/sourceRuntimeContext'
+import {withRecipeReads} from '../../sourceRuntime/sourceRuntimeContext'
 import {buildMapDependencyGraph} from '../outputs/mapDependencyGraph'
 import {OutputWatch} from '../outputs/outputWatch'
 import {pixelGeneration, samePixels} from '../outputs/pixelGeneration'
@@ -30,10 +28,7 @@ import {
     canPreview,
     displayTypes,
     INVALID,
-    layerProduct,
     NEEDS_EVIDENCE,
-    productArgs,
-    readRecipeOutput,
     READY,
     UNAVAILABLE
 } from '../outputs/recipeOutput'
@@ -52,10 +47,11 @@ import {requestGate} from '../requirements/sourceRequirements'
 // A selector runs on every dispatched action, not only on recipe edits, so the adapter caches the graph by the
 // identity of `loadedRecipes` and of the root recipe. Unrelated actions reuse it; any recipe edit produces new
 // objects and recomputes.
-const mapStateToProps = (state, {source: {id, sourceConfig: {recipeId}}, layerConfig, sourceRuntime}) => {
+const mapStateToProps = (state, {source: {id, sourceConfig: {recipeId}}, layerConfig, sourceRuntime, recipeOutput}) => {
     const recipe = selectFrom(state, ['process.loadedRecipes', recipeId])
     const loadedRecipes = selectFrom(state, 'process.loadedRecipes')
-    const product = recipe ? layerProduct(recipe, layerConfig) : null
+    const layerOutput = recipe ? recipeOutput.layer(recipe, layerConfig) : null
+    const product = layerOutput?.product
     const sourceGate = recipe
         ? requestGate({
             state,
@@ -69,6 +65,7 @@ const mapStateToProps = (state, {source: {id, sourceConfig: {recipeId}}, layerCo
     return {
         sourceId: id,
         recipe,
+        layerOutput,
         dependencyGraph: recipe
             ? buildMapDependencyGraph({recipe, loadedRecipes})
             : null,
@@ -125,7 +122,7 @@ class _RecipeImageLayer extends React.Component {
     }
 
     renderRecipeLayer() {
-        const {currentRecipe, recipe, source, layerConfig, map, boundsChanged$, dragging$, cursor$} = this.props
+        const {recipeRendererFor, currentRecipe, recipe, source, layerConfig, map, boundsChanged$, dragging$, cursor$} = this.props
         const imageOutput = this.imageOutput()
         const layer = this.maybeCreateLayer(imageOutput)
         const props = {
@@ -142,7 +139,7 @@ class _RecipeImageLayer extends React.Component {
         }
         return (
             <LayerSourceStatus status={this.sourceStatus(imageOutput)}>
-                {React.createElement(getRecipeImageLayer(recipe.type), props)}
+                {React.createElement(recipeRendererFor(recipe.type), props)}
             </LayerSourceStatus>
         )
     }
@@ -175,20 +172,20 @@ class _RecipeImageLayer extends React.Component {
 
     // An explicit refresh of the question this layer shows, shared with every other consumer of it.
     refresh() {
-        const {recipe, layerConfig, sourceRuntime} = this.props
+        const {recipe, layerOutput: {product}, sourceRuntime} = this.props
         this.setState({refreshing: true})
-        sourceRuntime.refreshOutput({recipeId: recipe.id, product: layerProduct(recipe, layerConfig)})
+        sourceRuntime.refreshOutput({recipeId: recipe.id, product})
             .catch(error => Notifications.error({message: msg('map.layerSource.refresh.failed'), error}))
             .finally(() => this.mounted && this.setState({refreshing: false}))
     }
 
     update() {
-        const {recipe, layerConfig} = this.props
+        const {recipe, layerOutput} = this.props
         if (!recipe) {
             this.watchProductOperation(null)
             return this.watch.stop()
         }
-        const product = layerProduct(recipe, layerConfig)
+        const {product} = layerOutput
         this.watch.update({recipeId: recipe.id, product})
         this.watchProductOperation(mapProductOperation(recipe, product))
         this.reconcileVisualization()
@@ -210,10 +207,10 @@ class _RecipeImageLayer extends React.Component {
     }
 
     imageOutput() {
-        const {recipe, layerConfig, dependencyGraph, recordStaleness, assetEvidence, sourceRuntime} = this.props
-        return readRecipeOutput({
+        const {recipe, recipeOutput, layerOutput: {product}, dependencyGraph, recordStaleness, assetEvidence, sourceRuntime} = this.props
+        return recipeOutput.read({
             recipe,
-            product: layerProduct(recipe, layerConfig),
+            product,
             graph: dependencyGraph,
             heldFor: key => sourceRuntime.heldFor(key),
             currency: recordStaleness,
@@ -250,12 +247,12 @@ class _RecipeImageLayer extends React.Component {
     }
 
     toAllVis({availableBands}) {
-        const {currentRecipe, recipe, sourceId} = this.props
+        const {currentRecipe, recipe, recipeOutput, sourceId} = this.props
         return layerVisualizations({
             currentRecipe,
             recipe,
             sourceId,
-            presets: getRecipeType(recipe.type)?.getPreSetVisualizations(recipe) || [],
+            presets: recipeOutput.presets(recipe),
             availableBands
         })
     }
@@ -336,10 +333,10 @@ class _RecipeImageLayer extends React.Component {
     }
 
     createLayer(imageOutput) {
-        const {recipe, layerConfig, map, boundsChanged$, dragging$, cursor$, tab: {busy}} = this.props
+        const {recipe, layerConfig, layerOutput: {previewArgs}, map, boundsChanged$, dragging$, cursor$, tab: {busy}} = this.props
         const previewRequest = {
             recipe: _.omit(recipe, ['ui', 'layers']),
-            ...productArgs(recipe, layerConfig),
+            ...previewArgs,
             visParams: layerConfig.visParams
         }
         // The graph already starts with the root, so it is the complete watched list. The preview depends on
@@ -373,13 +370,14 @@ class _RecipeImageLayer extends React.Component {
 export const RecipeImageLayer = compose(
     _RecipeImageLayer,
     connect(mapStateToProps),
-    withSourceRuntime(),
+    withRecipeReads(),
     withMapArea(),
     withTab(),
     withSubscriptions()
 )
 
 RecipeImageLayer.propTypes = {
+    recipeRendererFor: PropTypes.func.isRequired,
     layerConfig: PropTypes.object.isRequired,
     source: PropTypes.object.isRequired,
     boundsChanged$: PropTypes.any,

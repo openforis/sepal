@@ -15,12 +15,15 @@ Builds, cleanup and startup recovery share a lock in the Jenkins volume. Cleanup
 Git tag `maintenance/registry-cleanup` before checking for active image consumers. Updated `bin/deploy`
 creates a `deploying/<environment>/<UTC timestamp>/<build>/<nonce>` tag before deployment, rollout, provisioning
 or an explicit worker AMI build. Each side writes its marker before checking the other's. Failed Git
-reads or writes stop the operation. Marker age never permits deletion.
-Each consumer has its own nonce, even when starting at the same instant for the same build. Legacy
-markers without a nonce still block cleanup. `bin/deploy --wait` waits for the build's remote tag
-before acquiring protection; no image-consuming work starts before the marker handshake succeeds.
+reads or writes stop the operation. Each attempt owns its marker. Current launchers handle production
+confirmation and image waits before acquiring protection, then check the images again under protection
+when `--wait` was used. The ordinary deployment checks images once.
 
-Cleanup skips while any `deploying/` marker exists. When applying a valid plan it deletes unprotected
+Cleanup skips while any `deploying/` marker is less than 14 days old or has an unreadable timestamp.
+Dry runs list expired markers and show whether normal retention covers their builds. An eligible apply
+removes those exact remote refs, checking they still point to the objects it inspected. The same rule
+applies to legacy markers without a nonce. After expiry, a partially deployed build outside normal
+retention can lose its images. When applying a valid plan cleanup deletes unprotected
 manifests, stops the registry, runs garbage collection in its own `registry-gc` container, then removes
 that container and restarts the registry. It never uses `--delete-untagged`. Unprotected children are
 deleted before their parent index, so an interrupted deletion can be finished on the next run.
@@ -32,10 +35,13 @@ Cancellation restores the registry. A killed job is repaired at Jenkins startup 
 build or cleanup. Recovery confirms GC is gone and the registry answers `/v2/` before removing the
 cleanup marker. Recovery also runs for older hotfix build scripts.
 
-Deployments are still executed from the selected build's sources. The current checkout wraps the old
-script and owns protection until it succeeds and the remote deployment record is confirmed. Failed
-or interrupted runs leave their marker for manual review. Successful provisioning/AMI builds remove
-their marker without creating a deployment record. Run these operations through `bin/deploy`.
+Deployments run from the selected build's sources. For current launchers the guard records a successful
+test or production deployment and releases its marker in one atomic Git push. Public publishing follows
+that step. If publishing fails, retry the printed `bin/publish` command. After an ambiguous Git reply,
+the guard checks the exact deployment record and marker. Older pinned scripts still report deployment
+and publishing together. The outer launcher bounds their protected invocation to one day using GNU
+`timeout`. Failed or interrupted attempts leave their marker until expiry. Successful provisioning
+and worker AMI builds release theirs without recording a deployment. Use `bin/deploy` for these operations.
 
 ## Unchanged module images
 
@@ -58,6 +64,18 @@ Provisioning creates the shared security groups, then every instance, and a work
 once, then the EFS security group and mounts. Each step (`step`, `job`, `run` in `hosting-services/aws/sepal/common.sh`)
 runs its jobs with GNU parallel; a failed job lets the others end before the script stops. `bin/deploy --sequential` runs one
 job at a time instead, stopping at the first failure, for output that reads in order.
+
+## Build tests
+
+The regular `Sepal`, `Sepal-test` and `Sepal-hotfix` jobs run tests by default. Each job reuses passing
+results only for unchanged test and service images. A failed suite blocks image publishing.
+`SKIP_TESTS=true` explicitly bypasses the gate and leaves the job's passing record unchanged.
+
+Node and Vitest size their pools from the CPUs available to the test container, reserving one CPU when
+possible. On two-CPU hosts the GUI keeps two workers.
+
+The ops image seeds these job defaults at Jenkins startup. Redeploy it to update existing jobs, then
+check a regular `Sepal-test` build for the suite results and the passing gate before publishing.
 
 ## Build console and logs
 
@@ -92,16 +110,19 @@ its own disposable daemon: `bash ci/test/test-images.test.sh <jenkins-image>`.
 ## Rollout
 
 1. Review and deploy the ops image. Do not repeat the one-time registry reset.
-2. Update **every** checkout used for deployment and AMI builds. An older outer `bin/deploy` cannot
-   coordinate, even when the build it selects is newer.
+2. Before any apply, update **every** checkout used to launch deployments and AMI builds. Finish or
+   stop invocations started with the old outer launcher, including ones still waiting for confirmation
+   or images. The updated outer launcher can protect older pinned scripts. OS-upgrade preparation and
+   switch invoke deployment directly; keep destructive cleanup disabled during those workflows.
 3. Run `Sepal-cleanup` with `DRY_RUN` checked. Check the retained builds and proposed deletions in its
    artifact. Observe scheduled dry runs before enabling deletion.
 4. Only then clear `DRY_RUN` for a manual run. Missing deployment history or incomplete protected
    images still forces a dry run. Check retained images still pull and check disk usage afterwards.
    Scheduled runs stay dry until the job's seeded default is explicitly changed and ops redeployed.
 
-An old `deploying/` marker requires checking the corresponding operation before removing its exact
-remote tag. Cleanup never expires it. For a stale cleanup marker, run `Sepal-cleanup` in dry-run mode;
+To release a marker before expiry, verify the attempt has ended and the builds on the affected hosts
+are retained before removing its exact ref. Scheduled dry runs leave expired refs for the next apply.
+For a stale cleanup marker, run `Sepal-cleanup` in dry-run mode;
 its recovery restores the registry before clearing the marker. If recovery fails, leave the marker
 and inspect the job log. Never start the registry while GC is running.
 
@@ -125,17 +146,13 @@ A clean build (`build-and-push-images.sh <version> --clean`):
   `--no-cache` bypasses the BuildKit cache without emptying it.
 - Runs every test suite, whatever the job's test record holds. `SKIP_TESTS`, cleared for this job, still skips
   them. As in other builds, failed, cancelled and skipping builds leave the record unchanged.
-- Empties the R package caches. It stops r-proxy and r-proxy-redis, checks that their containers mount exactly
-  `/data/r-proxy/repo`, `/data/r-proxy/site-library` and `/data/r-proxy-redis`, deletes what those directories
-  hold (keeping the directories), then starts both and waits until they are healthy. A failure stops the build
-  before it pushes anything.
+- Restarts r-proxy and r-proxy-redis and waits until both are healthy. A failure stops the build before it
+  pushes anything. The R package cache and build queue persist, so the rebuilt sandbox installs available
+  compatible binaries and compiles packages on cache misses.
 
-A cancelled clean build can leave the caches partly emptied and r-proxy stopped. The next build restarts r-proxy
-before anything needs it, and the next clean build empties the caches again. Shared launcher recovery removes
-the owned `sepal-r-cache-reset` container first, including after a force-killed build and before an older hotfix
-branch runs. An unowned container with that name or a removal failure stops recovery and the build. This recovery
-requires the updated ops image; deploy it before running clean builds. Nothing restores the emptied caches:
-r-proxy rebuilds packages on demand, so the sandbox build after a reset takes longer.
+The next build restarts r-proxy if a cancellation interrupted its restart. Shared launcher recovery still removes
+an owned `sepal-r-cache-reset` container left by a legacy build before starting another build. An unowned container
+with that name or a removal failure blocks recovery.
 
 To activate it, once registry cleanup is accepted and the tests are fast and reliable enough:
 

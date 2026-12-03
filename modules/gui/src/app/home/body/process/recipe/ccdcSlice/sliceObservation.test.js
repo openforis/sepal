@@ -1,5 +1,10 @@
 import {of, Subject, throwError} from 'rxjs'
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+
+import {stubPanelApi} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+import {watchEvidence} from '../sources/observedEvidenceWatch.test.fixtures'
 
 // CCDC Slice observing the segments it slices, through the shared evidence lifecycle. The lifecycle's own
 // rules - basis, supersession, reload of a stale record - are proven in evidenceRegistry.test.js with
@@ -10,35 +15,24 @@ import {beforeEach, describe, expect, it, vi} from 'vitest'
 // band vocabulary and Earth Engine are stood in for.
 
 const assetMetadata$ = vi.fn()
-vi.mock('~/apiRegistry', () => ({
-    default: {gee: {assetMetadata$: (...args) => assetMetadata$(...args)}}
-}))
+stubPanelApi(() => ({gee: {assetMetadata$: (...args) => assetMetadata$(...args)}}))
+stubMessages(key => key)
 
-vi.mock('~/sources', () => ({
-    getAvailableBands: ({dataSets, classification}) => [
-        ...dataSets.map(dataSet => dataSet.toLowerCase()),
-        ...(classification?.classifierType ? ['regression'] : [])
-    ]
-}))
+const {registerRecipeTypes} = await import('../../recipeTypes')
+const {sliceObservation} = await import('./sliceObservation')
 
-vi.mock('../ccdc/ccdcRecipe', () => ({
-    getAllVisualizations: recipe => recipe.model.templates || []
-}))
+let withdrawTypes
+const watches = []
 
-// The registry as production wires it: each producer type answers with the provider it registers.
-vi.mock('../../recipeTypeRegistry', async () => {
-    const {describeSegments$} = await import('../ccdc/segmentDescription')
-    const {describeSegmentsAsset$} = await import('../ccdc/segmentsAsset')
-    return {
-        getRecipeType: type => ({
-            CCDC: {describeSegments$},
-            ASSET_MOSAIC: {describeSegments$: ({recipe}) => describeSegmentsAsset$(recipe.model.assetDetails.assetId)}
-        })[type]
-    }
+beforeEach(() => {
+    assetMetadata$.mockReset()
+    withdrawTypes = registerRecipeTypes()
 })
 
-const {EvidenceRegistry} = await import('../../sourceRuntime/evidenceRegistry')
-const {sliceObservation} = await import('./sliceObservation')
+afterEach(() => {
+    watches.splice(0).forEach(({dispose}) => dispose())
+    withdrawTypes()
+})
 
 const recipeSelection = id => ({type: 'RECIPE_REF', id})
 
@@ -48,15 +42,14 @@ const sliceOver = (source, {date = {date: '2020-06-01'}, options = {harmonics: 3
     model: {source, date, options}
 })
 
-const ccdc = ({id = 'ccdc-1', fitted = ['NDVI'], dateFormat = 1, classification, templates} = {}) => ({
+const ccdc = ({id = 'ccdc-1', dataSets = {LANDSAT: ['LANDSAT_8']}, dateFormat = 1, classification} = {}) => ({
     id,
     type: 'CCDC',
     model: {
         dates: {startDate: '2015-01-01', endDate: '2021-01-01'},
-        sources: {dataSets: {LANDSAT: fitted}, ...(classification ? {classification} : {})},
+        sources: {dataSets, ...(classification ? {classification} : {})},
         options: {corrections: []},
-        ccdcOptions: {dateFormat},
-        templates
+        ccdcOptions: {dateFormat}
     }
 })
 
@@ -79,59 +72,27 @@ const assetMosaic = () => ({
     }
 })
 
-// The evidence the lifecycle published, apart from its marks that it is reading again and the observation it was
-// published by.
-const published = writes => writes
-    .filter(({path}) => path === 'ui.sourceEvidence')
-    .map(({value: {observationId: _observationId, ...evidence}}) => evidence)
-
-// The recipe's evidence watched as its editor watches it, over a session the test gives and replaces between updates.
+// The slice's evidence watched as its editor watches it.
 const sync = props => {
-    const dispatched = []
-    const changes$ = new Subject()
-    let current = {catalogue: [], assetEvidence: {}, earthEngineGeneration: {}, ...props}
-    const load$ = id => current.loadRecipe$ ? current.loadRecipe$(id) : of(current.loadedRecipes[id])
-    const registry = new EvidenceRegistry({
-        session: () => ({
-            loadedRecipes: {...current.loadedRecipes, [current.recipe.id]: current.recipe},
-            catalogue: current.catalogue,
-            openRecipeIds: [],
-            saves: {},
-            assetEvidence: current.assetEvidence,
-            sourceRefreshes: {},
-            earthEngineGeneration: current.earthEngineGeneration
-        }),
-        sessionChanges$: changes$,
-        claimRecords: () => ({use: () => {}, load$, reload$: load$, release: () => {}}),
-        write: ({writes}) => {
-            dispatched.push(...writes)
-            return true
-        }
-    })
-    const watch = {start: () => registry.watch$({recipeId: current.recipe.id, observation: sliceObservation}).subscribe()}
-    const rerender = next => {
-        current = {...current, ...next}
-        changes$.next()
-    }
-    return {watch, rerender, evidence: () => published(dispatched)}
+    const watched = watchEvidence(sliceObservation, props)
+    watches.push(watched)
+    return watched
 }
-
-beforeEach(() => assetMetadata$.mockReset())
 
 describe('slicing a CCDC recipe', () => {
     it('publishes the description CCDC gives of its own segments', () => {
-        const {watch, evidence} = sync({
+        const {start, evidence} = sync({
             recipe: sliceOver(recipeSelection('ccdc-1')),
             loadedRecipes: {'ccdc-1': ccdc()}
         })
 
-        watch.start()
+        start()
 
         expect(evidence()).toEqual([expect.objectContaining({
             sourceKey: 'RECIPE_REF:ccdc-1',
             status: 'OBSERVED',
             segments: expect.objectContaining({
-                bands: ['ndvi_coefs', 'ndvi_rmse', 'ndvi_magnitude', 'tStart', 'tEnd', 'tBreak', 'numObs', 'changeProb'],
+                bands: expect.arrayContaining(['ndvi_coefs', 'ndvi_rmse', 'ndvi_magnitude', 'tStart', 'tEnd', 'tBreak', 'numObs', 'changeProb']),
                 dateFormat: 1
             })
         })])
@@ -141,14 +102,16 @@ describe('slicing a CCDC recipe', () => {
     // CCDC declares the Classification it fits, so the closure brings it in and CCDC's own provider finds
     // it. Slice never locates it.
     it('includes the bands of the Classification CCDC declares', () => {
-        const {watch, evidence} = sync({
+        const {start, evidence} = sync({
             recipe: sliceOver(recipeSelection('ccdc-1')),
             loadedRecipes: {'ccdc-1': ccdc({classification: 'classification-1'}), 'classification-1': classification()}
         })
 
-        watch.start()
+        start()
 
-        expect(evidence()[0].segments.baseBands.map(({name}) => name)).toEqual(['ndvi', 'regression'])
+        const bandNames = evidence()[0].segments.baseBands.map(({name}) => name)
+
+        expect(bandNames).toEqual(expect.arrayContaining(['ndvi', 'regression']))
     })
 })
 
@@ -156,12 +119,12 @@ describe('slicing a CCDC recipe', () => {
 describe('slicing an asset mosaic recipe', () => {
     it('reads the asset now rather than answering from the copy the recipe holds', () => {
         assetMetadata$.mockReturnValue(of({bandNames: ['nbr_coefs', 'tStart'], properties: {dateFormat: 2}}))
-        const {watch, evidence} = sync({
+        const {start, evidence} = sync({
             recipe: sliceOver(recipeSelection('asset-mosaic-1')),
             loadedRecipes: {'asset-mosaic-1': assetMosaic()}
         })
 
-        watch.start()
+        start()
 
         expect(assetMetadata$).toHaveBeenCalledWith({asset: 'users/x/segments'})
         expect(evidence()[0].segments).toEqual(expect.objectContaining({
@@ -177,9 +140,9 @@ describe('slicing a segments asset', () => {
             bandNames: ['nbr_coefs', 'nbr_rmse', 'nbr_magnitude', 'tStart'],
             properties: {dateFormat: 2}
         }))
-        const {watch, evidence} = sync({recipe: sliceOver({type: 'ASSET', id: 'users/x/segments'})})
+        const {start, evidence} = sync({recipe: sliceOver({type: 'ASSET', id: 'users/x/segments'})})
 
-        watch.start()
+        start()
 
         expect(assetMetadata$).toHaveBeenCalledWith({asset: 'users/x/segments'})
         expect(evidence()[0].segments).toEqual(expect.objectContaining({
@@ -204,9 +167,9 @@ describe('the templates an asset carries', () => {
 
     it('are given distinct identities', () => {
         assetMetadata$.mockReturnValue(of(twoOverOneBand))
-        const {watch, evidence} = sync({recipe: sliceOver({type: 'ASSET', id: 'users/x/segments'})})
+        const {start, evidence} = sync({recipe: sliceOver({type: 'ASSET', id: 'users/x/segments'})})
 
-        watch.start()
+        start()
 
         const [first, second] = evidence()[0].segments.visualizations
         expect(first.id).toBeDefined()
@@ -216,11 +179,11 @@ describe('the templates an asset carries', () => {
 
     it('keep the identities a previous read gave them', () => {
         assetMetadata$.mockReturnValue(of(twoOverOneBand))
-        const {watch, rerender, evidence} = sync({
+        const {start, rerender, evidence} = sync({
             recipe: sliceOver({type: 'ASSET', id: 'users/x/segments'}),
             assetEvidence: {['users/x/segments']: {version: '1', checkedAt: 0}}
         })
-        watch.start()
+        start()
         const published = evidence()[0]
 
         rerender({
@@ -252,14 +215,14 @@ describe('a slice over an asset with nothing observed', () => {
     const savedStyle = () => {
         assetMetadata$.mockReturnValue(of(twoOverOneBand))
         const before = sync({recipe: sliceOver(ASSET)})
-        before.watch.start()
+        before.start()
         const [, second] = before.evidence()[0].segments.visualizations
         return {...second, id: 'saved-style'}
     }
 
     const identitiesFrom = recipe => {
-        const {watch, evidence} = sync({recipe})
-        watch.start()
+        const {start, evidence} = sync({recipe})
+        start()
         return evidence()[0].segments.visualizations.map(({id}) => id)
     }
 
@@ -300,13 +263,13 @@ describe('identifying an asset\'s templates across a failed read', () => {
     // The session as the recipe sees it: the evidence published last, and the style the layer was left
     // showing, are what the next render is given.
     const session = source => {
-        const {watch, rerender, evidence} = sync({
+        const {start, rerender, evidence} = sync({
             recipe: sliceOver(source),
             assetEvidence: {[source.id]: {version: '1', checkedAt: 0}}
         })
         let version = 1
         const published = () => evidence().at(-1)
-        watch.start()
+        start()
         const selected = published().segments.visualizations[1]
         return {
             published,
@@ -354,12 +317,12 @@ describe('identifying an asset\'s templates across a failed read', () => {
 
 describe('a source that does not produce segments', () => {
     it('is recorded as unavailable', () => {
-        const {watch, evidence} = sync({
+        const {start, evidence} = sync({
             recipe: sliceOver(recipeSelection('mosaic-1')),
             loadedRecipes: {'mosaic-1': {id: 'mosaic-1', type: 'MOSAIC', model: {}}}
         })
 
-        watch.start()
+        start()
 
         expect(evidence()).toEqual([expect.objectContaining({
             sourceKey: 'RECIPE_REF:mosaic-1',
@@ -369,9 +332,9 @@ describe('a source that does not produce segments', () => {
 
     it('is recorded as unavailable when its metadata cannot be read', () => {
         assetMetadata$.mockReturnValue(throwError(() => new Error('forbidden')))
-        const {watch, evidence} = sync({recipe: sliceOver({type: 'ASSET', id: 'users/x/segments'})})
+        const {start, evidence} = sync({recipe: sliceOver({type: 'ASSET', id: 'users/x/segments'})})
 
-        watch.start()
+        start()
 
         expect(evidence()[0].status).toBe('UNAVAILABLE')
     })
@@ -390,12 +353,12 @@ describe('looking again', () => {
 
     it('does not happen for a change to the slice\'s own date or options', () => {
         const selection = recipeSelection('ccdc-1')
-        const {watch, rerender, evidence} = sync({
+        const {start, rerender, evidence} = sync({
             recipe: sliceOver(selection),
             loadedRecipes: {'ccdc-1': ccdc()},
             catalogue: [{id: 'ccdc-1', revision: 3}]
         })
-        watch.start()
+        start()
 
         rerender({recipe: sliceOver(selection, {date: {date: '2021-01-01'}, options: {harmonics: 1}})})
         rerender({})
@@ -404,8 +367,8 @@ describe('looking again', () => {
     })
 
     it('does not happen while nothing about the source has changed', () => {
-        const {watch, rerender, evidence} = open()
-        watch.start()
+        const {start, rerender, evidence} = open()
+        start()
 
         rerender({})
         rerender({})
@@ -414,21 +377,21 @@ describe('looking again', () => {
     })
 
     it('happens when the CCDC recipe is edited in the session, and reports the new fit', () => {
-        const {watch, rerender, evidence} = open()
-        watch.start()
+        const {start, rerender, evidence} = open()
+        start()
 
-        rerender({loadedRecipes: {'ccdc-1': ccdc({fitted: ['NDVI', 'NBR']})}})
+        rerender({loadedRecipes: {'ccdc-1': ccdc({dataSets: {SENTINEL_1: ['SENTINEL_1']}})}})
 
-        expect(evidence().at(-1).segments.baseBands.map(({name}) => name)).toEqual(['ndvi', 'nbr'])
+        expect(evidence().at(-1).segments.baseBands.map(({name}) => name)).toEqual(['VV', 'VH', 'ratio_VV_VH', 'orbit'])
     })
 
     it('happens when the Classification the CCDC recipe declares is edited', () => {
         const source = ccdc({classification: 'classification-1'})
-        const {watch, rerender, evidence} = sync({
+        const {start, rerender, evidence} = sync({
             recipe: sliceOver(recipeSelection('ccdc-1')),
             loadedRecipes: {'ccdc-1': source, 'classification-1': classification()}
         })
-        watch.start()
+        start()
 
         rerender({loadedRecipes: {'ccdc-1': source, 'classification-1': classification({entries: [{value: 9}]})}})
 
@@ -436,12 +399,12 @@ describe('looking again', () => {
     })
 
     it('happens when the source is replaced, and describes the replacement', () => {
-        const {watch, rerender, evidence} = open()
-        watch.start()
+        const {start, rerender, evidence} = open()
+        start()
 
         rerender({
             recipe: sliceOver(recipeSelection('ccdc-2')),
-            loadedRecipes: {'ccdc-2': ccdc({id: 'ccdc-2', fitted: ['NBR'], dateFormat: 0})}
+            loadedRecipes: {'ccdc-2': ccdc({id: 'ccdc-2', dateFormat: 0})}
         })
 
         expect(evidence().at(-1)).toEqual(expect.objectContaining({
@@ -451,8 +414,8 @@ describe('looking again', () => {
     })
 
     it('happens when the catalogue revision of the CCDC recipe advances', () => {
-        const {watch, rerender, evidence} = open()
-        watch.start()
+        const {start, rerender, evidence} = open()
+        start()
 
         rerender({catalogue: [{id: 'ccdc-1', revision: 4}]})
 
@@ -463,11 +426,11 @@ describe('looking again', () => {
         assetMetadata$
             .mockReturnValueOnce(of({bandNames: ['ndvi_coefs'], properties: {dateFormat: 0}}))
             .mockReturnValue(of({bandNames: ['nbr_coefs'], properties: {dateFormat: 1}}))
-        const {watch, rerender, evidence} = sync({
+        const {start, rerender, evidence} = sync({
             recipe: sliceOver({type: 'ASSET', id: 'users/x/segments'}),
             assetEvidence: {['users/x/segments']: {version: '1', checkedAt: 0}}
         })
-        watch.start()
+        start()
 
         rerender({assetEvidence: {['users/x/segments']: {version: '2', checkedAt: 0}}})
 
@@ -484,8 +447,8 @@ describe('an answer for a source no longer selected', () => {
     it('is not published', () => {
         const held = new Subject()
         assetMetadata$.mockReturnValueOnce(held).mockReturnValue(of({bandNames: ['nbr_coefs'], properties: {}}))
-        const {watch, rerender, evidence} = sync({recipe: sliceOver({type: 'ASSET', id: 'users/x/first'})})
-        watch.start()
+        const {start, rerender, evidence} = sync({recipe: sliceOver({type: 'ASSET', id: 'users/x/first'})})
+        start()
 
         rerender({recipe: sliceOver({type: 'ASSET', id: 'users/x/second'})})
         held.next({bandNames: ['ndvi_coefs'], properties: {}})

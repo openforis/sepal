@@ -7,7 +7,6 @@ import {createLegendFeatureLayerSource} from '~/app/home/map/legendFeatureLayerS
 import {createPaletteFeatureLayerSource} from '~/app/home/map/paletteFeatureLayerSource'
 import {createValuesFeatureLayerSource} from '~/app/home/map/valuesFeatureLayerSource'
 
-import {addImageLayerSource} from './imageLayerSourceRegistry'
 import {assetDisplayLabel} from './mapLayout/assetLabel'
 import {RecipeImageLayer} from './recipe/map/recipeImageLayer'
 import {RecipeImageLayerSource} from './recipe/map/recipeImageLayerSource'
@@ -28,8 +27,18 @@ const getAssetRecipeFeatureLayerSources = layerConfig => {
     return []
 }
 
-export const registerImageLayerSources = () => {
-    addImageLayerSource('Recipe', ({recipe, source, layerConfig = {}, map, boundsChanged$, dragging$, cursor$}) =>
+export const createImageLayerSourceResolver = recipeRendererFor => args => {
+    const {source} = args
+    if (!source) return {}
+    const {type} = source
+    if (!Object.hasOwn(sourceTypes, type)) {
+        throw Error(`Unsupported image layer source type: ${type}`)
+    }
+    return sourceTypes[type](args, recipeRendererFor)
+}
+
+const sourceTypes = {
+    Recipe: ({recipe, source, layerConfig = {}, map, boundsChanged$, dragging$, cursor$}, recipeRendererFor) =>
         recipe ? {
             description: source.sourceConfig.description,
             sourceComponent: (
@@ -40,6 +49,7 @@ export const registerImageLayerSources = () => {
             ),
             layerComponent: (
                 <RecipeImageLayer
+                    recipeRendererFor={recipeRendererFor}
                     currentRecipe={recipe}
                     source={source}
                     layerConfig={layerConfig}
@@ -50,10 +60,9 @@ export const registerImageLayerSources = () => {
                 />
             ),
             getFeatureLayerSources: () => getAssetRecipeFeatureLayerSources(layerConfig)
-        } : {}
-    )
+        } : {},
 
-    addImageLayerSource('Asset', ({source, layerConfig, map, boundsChanged$, dragging$, cursor$}) => ({
+    Asset: ({source, layerConfig, map, boundsChanged$, dragging$, cursor$}) => ({
         // Show the user-facing asset name; legacy sources without a label fall back to the basename via
         // metadata/asset, never the full EE asset id.
         description: assetDisplayLabel({
@@ -72,9 +81,9 @@ export const registerImageLayerSources = () => {
             />
         ),
         getFeatureLayerSources: () => getAssetRecipeFeatureLayerSources(layerConfig)
-    }))
+    }),
 
-    addImageLayerSource('Planet', ({source: {sourceConfig}, layerConfig, map}) => ({
+    Planet: ({source: {sourceConfig}, layerConfig, map}) => ({
         description: sourceConfig.description,
         layerComponent: (
             <PlanetImageLayer
@@ -83,12 +92,12 @@ export const registerImageLayerSources = () => {
                 description={sourceConfig.description}
                 map={map}/>
         )
-    }))
+    }),
 
-    addImageLayerSource('GoogleSatellite', ({map}) => ({
+    GoogleSatellite: ({map}) => ({
         description: 'Google high-res satellite imagery',
         layerComponent: (
             <GoogleSatelliteImageLayer map={map}/>
         )
-    }))
+    })
 }

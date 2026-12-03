@@ -1,8 +1,7 @@
-import {vi} from 'vitest'
-
 import {assetProcessing} from '#sepal/recipe/changeAlerts/processing'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
-vi.mock('~/translate', () => ({msg: id => id}))
+stubMessages(id => id)
 
 const {visualizationOptions} = await import('./visualizations')
 const {sourceKeyOf} = await import('../sources/sourceEvidence')

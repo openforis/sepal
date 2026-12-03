@@ -32,7 +32,7 @@ describe('watchListedRecipeFolders', () => {
     })
 })
 
-let stopWatch
+let stopWatch, restoreStore
 
 const givenOpen = recipe =>
     actionBuilder('OPEN').set(['process.loadedRecipes', recipe.id], recipe).dispatch()
@@ -43,11 +43,14 @@ const listArrives = recipes =>
 const loadedFolderId = id => select(['process.loadedRecipes', id, 'folderId'])
 
 beforeEach(() => {
-    initStore(createStore(
+    restoreStore = initStore(createStore(
         (state, action) => action.reduce ? action.reduce(state) : state,
         {process: {recipes: [], loadedRecipes: {}}}
     ))
     stopWatch = watchListedRecipeFolders()
 })
 
-afterEach(() => stopWatch())
+afterEach(() => {
+    stopWatch()
+    restoreStore()
+})

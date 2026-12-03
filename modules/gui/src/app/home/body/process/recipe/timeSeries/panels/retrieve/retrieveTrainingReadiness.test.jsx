@@ -7,15 +7,30 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
 import {Recipe, withRecipe} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, openStoredRecipe} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider, useSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import {compose} from '~/compose'
 import {select} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import * as user from '~/user'
 import {ActivationContext} from '~/widget/activation/activationContext'
 import {EventShield} from '~/widget/eventShield'
 import {PanelWizard} from '~/widget/panelWizard'
 import {PortalContainer, PortalContext} from '~/widget/portal'
+import * as toolbarButton from '~/widget/toolbar/toolbarButton'
+import * as tooltip from '~/widget/tooltip'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
+
+import classification from '../../../classification/classification'
+import opticalMosaic from '../../../opticalMosaic/opticalMosaic'
+import {withSourceProblems} from '../../../requirements/selectedSource'
+import {RetrieveButton} from '../../../retrieve/retrieveButton'
+import {useRetrieveDelivery} from '../../../retrieve/retrieveDelivery.test.fixtures'
+import * as workspaceDestination from '../../../retrieve/workspaceDestination'
+import timeSeries from '../../timeSeries'
+import {Retrieve} from './retrieve'
 
 // What Time Series Retrieve is held to, as the server holds the download (task/export/timeSeries.js): what the recipe's
 // image output requires - the Classification its Sources select trainable among it - whatever indicators are selected,
@@ -27,9 +42,10 @@ import {tooltipText} from '~/widget/tooltip.test.fixtures'
 // activation, Retrieve action, section marks, form, panel and submission are real; storage, Earth Engine, task
 // submission and the workspace destination's check are the substitutes.
 
-const {inputBands$, saveRecipe$} = vi.hoisted(() => ({inputBands$: vi.fn(), saveRecipe$: vi.fn()}))
-const fake = vi.hoisted(() => ({storage: null, submitted: [], folders: [], workspacePath: null}))
-vi.mock('~/apiRegistry', () => ({default: {
+const inputBands$ = vi.fn()
+const saveRecipe$ = vi.fn()
+const fake = {storage: null, folders: [], workspacePath: null}
+stubPanelApi(() => ({
     gee: {
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))}),
         bands$: ({asset}) => inputBands$(asset)
@@ -45,27 +61,20 @@ vi.mock('~/apiRegistry', () => ({default: {
             fake.folders.push(folder)
             return of([folder])
         }
-    },
-    tasks: {
-        submit$: task => {
-            fake.submitted.push(task)
-            return of(task)
-        }
     }
-}}))
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/user', () => ({isGoogleAccount: () => false}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/widget/tooltip', () => ({Tooltip: ({children}) => children}))
-// A toolbar button is pressed by its icon; it says whether what it opens is open.
-vi.mock('~/widget/toolbar/toolbarButton', () => ({
-    ToolbarButton: ({icon, disabled, selected, onClick}) =>
-        <button data-icon={icon} aria-pressed={Boolean(selected)} disabled={disabled} onClick={onClick}/>
 }))
+const delivery = useRetrieveDelivery()
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
+stubPanelFunctions(user, {isGoogleAccount: () => false})
+stubPanelFunctions(tooltip, {Tooltip: ({children}) => children})
+// A toolbar button is pressed by its icon; it says whether what it opens is open.
+stubPanelFunctions(toolbarButton, {
+    ToolbarButton: ({icon, disabled, selected, onClick}) =>
+        <button type='button' data-icon={icon} aria-pressed={Boolean(selected)} disabled={disabled} onClick={onClick}/>
+})
 // The workspace destination checks the user's files: it names a folder, reports that its check has settled, and is
 // handed its input to name another.
-vi.mock('~/app/home/body/process/recipe/retrieve/workspaceDestination', () => ({
+stubPanelFunctions(workspaceDestination, {
     WorkspaceDestination: ({workspacePathInput, onValidityCheckChange}) => {
         fake.workspacePath = workspacePathInput
         useEffect(() => {
@@ -74,20 +83,8 @@ vi.mock('~/app/home/body/process/recipe/retrieve/workspaceDestination', () => ({
         }, [])
         return null
     }
-}))
-
-const {recipeStorage} = await import('~/app/home/body/process/recipeSession/recipeStorage.test.fixtures')
-const {addRecipeType} = await import('../../../../recipeTypeRegistry')
-const {default: timeSeries} = await import('../../timeSeries')
-const {default: classification} = await import('../../../classification/classification')
-const {default: opticalMosaic} = await import('../../../opticalMosaic/opticalMosaic')
-const {RetrieveButton} = await import('../../../retrieve/retrieveButton')
-const {withSourceProblems} = await import('../../../requirements/selectedSource')
-const {Retrieve} = await import('./retrieve')
-
-addRecipeType(timeSeries())
-addRecipeType(classification())
-addRecipeType(opticalMosaic())
+})
+registerPanelRecipeTypes(() => [timeSeries(), classification(), opticalMosaic()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -96,7 +93,6 @@ let root, store
 beforeEach(() => {
     inputBands$.mockReset().mockReturnValue(of(INPUT_BANDS))
     saveRecipe$.mockReset().mockImplementation(request => fake.storage.save$(request))
-    fake.submitted = []
     fake.folders = []
     fake.workspacePath = null
     watched.length = 0
@@ -128,7 +124,7 @@ describe('an open Time Series Retrieve whose Classification loses its points', (
         await act(async () => retrieveButton().click())
         await settled()
         expect(panelOpen()).toBe(false)
-        expect(fake.submitted).toEqual([])
+        expect(delivery.tasks).toEqual([])
     })
 
     it('is offered again once they are restored, without opening, and opens on what was last submitted, not on what was edited since', async () => {
@@ -144,7 +140,7 @@ describe('an open Time Series Retrieve whose Classification loses its points', (
         await apply()
 
         expect(indicators()).toEqual([[NATIVE, CLASSIFIED]])
-        expect(fake.submitted[0].params.image).toMatchObject({destination: 'SEPAL', workspacePath: 'downloads/series', scale: 30})
+        expect(delivery.tasks[0].params.image).toMatchObject({destination: 'SEPAL', workspacePath: 'downloads/series', scale: 30})
     })
 
     it.each([['one it computes', CLASSIFIED_INDICATOR], ['one of the scenes', NATIVE_INDICATOR]])('submits nothing of %s, leaving the destination remembered, where they are removed in the event submitting it', async (_case, selected) => {
@@ -160,7 +156,7 @@ describe('an open Time Series Retrieve whose Classification loses its points', (
         })
         await settled()
 
-        expect(fake.submitted).toEqual([])
+        expect(delivery.tasks).toEqual([])
         expect(fake.folders).toEqual([])
         expect(panelOpen()).toBe(false)
     })
@@ -194,7 +190,7 @@ describe('an open Time Series Retrieve whose Classification imagery is not yet k
         expect(applyEnabled()).toBe(false)
         expect(shown()).toContain('process.retrieve.form.bands.checking')
         await apply()
-        expect(fake.submitted).toEqual([])
+        expect(delivery.tasks).toEqual([])
         expect(panelOpen()).toBe(true)
 
         await act(async () => observed.next(INPUT_BANDS))
@@ -212,7 +208,7 @@ describe('an open Time Series Retrieve whose Classification imagery is not yet k
         expect(panelOpen()).toBe(true)
         await apply()
 
-        expect(fake.submitted).toEqual([])
+        expect(delivery.tasks).toEqual([])
         expect(panelOpen()).toBe(true)
         expect(shown()).toContain('process.retrieve.source.unavailable')
         expect(shown()).toContain('process.retrieve.assets.retry')
@@ -235,14 +231,14 @@ describe('an open Time Series Retrieve submitted from the keyboard while its Cla
 
         expect(panelOpen()).toBe(true)
         expect(savedSettings()).toMatchObject({workspacePath: 'downloads/series'})
-        expect(fake.submitted).toEqual([])
+        expect(delivery.tasks).toEqual([])
         expect(fake.folders).toEqual([])
 
         await act(async () => observed.next(INPUT_BANDS))
         await settled()
         await act(async () => requestSubmit())
         await settled()
-        expect(fake.submitted.map(({params}) => params.image.workspacePath)).toEqual(['downloads/unsubmitted'])
+        expect(delivery.tasks.map(({params}) => params.image.workspacePath)).toEqual(['downloads/unsubmitted'])
         expect(savedSettings()).toMatchObject({workspacePath: 'downloads/unsubmitted'})
     })
 })
@@ -261,7 +257,7 @@ describe('an open Time Series Retrieve over a Classification edited in its own t
         expect(panelOpen()).toBe(true)
         expect(applyEnabled()).toBe(false)
         await apply()
-        expect(fake.submitted).toEqual([])
+        expect(delivery.tasks).toEqual([])
         expect(panelOpen()).toBe(true)
 
         await act(async () => {
@@ -300,7 +296,7 @@ describe('an open Time Series Retrieve its own form leaves incomplete', () => {
         await act(async () => fake.workspacePath.set('downloads/other'))
         await settled()
         await apply()
-        expect(fake.submitted.map(({params}) => params.image.workspacePath)).toEqual(['downloads/other'])
+        expect(delivery.tasks.map(({params}) => params.image.workspacePath)).toEqual(['downloads/other'])
     })
 })
 
@@ -320,7 +316,7 @@ describe('Time Series Retrieve of an indicator no longer offered when the form i
         })
         await settled()
 
-        expect(fake.submitted).toEqual([])
+        expect(delivery.tasks).toEqual([])
         expect(panelOpen()).toBe(true)
         expect(applyEnabled()).toBe(false)
     })
@@ -337,7 +333,7 @@ describe('Time Series Retrieve of an indicator no longer offered when the form i
             requestSubmit()
         })
         await settled()
-        expect(fake.submitted).toEqual([])
+        expect(delivery.tasks).toEqual([])
         expect(panelOpen()).toBe(true)
 
         await apply()
@@ -577,10 +573,10 @@ const requestSubmit = () => formOf().requestSubmit
     ? formOf().requestSubmit()
     : formOf().dispatchEvent(new Event('submit', {cancelable: true}))
 
-const indicators = () => fake.submitted.map(({params}) => [].concat(params.image.indicators))
+const indicators = () => delivery.tasks.map(({params}) => [].concat(params.image.indicators))
 
 // The indicators submitted, as they were sent.
-const submittedIndicators = () => fake.submitted.map(({params}) => params.image.indicators)
+const submittedIndicators = () => delivery.tasks.map(({params}) => params.image.indicators)
 
 // The retrieval settings the recipe keeps: those last submitted.
 const savedSettings = () => select(['process.loadedRecipes', ID, 'ui.retrieve'])

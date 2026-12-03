@@ -1,36 +1,27 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
 
 import {buildRecipeDependencyGraph} from '#sepal/recipe/source/dependencyGraph'
 
-// The synchronous read, over graphs the real builder produces and the real shared declarations: Optical Mosaic
-// describes from its model, Masking preserves its primary input, CCDC observes what it can be asked for, and a
-// Sampling Design produces no image. Only the GUI registry is replaced, by the entries each type registers: map
-// products and band presentation.
-//
-// Statuses, authorities and codes are literals, so a production rename cannot pass unnoticed.
+import {mapProducts} from '../ccdc/bands'
+import {recipeContent} from './recipeContent'
+import {canPreview, compatibleBasis, displayTypes, layerProduct, outputLoading, productArgs, readRecipeOutput} from './recipeOutput'
 
-vi.mock('~/translate', () => ({msg: key => key}))
-
-vi.mock('../../recipeTypeRegistry', async () => {
-    const {bandPresentation: ccdcPresentation, mapProducts: ccdcProducts} = await import('../ccdc/bands')
-    return {getRecipeType: type => ({
-        MOSAIC: {
-            bandPresentation: () => ({
-                blue: {dataType: {precision: 'int', min: -10000, max: 10000}, tooltip: 'Blue'}
-            })
-        },
-        CCDC: {mapProducts: ccdcProducts, bandPresentation: ccdcPresentation}
-    })[type]}
-})
-
-const {canPreview, compatibleBasis, displayTypes, layerProduct, productArgs, readRecipeOutput} = await import('./recipeOutput')
-const {recipeContent} = await import('./recipeContent')
+const types = {
+    MOSAIC: {
+        bandPresentation: () => ({blue: {dataType: {precision: 'int', min: -10000, max: 10000}, tooltip: 'Blue'}})
+    },
+    CCDC: {
+        mapProducts,
+        bandPresentation: () => ({count: {dataType: {precision: 'int'}}})
+    }
+}
+const recipeTypeOf = type => types[type]
 
 describe('an answer from the session alone', () => {
     it('describes an optical mosaic from its model, with physical bands and display precision kept apart', () => {
         const recipe = mosaic()
 
-        const read = readRecipeOutput({recipe, product: OUTPUT, graph: graphOf([recipe])})
+        const read = readRecipeOutput({recipeTypeOf, recipe, product: OUTPUT, graph: graphOf([recipe])})
 
         expect(read).toMatchObject({status: 'READY', authority: 'DESCRIBED', acquisition: null})
         expect(read.bands).toContainEqual(expect.objectContaining({name: 'blue', dataType: {arrayDimensions: 0}}))
@@ -47,7 +38,7 @@ describe('an answer from the session alone', () => {
     it('describes masking over an optical mosaic the session holds, with nothing retained', () => {
         const recipe = masking({primary: 'mosaic-1'})
 
-        const read = readRecipeOutput({recipe, product: OUTPUT, graph: graphOf([recipe, mosaic()])})
+        const read = readRecipeOutput({recipeTypeOf, recipe, product: OUTPUT, graph: graphOf([recipe, mosaic()])})
 
         expect(read).toMatchObject({status: 'READY', authority: 'DESCRIBED', acquisition: null})
         expect(read.bands.map(({name}) => name)).toContain('blue')
@@ -57,7 +48,7 @@ describe('an answer from the session alone', () => {
         const recipe = masking({primary: 'mosaic-1', mask: 'unloaded'})
         const graph = graphOf([recipe, mosaic()])
 
-        const read = readRecipeOutput({recipe, product: OUTPUT, graph})
+        const read = readRecipeOutput({recipeTypeOf, recipe, product: OUTPUT, graph})
 
         expect(read).toMatchObject({status: 'READY', dependencyValidity: null, acquisition: {kind: 'DESCRIBE'}})
         expect(canPreview(read)).toBe(false)
@@ -66,7 +57,7 @@ describe('an answer from the session alone', () => {
     it('needs evidence for a dependency it reads that the session does not hold, which is not a deletion', () => {
         const recipe = masking({primary: 'unloaded'})
 
-        const read = readRecipeOutput({recipe, product: OUTPUT, graph: graphOf([recipe])})
+        const read = readRecipeOutput({recipeTypeOf, recipe, product: OUTPUT, graph: graphOf([recipe])})
 
         expect(read).toMatchObject({status: 'NEEDS_EVIDENCE', bands: [], acquisition: {kind: 'DESCRIBE'}})
         expect(read.error).toBeNull()
@@ -75,7 +66,7 @@ describe('an answer from the session alone', () => {
     it('needs evidence for an output only observation describes', () => {
         const recipe = masking({primary: 'ccdc-1'})
 
-        const read = readRecipeOutput({recipe, product: OUTPUT, graph: graphOf([recipe, ccdc()])})
+        const read = readRecipeOutput({recipeTypeOf, recipe, product: OUTPUT, graph: graphOf([recipe, ccdc()])})
 
         expect(read).toMatchObject({status: 'NEEDS_EVIDENCE', acquisition: {kind: 'DESCRIBE'}})
     })
@@ -87,7 +78,7 @@ describe('a recipe with no image output', () => {
     it('is invalid, and cannot be previewed', () => {
         const recipe = design()
 
-        const read = readRecipeOutput({recipe, product: OUTPUT, graph: graphOf([recipe])})
+        const read = readRecipeOutput({recipeTypeOf, recipe, product: OUTPUT, graph: graphOf([recipe])})
 
         expect(read).toMatchObject({status: 'INVALID', authority: null, bands: [], acquisition: null})
         expect(read.diagnostics).toEqual([{code: 'NON_IMAGE_OUTPUT', path: [], recipePath: ['design-1']}])
@@ -97,7 +88,7 @@ describe('a recipe with no image output', () => {
     it('makes a wrapper over it invalid, located at the recipe that has none', () => {
         const recipe = masking({primary: 'design-1'})
 
-        const read = readRecipeOutput({recipe, product: OUTPUT, graph: graphOf([recipe, design()])})
+        const read = readRecipeOutput({recipeTypeOf, recipe, product: OUTPUT, graph: graphOf([recipe, design()])})
 
         expect(read.status).toBe('INVALID')
         expect(read.diagnostics).toEqual([{code: 'NON_IMAGE_OUTPUT', path: [], recipePath: ['masked-1', 'design-1']}])
@@ -106,7 +97,7 @@ describe('a recipe with no image output', () => {
     it('makes a wrapper over it invalid at once, acquiring nothing for a dependency not held', () => {
         const recipe = masking({primary: 'design-1', mask: 'unloaded'})
 
-        const read = readRecipeOutput({recipe, product: OUTPUT, graph: graphOf([recipe, design()])})
+        const read = readRecipeOutput({recipeTypeOf, recipe, product: OUTPUT, graph: graphOf([recipe, design()])})
 
         expect(read).toMatchObject({status: 'INVALID', acquisition: null})
     })
@@ -114,9 +105,9 @@ describe('a recipe with no image output', () => {
 
 describe('a map product', () => {
     it('is named from the layer config, and an unknown value is no product at all', () => {
-        expect(layerProduct(ccdc(), {visualizationType: 'COUNT'})).toEqual({name: 'COUNT'})
-        expect(layerProduct(ccdc(), {visualizationType: 'SEGMENTS'})).toBeNull()
-        expect(layerProduct(design(), {visualizationType: 'anything'})).toEqual({name: 'IMAGE_OUTPUT'})
+        expect(layerProduct(ccdc(), {visualizationType: 'COUNT'}, recipeTypeOf)).toEqual({name: 'COUNT'})
+        expect(layerProduct(ccdc(), {visualizationType: 'SEGMENTS'}, recipeTypeOf)).toBeNull()
+        expect(layerProduct(design(), {visualizationType: 'anything'}, recipeTypeOf)).toEqual({name: 'IMAGE_OUTPUT'})
     })
 
     // A layer whose form has not yet written its defaults shows the same product it will show once it has, and
@@ -124,14 +115,14 @@ describe('a map product', () => {
     it('is the type\'s default where the layer config names none, and is sent as such', () => {
         const unwritten = {visParams: {bands: ['count']}}
 
-        expect(layerProduct(ccdc(), unwritten)).toEqual({name: 'COUNT'})
-        expect(productArgs(ccdc(), unwritten)).toEqual({visualizationType: 'COUNT'})
+        expect(layerProduct(ccdc(), unwritten, recipeTypeOf)).toEqual({name: 'COUNT'})
+        expect(productArgs(ccdc(), unwritten, recipeTypeOf)).toEqual({visualizationType: 'COUNT'})
     })
 
     it('refuses an unknown product rather than answering another', () => {
         const recipe = ccdc()
 
-        const read = readRecipeOutput({recipe, product: null, graph: graphOf([recipe])})
+        const read = readRecipeOutput({recipeTypeOf, recipe, product: null, graph: graphOf([recipe])})
 
         expect(read).toMatchObject({status: 'INVALID', bands: [], diagnostics: [{code: 'UNKNOWN_PRODUCT'}]})
     })
@@ -139,7 +130,7 @@ describe('a map product', () => {
     it('is described from its declaration, as the product it is, with its presentation', () => {
         const recipe = ccdc()
 
-        const read = readRecipeOutput({recipe, product: COUNT, graph: graphOf([recipe])})
+        const read = readRecipeOutput({recipeTypeOf, recipe, product: COUNT, graph: graphOf([recipe])})
 
         expect(read).toMatchObject({status: 'READY', authority: 'DESCRIBED', bands: [{name: 'count', dataType: {arrayDimensions: 0}}]})
         expect(read.description.output.product).toEqual({name: 'COUNT'})
@@ -149,7 +140,7 @@ describe('a map product', () => {
     it('needs only its dependencies completed when one is not held, never the canonical output described', () => {
         const recipe = ccdc({aoi: {type: 'RECIPE', id: 'aoi-1'}})
 
-        const read = readRecipeOutput({recipe, product: COUNT, graph: graphOf([recipe])})
+        const read = readRecipeOutput({recipeTypeOf, recipe, product: COUNT, graph: graphOf([recipe])})
 
         expect(read).toMatchObject({
             status: 'READY',
@@ -163,7 +154,7 @@ describe('a map product', () => {
     it('refuses parameters it does not take', () => {
         const recipe = ccdc()
 
-        const read = readRecipeOutput({recipe, product: {name: 'COUNT', parameters: {year: 2020}}, graph: graphOf([recipe])})
+        const read = readRecipeOutput({recipeTypeOf, recipe, product: {name: 'COUNT', parameters: {year: 2020}}, graph: graphOf([recipe])})
 
         expect(read).toMatchObject({status: 'INVALID', authority: null, bands: [], acquisition: null})
         expect(read.diagnostics).toEqual([expect.objectContaining({code: 'INVALID_PRODUCT_PARAMETERS'})])
@@ -172,7 +163,7 @@ describe('a map product', () => {
     it('refuses a product the type does not declare', () => {
         const recipe = ccdc()
 
-        const read = readRecipeOutput({recipe, product: {name: 'SEGMENTS'}, graph: graphOf([recipe])})
+        const read = readRecipeOutput({recipeTypeOf, recipe, product: {name: 'SEGMENTS'}, graph: graphOf([recipe])})
 
         expect(read).toMatchObject({status: 'INVALID', authority: null, bands: []})
         expect(read.diagnostics).toEqual([expect.objectContaining({code: 'UNDECLARED_PRODUCT', product: 'SEGMENTS'})])
@@ -183,7 +174,7 @@ describe('a map product', () => {
         const failure = new Error('recipe not found')
         const unreadable = {status: 'UNAVAILABLE', error: failure, dependencyValidity: {status: 'UNAVAILABLE', diagnostics: []}}
 
-        const read = readRecipeOutput({recipe, product: COUNT, graph: graphOf([recipe]), heldFor: () => unreadable})
+        const read = readRecipeOutput({recipeTypeOf, recipe, product: COUNT, graph: graphOf([recipe]), heldFor: () => unreadable})
 
         expect(read).toMatchObject({status: 'READY', bands: [{name: 'count'}], error: failure})
         expect(read.dependencyValidity.status).toBe('UNAVAILABLE')
@@ -206,7 +197,7 @@ describe('a retained description', () => {
         }
         const terminal = {status: 'READY', description, diagnostics: [], error: null, dependencyValidity: SOUND, readiness: RUNNABLE}
 
-        const read = readRecipeOutput({recipe, product: OUTPUT, graph, heldFor: () => terminal})
+        const read = readRecipeOutput({recipeTypeOf, recipe, product: OUTPUT, graph, heldFor: () => terminal})
 
         expect(read).toMatchObject({status: 'READY', bands: description.output.bands, dependencyValidity: SOUND})
         expect(canPreview(read)).toBe(true)
@@ -218,7 +209,7 @@ describe('a retained description', () => {
         const failedClosure = {status: 'UNAVAILABLE', description: null, diagnostics: [], error: failure,
             dependencyValidity: {status: 'UNAVAILABLE', diagnostics: [{code: 'MISSING_SOURCE'}]}}
 
-        const read = readRecipeOutput({recipe, product: OUTPUT, graph, heldFor: () => failedClosure})
+        const read = readRecipeOutput({recipeTypeOf, recipe, product: OUTPUT, graph, heldFor: () => failedClosure})
 
         expect(read).toMatchObject({status: 'UNAVAILABLE', bands: [], error: failure})
         expect(read.dependencyValidity.status).toBe('UNAVAILABLE')
@@ -230,7 +221,7 @@ describe('a retained description', () => {
         const failedObservation = {status: 'UNAVAILABLE', description: null, diagnostics: [], error: failure,
             dependencyValidity: SOUND}
 
-        const read = readRecipeOutput({recipe, product: OUTPUT, graph: graphOf([recipe, ccdc()]), heldFor: () => failedObservation})
+        const read = readRecipeOutput({recipeTypeOf, recipe, product: OUTPUT, graph: graphOf([recipe, ccdc()]), heldFor: () => failedObservation})
 
         expect(read).toMatchObject({status: 'UNAVAILABLE', dependencyValidity: SOUND})
         expect(canPreview(read)).toBe(false)
@@ -241,7 +232,7 @@ describe('a retained description', () => {
         const nonImage = {status: 'INVALID', description: null, error: null, dependencyValidity: SOUND,
             diagnostics: [{code: 'NON_IMAGE_OUTPUT', path: [], recipePath: ['masked-1', 'unloaded']}]}
 
-        const read = readRecipeOutput({recipe, product: OUTPUT, graph: graphOf([recipe]), heldFor: () => nonImage})
+        const read = readRecipeOutput({recipeTypeOf, recipe, product: OUTPUT, graph: graphOf([recipe]), heldFor: () => nonImage})
 
         expect(read).toMatchObject({status: 'INVALID', authority: null, bands: [], dependencyValidity: SOUND})
         expect(read.diagnostics).toEqual(nonImage.diagnostics)
@@ -251,7 +242,7 @@ describe('a retained description', () => {
         const {recipe, graph} = unloadedMask()
         const asked = []
 
-        readRecipeOutput({recipe, product: OUTPUT, graph, heldFor: key => (asked.push(key), null)})
+        readRecipeOutput({recipeTypeOf, recipe, product: OUTPUT, graph, heldFor: key => (asked.push(key), null)})
 
         expect(asked).toEqual([{
             kind: 'DESCRIBE',
@@ -274,6 +265,56 @@ describe('whether a retained terminal is about the records held now', () => {
         const edited = {...mosaic(), model: {...mosaic().model, compositeOptions: {corrections: ['SR'], compose: 'MEDOID'}}}
 
         expect(compatibleBasis(basis, graphOf([recipe, edited]))).toBe(false)
+    })
+})
+
+describe('owned type metadata', () => {
+    it.each(['session', 'retained'])('uses the current catalog for a %s description of the same records', source => {
+        const recipe = source === 'session' ? mosaic() : masking({primary: 'unloaded'})
+        const graph = graphOf([recipe])
+        const terminal = {
+            status: 'READY',
+            description: {
+                executionReference: {type: 'RECIPE_REF', id: recipe.id},
+                output: {kind: 'IMAGE', bands: [{name: 'blue', dataType: {arrayDimensions: 0}}]},
+                evidence: []
+            },
+            dependencyValidity: SOUND,
+            readiness: RUNNABLE
+        }
+        const heldFor = () => source === 'retained' ? terminal : null
+        const first = {bandPresentation: () => ({blue: {label: 'First', dataType: {precision: 'int'}}})}
+        const second = {bandPresentation: () => ({blue: {label: 'Second', dataType: {precision: 'float'}}})}
+
+        const a = readRecipeOutput({recipe, product: OUTPUT, graph, heldFor, recipeTypeOf: () => first})
+        const b = readRecipeOutput({recipe, product: OUTPUT, graph, heldFor, recipeTypeOf: () => second})
+        const again = readRecipeOutput({recipe, product: OUTPUT, graph, heldFor, recipeTypeOf: () => first})
+
+        expect(a.presentation.blue).toEqual({label: 'First', display: {precision: 'int'}})
+        expect(b.presentation.blue).toEqual({label: 'Second', display: {precision: 'float'}})
+        expect(again.presentation.blue).toEqual(a.presentation.blue)
+        expect([a, b, again].map(read => read.status)).toEqual(['READY', 'READY', 'READY'])
+        expect(b.bands).toEqual(a.bands)
+    })
+
+    it('does not reuse another catalog\'s pending projection, including when the runtime holds its dependencies', () => {
+        const recipe = ccdc({aoi: {type: 'RECIPE', id: 'aoi-1'}})
+        const graph = graphOf([recipe])
+        const pending = {mapProducts: {project: () => null}}
+        const ready = {mapProducts: {project: record => record.model}, bandPresentation: () => ({count: {label: 'Count'}})}
+        const terminal = {status: 'COMPLETE', dependencyValidity: SOUND}
+
+        const before = readRecipeOutput({recipe, product: COUNT, graph, recipeTypeOf: () => pending})
+        const after = readRecipeOutput({recipe, product: COUNT, graph, heldFor: () => terminal, recipeTypeOf: () => ready})
+        const again = readRecipeOutput({recipe, product: COUNT, graph, recipeTypeOf: () => pending})
+
+        expect(before.status).toBe('NEEDS_EVIDENCE')
+        expect(after).toMatchObject({status: 'READY', presentation: {count: {label: 'Count'}}, dependencyValidity: SOUND})
+        expect(again.status).toBe('NEEDS_EVIDENCE')
+        expect(outputLoading({recipeId: recipe.id, catalogue: {[recipe.id]: recipe}, product: COUNT, recipeTypeOf: () => ready}))
+            .toMatchObject({acquisition: {kind: 'DEPENDENCIES'}})
+        expect(outputLoading({recipeId: recipe.id, catalogue: {[recipe.id]: recipe}, product: COUNT, recipeTypeOf: () => pending}))
+            .toBeNull()
     })
 })
 

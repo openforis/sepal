@@ -1,93 +1,211 @@
-import {NEVER, of, throwError} from 'rxjs'
-import {describe, expect, it, vi} from 'vitest'
+// What a user sees and what is sent when logging in, over the real form, store, user module and reCAPTCHA widget.
+// Only the user service and Google's reCAPTCHA script answer from here.
 
-// Retrying a login must not keep showing the previous attempt's error while reCAPTCHA is still answering. The
-// assertion is on the invalid-credentials flag, which is what the password field renders from. `compose` is
-// mocked to the identity so the exported component is the class; nothing renders.
+import {act, createElement} from 'react'
+import {createRoot} from 'react-dom/client'
+import {Provider} from 'react-redux'
+import {legacy_createStore as createStore} from 'redux'
+import {of, throwError} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-const state = vi.hoisted(() => ({invalidCredentials: false, loginArgs: [], login$: null, notifiedErrors: []}))
+import {typeInto} from '~/accountsInteraction.test.fixtures'
+import {stubPanelApi} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
+import {useEnglishCatalog} from '~/scopedCatalog.test.fixtures'
+import {initStore, select} from '~/store'
+import {msg} from '~/translate'
+import {EventShield} from '~/widget/eventShield'
+import {published$} from '~/widget/notificationPublisher'
+import {PortalContainer} from '~/widget/portal'
+import {Recaptcha} from '~/widget/recaptcha'
 
-vi.mock('~/compose', () => ({
-    compose: Component => Component,
-    composeHoC: () => Component => Component
+import {Login} from './login'
+
+useEnglishCatalog()
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+
+const LANGUAGE_KEY = 'sepal:language'
+const CREDENTIALS = {username: 'someone', password: 'correct-horse'}
+const TOKEN = 'a-token'
+
+let login$, loginCalls
+
+stubPanelApi(() => ({
+    user: {
+        login$: credentials => {
+            loginCalls.push(credentials)
+            return login$()
+        }
+    }
 }))
 
-vi.mock('~/translate', () => ({msg: key => key}))
+let root, container, restoreStore, storedLanguage, subscription, notifications, recaptchaAnswer, script, appendChild
 
-vi.mock('~/widget/notifications', () => ({Notifications: {error: notification => state.notifiedErrors.push(notification)}}))
-
-// The panel builds its field descriptors at module load.
-vi.mock('~/widget/form', () => {
-    class Field {
-        notBlank() { return this }
-    }
-    return {Form: {Field, Input: 'input'}}
+beforeEach(() => {
+    storedLanguage = localStorage.getItem(LANGUAGE_KEY)
+    localStorage.setItem(LANGUAGE_KEY, 'en')
+    vi.stubGlobal('gtag', () => {})
+    loginCalls = []
+    login$ = () => of(null)
+    notifications = []
+    subscription = published$.subscribe(notification => notifications.push(notification))
 })
 
-vi.mock('~/user', () => ({
-    credentialsPosted: () => {},
-    invalidCredentials: () => state.invalidCredentials,
-    resetInvalidCredentials: () => state.invalidCredentials = false,
-    login$: (...args) => {
-        state.loginArgs.push(args)
-        return state.login$
-    }
-}))
-
-const {Login} = await import('./login')
-
-const CREDENTIALS = {username: 'someone', password: 'correct-horse'}
-
-const submitLogin = ({invalidCredentials = false, recaptcha$ = () => NEVER, login$ = NEVER}) => {
-    state.invalidCredentials = invalidCredentials
-    state.loginArgs = []
-    state.login$ = login$
-    state.notifiedErrors = []
-    const stream = Object.assign(
-        (_name, stream$, next, error) => stream$ && stream$.subscribe({next, error}),
-        {}
-    )
-    const instance = new Login({
-        form: {values: () => CREDENTIALS, isInvalid: () => false},
-        stream: (...args) => args.length > 1 ? stream(...args) : {active: false},
-        recaptcha: {recaptcha$}
-    })
-    instance.submit()
-    return state
-}
+afterEach(() => {
+    act(() => root.unmount())
+    container.remove()
+    restoreStore()
+    subscription.unsubscribe()
+    appendChild.mockRestore()
+    vi.unstubAllGlobals()
+    storedLanguage === null ? localStorage.removeItem(LANGUAGE_KEY) : localStorage.setItem(LANGUAGE_KEY, storedLanguage)
+})
 
 describe('starting another login attempt', () => {
-    it('clears the previous attempt error before reCAPTCHA has answered', () => {
-        expect(submitLogin({invalidCredentials: true}).invalidCredentials).toBe(false)
+    beforeEach(() => {
+        login$ = () => of(null)
     })
 
-    it('waits for reCAPTCHA before posting the credentials', () => {
-        expect(submitLogin({invalidCredentials: true}).loginArgs).toEqual([])
+    it('clears the previous attempt error before reCAPTCHA has answered', async () => {
+        await render()
+        await submit()
+        await answerRecaptcha()
+        expect(passwordError()).not.toBeNull()
+
+        await pressLogin()
+
+        expect(passwordError()).toBeNull()
     })
 
-    it('posts the credentials once reCAPTCHA answers', () => {
-        const {loginArgs} = submitLogin({invalidCredentials: true, recaptcha$: () => of('a-token')})
+    it('waits for reCAPTCHA before posting the credentials', async () => {
+        await render()
+        await submit()
+        await answerRecaptcha()
+        loginCalls = []
 
-        expect(loginArgs).toEqual([[CREDENTIALS, 'a-token']])
+        await pressLogin()
+
+        expect(loginCalls).toEqual([])
+    })
+
+    it('posts the credentials once reCAPTCHA answers', async () => {
+        await render()
+        await submit()
+
+        await answerRecaptcha()
+
+        expect(loginCalls).toEqual([{...CREDENTIALS, recaptchaToken: TOKEN}])
+    })
+})
+
+describe('a successful login', () => {
+    it('records the user as logged on', async () => {
+        const user = {username: CREDENTIALS.username}
+        login$ = () => of(user)
+        await render()
+        await submit()
+
+        await answerRecaptcha()
+
+        expect(select('user.currentUser')).toEqual(user)
+        expect(select('user.loggedOn')).toBe(true)
     })
 })
 
 describe('a failed login', () => {
-    it('tells a throttled user to wait, once however often they retry', () => {
-        const {notifiedErrors} = submitLogin({
-            recaptcha$: () => of('a-token'),
-            login$: throwError(() => ({status: 429}))
-        })
+    it('tells a throttled user to wait, once however often they retry', async () => {
+        login$ = () => throwError(() => ({status: 429}))
+        await render()
+        await submit()
+        await answerRecaptcha()
 
-        expect(notifiedErrors).toEqual([{message: 'landing.login.throttled', group: true}])
+        await pressLogin()
+        await answerRecaptcha()
+
+        const [first, second] = notifications
+        expect(notifications).toHaveLength(2)
+        expect(first).toEqual(expect.objectContaining({level: 'error', message: msg('landing.login.throttled')}))
+        expect(second.group).toBe(first.group)
+        expect(first.group).not.toBe(first.id)
     })
 
-    it('reports any other failure as an authentication error', () => {
-        const {notifiedErrors} = submitLogin({
-            recaptcha$: () => of('a-token'),
-            login$: throwError(() => ({status: 500}))
-        })
+    it('reports any other failure as an authentication error, every time', async () => {
+        login$ = () => throwError(() => ({status: 500}))
+        await render()
+        await submit()
 
-        expect(notifiedErrors).toEqual([{message: 'landing.login.error'}])
+        await answerRecaptcha()
+
+        const [error] = notifications
+        expect(notifications).toHaveLength(1)
+        expect(error).toEqual(expect.objectContaining({level: 'error', message: msg('landing.login.error')}))
+        expect(error.group).toBe(error.id)
+    })
+
+    it('shows an unsuccessful login as invalid credentials', async () => {
+        login$ = () => of(null)
+        await render()
+        await submit()
+
+        await answerRecaptcha()
+
+        expect(passwordError()).not.toBeNull()
     })
 })
+
+// reCAPTCHA answers through the page's grecaptcha, which loads when its script does; the script is told it did.
+const render = async () => {
+    const answers = []
+    recaptchaAnswer = () => answers.splice(0).forEach(resolve => resolve(TOKEN))
+    const initialState = {
+        dimensions: {width: 1280, height: 800},
+        user: {login: {}}
+    }
+    const store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)
+    restoreStore = initStore(store)
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    // The reCAPTCHA script is taken, not loaded: it is told that it loaded once the test has put grecaptcha in place.
+    const attach = document.body.appendChild.bind(document.body)
+    appendChild = vi.spyOn(document.body, 'appendChild').mockImplementation(node => {
+        if (node.tagName === 'SCRIPT') {
+            script = node
+            return node
+        }
+        return attach(node)
+    })
+    act(() => root.render(
+        createElement(Provider, {store},
+            createElement(EventShield, null,
+                createElement(PortalContainer),
+                createElement(Recaptcha, {siteKey: 'site-key'},
+                    createElement(Login, {onSignUp: vi.fn(), onForgotPassword: vi.fn()})
+                )
+            )
+        )
+    ))
+    vi.stubGlobal('grecaptcha', {
+        enterprise: {
+            ready: callback => callback(),
+            execute: () => new Promise(resolve => answers.push(resolve))
+        }
+    })
+    await act(async () => script.dispatchEvent(new Event('load')))
+}
+
+const submit = async () => {
+    await act(async () => {
+        typeInto(inputNamed('username'), CREDENTIALS.username)
+        typeInto(inputNamed('password'), CREDENTIALS.password)
+    })
+    await pressLogin()
+}
+
+const pressLogin = () => act(async () => container.querySelector('button[type=submit]').click())
+
+const answerRecaptcha = () => act(async () => recaptchaAnswer())
+
+const inputNamed = name => container.querySelector(`input[name=${name}]`)
+
+const passwordError = () => container.querySelector('[data-feedback="error"]')

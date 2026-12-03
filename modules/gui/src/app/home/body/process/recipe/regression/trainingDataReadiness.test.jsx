@@ -2,12 +2,39 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {Subject} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {asapScheduler, NEVER, observeOn, of, Subject} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
+import {PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
+import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as previewModule from '~/app/home/map/layer/earthEngineImageLayer'
+import {MapAreaContext} from '~/app/home/map/mapAreaContext'
+import * as mapAreaLayout from '~/app/home/map/mapAreaLayout'
+import * as events from '~/eventPublisher'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {EventShield} from '~/widget/eventShield'
+import {Notifications} from '~/widget/notifications'
+import {PortalContainer, PortalContext} from '~/widget/portal'
+import {TabContext} from '~/widget/tabs/tabContext'
+import {Toolbar} from '~/widget/toolbar/toolbar'
 import toolbarButtonStyles from '~/widget/toolbar/toolbarButton.module.css'
+import {tooltipText} from '~/widget/tooltip.test.fixtures'
+import {stubTooltipTexts} from '~/widget/tooltipTexts.test.fixtures'
+
+import {RecipeImageLayer} from '../map/recipeImageLayer'
+import remapping from '../remapping/remapping'
+import {retrieveAvailability} from '../requirements/operationAvailability'
+import {SectionButton, withSectionMarks} from '../requirements/sectionButton'
+import {sourceProblemsOfState} from '../requirements/selectedSourceStatus'
+import {requestGate} from '../requirements/sourceRequirements'
+import {readRetrieveOutput} from '../retrieve/retrieveOutput'
+import {TrainingData} from './panels/trainingData/trainingData'
+import regression from './regression'
+import {RegressionImageLayer} from './regressionImageLayer'
+import {getPreSetVisualizations} from './visualizations'
 
 // A Regression predicting above-ground biomass from a Landsat composite, and a Remapping of its predictions, through
 // Regression's real Training data button, data set list and editor, its layer and Retrieve, over the real store, source
@@ -17,115 +44,56 @@ import toolbarButtonStyles from '~/widget/toolbar/toolbarButton.module.css'
 // applied; cancelled, it never does. A table chosen instead of another takes none of the rows asked of the one before it.
 // Earth Engine is faked: a plots table answers the rows asked of it when a test says so.
 
-const fake = vi.hoisted(() => ({rows: []}))
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', async () => {
-    const {asapScheduler, NEVER, observeOn, of, Subject} = await import('rxjs')
-    return {default: {
-        recipe: {save$: request => io.storage.save$(request), load$: () => NEVER, loadAll$: () => of(LISTING)},
-        gee: {
-            // A table's columns, answered once it is chosen, as Earth Engine answers: later.
-            loadEETableColumns$: () => of(['agb', 'plot_id']).pipe(observeOn(asapScheduler)),
-            // A table's rows, answered when a test answers for that table.
-            loadEETableRows$: eeTable => {
-                const rows$ = new Subject()
-                fake.rows.push({eeTable, rows$})
-                return rows$
-            },
-            assetMetadata$: ({asset}) => of({type: 'Table', id: asset, properties: {}}),
-            assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'TABLE', version: 'v1'}))}),
-            datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}})
-        }
-    }}
-})
-vi.mock('~/translate', () => ({msg: (key, values) => {
+const fake = {rows: [], storage: null}
+stubPanelApi(() => ({
+    recipe: {save$: request => fake.storage.save$(request), load$: () => NEVER, loadAll$: () => of(LISTING)},
+    gee: {
+        // A table's columns, answered once it is chosen, as Earth Engine answers: later.
+        loadEETableColumns$: () => of(['agb', 'plot_id']).pipe(observeOn(asapScheduler)),
+        // A table's rows, answered when a test answers for that table.
+        loadEETableRows$: eeTable => {
+            const rows$ = new Subject()
+            fake.rows.push({eeTable, rows$})
+            return rows$
+        },
+        assetMetadata$: ({asset}) => of({type: 'Table', id: asset, properties: {}}),
+        assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'TABLE', version: 'v1'}))}),
+        datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}})
+    }
+}))
+stubMessages((key, values) => {
     const name = Array.isArray(key) ? key.join('.') : key
     return values ? `${name} ${JSON.stringify(values)}` : name
-}}))
-vi.mock('~/user', () => ({isServiceAccount: () => false}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-// A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
-    Tooltip: ({msg, disabled, children}) => msg && !disabled && typeof msg !== 'function'
-        ? <span data-tooltip={JSON.stringify([msg].flat().filter(line => typeof line === 'string'))}>{children}</span>
-        : children
-}))
-// The data set list is open; a data set's editor opens for the data set chosen in it, until it closes.
-const editor = vi.hoisted(() => ({open: () => {}}))
-vi.mock('~/widget/activation/activatable', async () => {
-    const {useEffect, useState} = await import('react')
-    return {
-        withActivatable: ({id}) => Component => props => {
-            const [dataSetId, setDataSetId] = useState(null)
-            useEffect(() => {
-                if (id === 'trainingDataSet') {
-                    editor.open = setDataSetId
-                }
-            }, [])
-            if (id === 'trainingDataSet') {
-                return dataSetId
-                    ? <Component {...props} activatable={{active: true, dataSetId, activate: () => {}, deactivate: () => setDataSetId(null)}}/>
-                    : null
-            }
-            return <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-        }
-    }
 })
-vi.mock('~/widget/activation/activator', () => ({
-    withActivators: () => Component => props =>
-        <Component {...props} activator={{activatables: {
-            trainingDataSet: {activate: ({dataSetId}) => editor.open(dataSetId)},
-            button: {active: false, canActivate: true, toggle: () => {}}
-        }}}/>
-}))
+stubPanelFunctions(events, {publishEvent: () => {}})
+stubPanelFunctions(Notifications, {error: () => {}})
+stubTooltipTexts()
 // What a layer is given to draw is what the map mounts, requesting a preview.
-const map = vi.hoisted(() => ({shown: undefined}))
-vi.mock('~/app/home/map/mapAreaLayout', () => ({
+const map = {shown: undefined}
+stubPanelFunctions(mapAreaLayout, {
     MapAreaLayout: ({layer}) => {
         map.shown = layer
         return null
     }
-}))
-vi.mock('~/app/home/map/layer/earthEngineImageLayer', () => ({
+})
+stubPanelFunctions(previewModule, {
     EarthEngineImageLayer: class {
         constructor({watchedProps}) {
             this.watchedProps = watchedProps
         }
         removeFromMap() {}
     }
-}))
-
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
-const {default: regression} = await import('./regression')
-const {default: remapping} = await import('../remapping/remapping')
-const {RegressionImageLayer} = await import('./regressionImageLayer')
-const {getPreSetVisualizations} = await import('./visualizations')
-const {addRecipeImageLayer} = await import('../../recipeImageLayerRegistry')
-const {Recipe} = await import('~/app/home/body/process/recipeContext')
-const {SourceRuntimeProvider, withSourceRuntime} = await import('~/app/home/body/process/sourceRuntime/sourceRuntimeContext')
-const {TrainingData} = await import('./panels/trainingData/trainingData')
-const {SectionButton} = await import('../requirements/sectionButton')
-const {RecipeImageLayer} = await import('../map/recipeImageLayer')
-const {retrieveAvailability} = await import('../requirements/operationAvailability')
-const {readRetrieveOutput} = await import('../retrieve/retrieveOutput')
-const {requestGate} = await import('../requirements/sourceRequirements')
-const {sourceProblemsOfState} = await import('../requirements/selectedSourceStatus')
-const {TabContext} = await import('~/widget/tabs/tabContext')
-const {MapAreaContext} = await import('~/app/home/map/mapAreaContext')
-const {EventShield} = await import('~/widget/eventShield')
-const {PortalContainer, PortalContext} = await import('~/widget/portal')
-const {Toolbar} = await import('~/widget/toolbar/toolbar')
-
-addRecipeType(regression())
-addRecipeType(remapping())
-addRecipeImageLayer('REGRESSION', RegressionImageLayer)
+})
+registerPanelRecipeTypes(() => [regression(), remapping()])
+const recipeRendererFor = type => type === 'REGRESSION' ? RegressionImageLayer : undefined
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 let root, container, store, runtime
+const sections = {mark: null}
 
 beforeEach(() => {
+    sections.mark = null
     fake.rows = []
     map.shown = undefined
 })
@@ -298,6 +266,11 @@ const recipes = dataSets => [
     }
 ]
 
+const SectionMarkProbe = withSectionMarks()(({sectionMark}) => {
+    sections.mark = sectionMark
+    return null
+})
+
 const Runtime = withSourceRuntime()(({sourceRuntime}) => {
     runtime = sourceRuntime
     return null
@@ -320,8 +293,8 @@ async function open(dataSets) {
         assets: {user: [PLOTS_TABLE, REMEASURED_TABLE].map(id => ({id, type: 'Table', updateTime: 'T1'})), other: []},
         dimensions: {width: 1024, height: 768}
     }
-    io.storage = recipeStorage()
-    const opening = storedOpenRecipes(initialState, io.storage)
+    fake.storage = recipeStorage()
+    const opening = storedOpenRecipes(initialState, fake.storage)
     store = createStore((state = opening.state, action) => action.reduce ? action.reduce(state) : state)
     installStore(store)
     opening.openIn(store)
@@ -332,7 +305,8 @@ async function open(dataSets) {
         <Provider store={store}>
             <SourceRuntimeProvider>
                 <Runtime/>
-                <Recipe id={REGRESSION}>
+                <PanelRecipe id={REGRESSION}>
+                    <SectionMarkProbe/>
                     <EventShield>
                         <PortalContainer/>
                         <PortalContainer id='panels'/>
@@ -350,17 +324,19 @@ async function open(dataSets) {
                     <TabContext id={REGRESSION} busyIn$={new Subject()}>
                         <MapAreaContext mapArea={{area: 'center', updateLayerConfig: () => {}}}>
                             <RecipeImageLayer
+                                recipeRendererFor={recipeRendererFor}
                                 source={{id: 'regression-layer', sourceConfig: {recipeId: REGRESSION}}}
                                 layerConfig={{visParams: getPreSetVisualizations()[0]}}
                                 map={{}}
                             />
                         </MapAreaContext>
                     </TabContext>
-                </Recipe>
+                </PanelRecipe>
             </SourceRuntimeProvider>
         </Provider>
     ))
     await settled()
+    await click(button('process.classification.panel.trainingData.button'))
 }
 
 // The data set chosen by its name in the list, opened in its editor.
@@ -404,7 +380,7 @@ const trainingDataMark = () => {
     const sectionButton = button('process.classification.panel.trainingData.button')
     const mark = ['error', 'warning'].find(name => sectionButton.classList.contains(toolbarButtonStyles[name]))
     return mark
-        ? {[mark]: JSON.parse(sectionButton.closest('[data-tooltip]').dataset.tooltip)}
+        ? {[mark]: [sections.mark('trainingData').problem].flat().map(tooltipText).filter(line => typeof line === 'string')}
         : {}
 }
 

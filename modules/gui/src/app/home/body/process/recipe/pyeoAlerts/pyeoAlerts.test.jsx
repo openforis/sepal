@@ -5,8 +5,17 @@ import {legacy_createStore as createStore} from 'redux'
 import {of} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
+import * as layerSourceModule from '~/app/home/body/process/recipe/map/recipeImageLayerSource'
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import * as mapModule from '~/app/home/map/map'
+import {MapContext} from '~/app/home/map/mapContext'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+import * as toolbarModule from './panels/pyeoAlertsToolbar'
+import pyeoAlertsType from './pyeoAlerts'
+import {defaultModel} from './pyeoAlertsRecipe'
 
 // Opening a PyEO Alerts recipe asks Earth Engine for the bounds of its area of interest, to frame the map.
 // A recipe that has no area of interest yet has no bounds to ask for, and asking anyway is a failed request
@@ -17,20 +26,16 @@ import {disposeInstalledSessions, installStore} from '~/app/home/body/process/re
 // the map, the toolbar and Earth Engine are the substitutes.
 
 const recipeBounds$ = vi.fn()
-vi.mock('~/apiRegistry', () => ({default: {gee: {recipeBounds$: (...args) => recipeBounds$(...args)}}}))
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/app/home/map/map', () => ({Map: ({children}) => <div>{children}</div>}))
-vi.mock('./panels/pyeoAlertsToolbar', () => ({PyeoAlertsToolbar: () => null}))
-vi.mock('~/app/home/body/process/recipe/map/recipeImageLayerSource', () => ({initializeLayers: () => {}}))
-vi.mock('~/app/home/map/mapContext', () => ({
-    withMap: () => Component => props => <Component {...props} map={{
-        linked$: {getValue: () => ({linked: false})},
-        fitBounds: () => {}
-    }}/>
-}))
 
-const {default: pyeoAlertsType} = await import('./pyeoAlerts')
-const {defaultModel} = await import('./pyeoAlertsRecipe')
+stubPanelApi(() => ({gee: {recipeBounds$: (...args) => recipeBounds$(...args)}}))
+stubMessages(key => key)
+// The map stands in for the one that would frame itself on the bounds: it offers its context, nothing is drawn.
+stubPanelFunctions(mapModule, {Map: ({children}) => <MapContext map={{
+    linked$: {getValue: () => ({linked: false})},
+    fitBounds: () => {}
+}}>{children}</MapContext>})
+stubPanelFunctions(toolbarModule, {PyeoAlertsToolbar: () => null})
+stubPanelFunctions(layerSourceModule, {initializeLayers: () => {}})
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -83,7 +88,6 @@ afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
-    vi.restoreAllMocks()
 })
 
 const configure = aoi => act(async () => store.dispatch({

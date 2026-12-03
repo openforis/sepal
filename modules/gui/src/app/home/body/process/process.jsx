@@ -13,12 +13,13 @@ import {Notifications} from '~/widget/notifications'
 import {Tabs} from '~/widget/tabs/tabs'
 
 import {CloseRecipe} from './closeRecipe'
-import {registerImageLayerSources} from './imageLayerSources'
+import {createImageLayerSourceResolver} from './imageLayerSources'
+import {MapLayerSourceContext} from './mapLayerSourceContext'
 import {MoveRecipe} from './moveRecipe'
 import {ProcessMenu} from './processMenu'
 import {hasUnsavedWork, loadFolders$, loadRecipes$, recipePath, saveRecipe} from './recipe'
 import {RecipeHome} from './recipeHome'
-import {registerRecipeImageLayers} from './recipeImageLayers'
+import {recipeRendererFor} from './recipeImageLayers'
 import {watchHiddenRecipeTabs} from './recipeList/hiddenRecipeTabs'
 import {watchListedRecipeFolders} from './recipeList/listedRecipeFolders'
 import {checkHistoryOnListChange} from './recipeList/listHistory'
@@ -26,7 +27,7 @@ import {RecipeTabTooltip} from './recipeLocation'
 import {getRecipeType, getRecipeTypeName} from './recipeTypeRegistry'
 import {registerRecipeTypes} from './recipeTypes'
 import {SaveRecipe} from './saveRecipe'
-import {SourceRuntimeProvider} from './sourceRuntime/sourceRuntimeContext'
+import {createRecipeReads, SourceRuntimeProvider} from './sourceRuntime/sourceRuntimeContext'
 import {watchListChanges} from './watchListChanges'
 
 class _Process extends React.Component {
@@ -39,8 +40,6 @@ class _Process extends React.Component {
         this.renderTabTooltip = this.renderTabTooltip.bind(this)
         this.onCloseTab = this.onCloseTab.bind(this)
         registerRecipeTypes()
-        registerRecipeImageLayers()
-        registerImageLayerSources()
     }
 
     render() {
@@ -162,11 +161,17 @@ const ProcessContent = compose(
     withLeaveAlert(hasUnsavedWork)
 )
 
+// Keep the lookup live: _Process registers the types after the provider is constructed.
+const recipeReads = createRecipeReads(getRecipeType)
+const resolveSource = createImageLayerSourceResolver(recipeRendererFor)
+
 // Process owns the source runtime. Wrapping here rather than in Body keeps source resolution out of what Body
 // knows about, and gives the runtime exactly the lifetime its operations need: it mounts when Process is first
 // activated, survives route navigation because Section retains Process, and closes when Process does.
 export const Process = props => (
-    <SourceRuntimeProvider>
-        <ProcessContent {...props}/>
+    <SourceRuntimeProvider recipeReads={recipeReads}>
+        <MapLayerSourceContext.Provider value={resolveSource}>
+            <ProcessContent {...props}/>
+        </MapLayerSourceContext.Provider>
     </SourceRuntimeProvider>
 )

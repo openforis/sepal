@@ -1,20 +1,12 @@
 import {throwError} from 'rxjs'
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-const {notifyError, toUserErrorMessage, warn} = vi.hoisted(() => ({
-    notifyError: vi.fn(),
-    toUserErrorMessage: vi.fn(() => '<safe detail>'),
-    warn: vi.fn()
-}))
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {Notifications} from '~/widget/notifications'
 
-vi.mock('~/log', () => ({
-    getLogger: () => ({debug: vi.fn(), warn})
-}))
-vi.mock('~/translate', () => ({msg: key => `<${key}>`}))
-vi.mock('~/userError', () => ({toUserErrorMessage}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: notifyError}}))
+import {Layer} from './layer'
 
-const {Layer} = await import('./layer')
+stubMessages(key => `<${key}>`)
 
 class FailingLayer extends Layer {
     constructor(error) {
@@ -27,34 +19,36 @@ class FailingLayer extends Layer {
 }
 
 // What the whole classification matrix produces is userError's contract; this only pins that a failing
-// layer hands the error to that helper and reports whatever it returns.
+// layer reports the safe wording rather than the raw error.
 describe('Layer.add error reporting', () => {
     const failure = {status: 502, message: 'ajax error 502'}
+    let notifyError
+    let warn
 
     beforeEach(() => {
-        vi.clearAllMocks()
-        toUserErrorMessage.mockReturnValue('<safe detail>')
+        notifyError = vi.spyOn(Notifications, 'error').mockImplementation(() => undefined)
+        warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
         new FailingLayer(failure).add()
+    })
+
+    afterEach(() => {
+        notifyError.mockRestore()
+        warn.mockRestore()
     })
 
     it('reports the safe detail under the layer message', () => {
         expect(notifyError).toHaveBeenCalledTimes(1)
         expect(notifyError).toHaveBeenCalledWith({
             message: '<map.layer.error>',
-            error: '<safe detail>',
+            error: '<notifications.error.connectionError>',
             group: true,
             timeout: 0
         })
     })
 
-    it('classifies the error it failed with', () => {
-        expect(toUserErrorMessage).toHaveBeenCalledTimes(1)
-        expect(toUserErrorMessage).toHaveBeenCalledWith(failure)
-    })
-
     // The log keeps the original for diagnosis; only the notification is sanitised.
     it('logs the original error unchanged', () => {
         expect(warn).toHaveBeenCalledTimes(1)
-        expect(warn).toHaveBeenCalledWith('Cannot add layer', failure)
+        expect(warn.mock.calls[0].slice(3)).toEqual(['Cannot add layer', failure])
     })
 })

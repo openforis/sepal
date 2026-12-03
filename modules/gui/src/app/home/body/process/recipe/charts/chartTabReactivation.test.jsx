@@ -7,43 +7,34 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {stubPanelApi} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {useDygraphs} from '~/widget/dygraphs.test.fixtures'
 import {TabContent} from '~/widget/tabs/tabContent'
+
+import {ChartPixel as CcdcChart} from '../ccdc/panels/chartPixel'
+import {ChartPixel as TimeSeriesChart} from '../timeSeries/panels/chartPixel'
 
 // A pixel chart's panel is not displayed while its recipe's tab is not selected (panel.jsx), and Dygraph sizes a chart by
 // its element when it is built: one built there would keep a size it never leaves. A chart whose data arrives while
 // its tab is not selected is drawn once the tab is selected again, from the data received, without asking for it again.
 // The tab, recipe, chart panel, graph and Redux are real; Earth Engine and the canvas renderer (Dygraph) are substitutes.
 
-const {loadCCDCSegments$, loadTimeSeriesObservations$} = vi.hoisted(() => ({
-    loadCCDCSegments$: vi.fn(),
-    loadTimeSeriesObservations$: vi.fn()
-}))
-vi.mock('~/apiRegistry', () => ({default: {gee: {loadCCDCSegments$, loadTimeSeriesObservations$}}}))
-vi.mock('~/translate', () => ({msg: key => key}))
+const loadCCDCSegments$ = vi.fn()
+const loadTimeSeriesObservations$ = vi.fn()
+stubPanelApi(() => ({gee: {loadCCDCSegments$, loadTimeSeriesObservations$}}))
+stubMessages(key => key)
+
 // What each chart was built with, and whether its panel was hidden (`disabled`, display: none) when it was.
-const drawn = vi.hoisted(() => [])
-vi.mock('dygraphs', () => ({
-    default: class {
-        static Plotters = {fillPlotter() {}, errorPlotter() {}, linePlotter() {}}
-
-        constructor(element, data) {
-            drawn.push({data, hidden: Boolean(element.closest('[class*=disabled]'))})
-        }
-
-        updateOptions() {}
-    }
-}))
-
-const {ChartPixel: TimeSeriesChart} = await import('../timeSeries/panels/chartPixel')
-const {ChartPixel: CcdcChart} = await import('../ccdc/panels/chartPixel')
+const charts = useDygraphs({observe: element => Boolean(element.closest('[class*=disabled]'))})
+const drawn = () => charts.map(({data, observed}) => ({data, hidden: observed}))
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 let root, container
 
 beforeEach(() => {
-    drawn.length = 0
     loadCCDCSegments$.mockReset()
     loadTimeSeriesObservations$.mockReset()
 })
@@ -88,12 +79,12 @@ for (const {chart, Chart, recipe, load$, received, respond} of [
 
             selectTab(false)
             act(() => respond(pending, received))
-            expect(drawn).toEqual([])
+            expect(drawn()).toEqual([])
 
             selectTab(true)
-            expect(drawn).toHaveLength(1)
-            expect(drawn[0].hidden).toBe(false)
-            expect(drawn[0].data.length).toBeGreaterThan(0)
+            expect(drawn()).toHaveLength(1)
+            expect(drawn()[0].hidden).toBe(false)
+            expect(drawn()[0].data.length).toBeGreaterThan(0)
             expect(load$.mock.calls.length).toBe(requests)
         })
 
@@ -102,13 +93,13 @@ for (const {chart, Chart, recipe, load$, received, respond} of [
             load$.mockReturnValueOnce(pending)
             open(Chart, recipe())
             act(() => respond(pending, received))
-            expect(drawn).toHaveLength(1)
+            expect(drawn()).toHaveLength(1)
             const requests = load$.mock.calls.length
 
             selectTab(false)
             selectTab(true)
 
-            expect(drawn).toHaveLength(1)
+            expect(drawn()).toHaveLength(1)
             expect(load$.mock.calls.length).toBe(requests)
         })
     })

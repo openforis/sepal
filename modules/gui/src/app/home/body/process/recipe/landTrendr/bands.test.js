@@ -1,6 +1,6 @@
-import {vi} from 'vitest'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
-vi.mock('~/translate', () => ({msg: id => id}))
+stubMessages(id => id)
 
 const {bandPresentation, groupedBandPresentation, mapProducts} = await import('./bands')
 const {bandPresentation: opticalBandPresentation} = await import('../opticalMosaic/bands')

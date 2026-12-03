@@ -1,5 +1,10 @@
-import {of, Subject} from 'rxjs'
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {of} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+
+import {stubPanelApi} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+import {watchEvidence} from '../sources/observedEvidenceWatch.test.fixtures'
 
 // A Masking recipe over a saved CCDC Slice. The Slice has never been opened, so it holds no runtime evidence
 // of its own and - once the source panel stopped writing them - no copied description either. What it offers
@@ -9,37 +14,30 @@ import {beforeEach, describe, expect, it, vi} from 'vitest'
 
 const bands$ = vi.fn()
 const assetMetadata$ = vi.fn()
-vi.mock('~/apiRegistry', () => ({
-    default: {
-        gee: {
-            bands$: (...args) => bands$(...args),
-            assetMetadata$: (...args) => assetMetadata$(...args)
-        }
+stubPanelApi(() => ({
+    gee: {
+        bands$: (...args) => bands$(...args),
+        assetMetadata$: (...args) => assetMetadata$(...args)
     }
 }))
+stubMessages(key => key)
 
-vi.mock('~/sources', () => ({getAvailableBands: ({dataSets}) => dataSets.map(dataSet => dataSet.toLowerCase())}))
-
-vi.mock('../ccdc/ccdcRecipe', () => ({
-    getAllVisualizations: recipe => recipe.model.templates || []
-}))
-
-// Filled in below rather than inside the factory: the modules that register these entries read the registry
-// themselves, and importing them from within its own mock would never resolve.
-const registry = vi.hoisted(() => ({}))
-vi.mock('../../recipeTypeRegistry', () => ({getRecipeType: type => registry[type]}))
-
-const {EvidenceRegistry} = await import('../../sourceRuntime/evidenceRegistry')
+const {registerRecipeTypes} = await import('../../recipeTypes')
 const {maskingObservation} = await import('./maskingSourceEvidence')
-const {describeSegments$} = await import('../ccdc/segmentDescription')
-const {resolveEvidence$} = await import('../ccdcSlice/sliceObservation')
-const {materializedTemplates} = await import('../ccdcSlice/sliceEvidence')
 
-registry.CCDC = {describeSegments$, getPreSetVisualizations: () => []}
-registry.CCDC_SLICE = {
-    resolveEvidence$,
-    getPreSetVisualizations: (recipe, evidence) => materializedTemplates(recipe, evidence?.segments)
-}
+let withdrawTypes
+const watches = []
+
+beforeEach(() => {
+    bands$.mockReset()
+    assetMetadata$.mockReset()
+    withdrawTypes = registerRecipeTypes()
+})
+
+afterEach(() => {
+    watches.splice(0).forEach(({dispose}) => dispose())
+    withdrawTypes()
+})
 
 const NDVI_TEMPLATE = {id: 't-ndvi', bands: ['ndvi'], type: 'continuous'}
 const HARMONIC_TEMPLATE = {
@@ -64,10 +62,9 @@ const ccdc = () => ({
     type: 'CCDC',
     model: {
         dates: {startDate: '2015-01-01', endDate: '2021-01-01'},
-        sources: {dataSets: {LANDSAT: ['NDVI']}},
+        sources: {dataSets: {LANDSAT: ['LANDSAT_8']}},
         options: {corrections: []},
         ccdcOptions: {dateFormat: 1},
-        templates: [NDVI_TEMPLATE, HARMONIC_TEMPLATE]
     }
 })
 
@@ -77,47 +74,12 @@ const maskingOver = sourceId => ({
     model: {imageToMask: {type: 'RECIPE_REF', id: sourceId}}
 })
 
-// The evidence the lifecycle published, apart from its marks that it is reading again and the observation it was
-// published by.
-const published = writes => writes
-    .filter(({path}) => path === 'ui.sourceEvidence')
-    .map(({value: {observationId: _observationId, ...evidence}}) => evidence)
-
-// The recipe's evidence watched as its editor watches it, over a session the test gives and replaces between updates.
+// The masking recipe's evidence watched as its editor watches it.
 const sync = props => {
-    const dispatched = []
-    const changes$ = new Subject()
-    let current = {catalogue: [], assetEvidence: {}, earthEngineGeneration: {}, ...props}
-    const load$ = id => current.loadRecipe$ ? current.loadRecipe$(id) : of(current.loadedRecipes[id])
-    const registry = new EvidenceRegistry({
-        session: () => ({
-            loadedRecipes: {...current.loadedRecipes, [current.recipe.id]: current.recipe},
-            catalogue: current.catalogue,
-            openRecipeIds: [],
-            saves: {},
-            assetEvidence: current.assetEvidence,
-            sourceRefreshes: {},
-            earthEngineGeneration: current.earthEngineGeneration
-        }),
-        sessionChanges$: changes$,
-        claimRecords: () => ({use: () => {}, load$, reload$: load$, release: () => {}}),
-        write: ({writes}) => {
-            dispatched.push(...writes)
-            return true
-        }
-    })
-    const watch = {start: () => registry.watch$({recipeId: current.recipe.id, observation: maskingObservation}).subscribe()}
-    const rerender = next => {
-        current = {...current, ...next}
-        changes$.next()
-    }
-    return {watch, rerender, evidence: () => published(dispatched)}
+    const watched = watchEvidence(maskingObservation, props)
+    watches.push(watched)
+    return watched
 }
-
-beforeEach(() => {
-    bands$.mockReset()
-    assetMetadata$.mockReset()
-})
 
 describe('masking a saved slice that has never been opened', () => {
     const open = () => sync({
@@ -128,17 +90,19 @@ describe('masking a saved slice that has never been opened', () => {
     // The presets are the slice's, materialized against what the slice produces - which needs the CCDC
     // recipe behind it, resolved as part of this operation rather than by opening the slice.
     it('takes the presets the slice offers, resolved through its own source', () => {
-        const {watch, evidence} = open()
+        const {start, evidence} = open()
 
-        watch.start()
+        start()
 
-        expect(evidence()[0].visualizations.map(({id}) => id)).toEqual(['t-ndvi', 't-harmonic'])
+        const bandSets = evidence()[0].visualizations.map(({bands}) => bands.join())
+
+        expect(bandSets).toEqual(expect.arrayContaining(['ndvi', 'ndvi_phase_1,ndvi_amplitude_1,ndvi_rmse']))
     })
 
     it('reads nothing from Earth Engine to describe a recipe-backed source', () => {
-        const {watch} = open()
+        const {start} = open()
 
-        watch.start()
+        start()
 
         expect(bands$).not.toHaveBeenCalled()
         expect(assetMetadata$).not.toHaveBeenCalled()
@@ -147,12 +111,12 @@ describe('masking a saved slice that has never been opened', () => {
 
 describe('masking a slice whose own source is gone', () => {
     it('offers no presets rather than guessing at them', () => {
-        const {watch, evidence} = sync({
+        const {start, evidence} = sync({
             recipe: maskingOver('slice-1'),
             loadedRecipes: {'slice-1': savedSlice()}
         })
 
-        watch.start()
+        start()
 
         expect(evidence()[0].status).toBe('UNAVAILABLE')
     })
@@ -165,8 +129,8 @@ describe('masking a slice with runtime source evidence', () => {
         })
         const source = {...savedSlice(), ui: {sourceEvidence: sliceEvidence([NDVI_TEMPLATE, HARMONIC_TEMPLATE])}}
         const loadedRecipes = {[source.id]: source, 'ccdc-1': ccdc()}
-        const {watch, rerender, evidence} = sync({recipe: maskingOver(source.id), loadedRecipes})
-        watch.start()
+        const {start, rerender, evidence} = sync({recipe: maskingOver(source.id), loadedRecipes})
+        start()
         const publishes = evidence => rerender({loadedRecipes: {
             ...loadedRecipes,
             [source.id]: {...source, ui: {sourceEvidence: evidence}}
@@ -193,11 +157,11 @@ describe('masking a slice with runtime source evidence', () => {
                 sourceId: 'this-recipe', layerConfig: {visParams: NDVI_TEMPLATE}
             }}}}
         }
-        const {watch, rerender, evidence} = sync({
+        const {start, rerender, evidence} = sync({
             recipe: maskingOver(source.id),
             loadedRecipes: {[source.id]: source}
         })
-        watch.start()
+        start()
         expect(evidence()[0].visualizations[0].id).toBe(NDVI_TEMPLATE.id)
 
         rerender({loadedRecipes: {

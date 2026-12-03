@@ -1,43 +1,13 @@
 import {act} from 'react'
-import {createRoot} from 'react-dom/client'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it, vi} from 'vitest'
 
-const {actions} = vi.hoisted(() => ({actions: []}))
-
-vi.mock('~/connect', () => ({connect: () => Component => Component}))
-vi.mock('~/store', () => ({select: () => undefined}))
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/action-builder', () => ({
-    actionBuilder: type => {
-        const action = {type, set: {}}
-        const builder = {
-            set: (path, value) => {
-                action.set[path] = value
-                return builder
-            },
-            del: () => builder,
-            merge: () => builder,
-            dispatch: () => actions.push(action)
-        }
-        return builder
-    }
-}))
-vi.mock('./recipeTypeRegistry', () => ({getRecipeType: () => null}))
-vi.mock('~/widget/button', () => ({
-    Button: ({label, icon, keybinding, onClick}) =>
-        <button data-icon={icon} data-keybinding={keybinding} onClick={onClick}>{label}</button>
-}))
-vi.mock('~/widget/floatingBox', () => ({FloatingBox: ({children}) => children}))
-vi.mock('~/widget/list', () => ({
-    ScrollableList: ({options, onSelect}) =>
-        <div data-options>
-            {options.map(option => <button key={option.value} onClick={() => onSelect(option)}>{option.label}</button>)}
-        </div>
-}))
+import {guiRoot} from '~/guiRoot.test.fixtures'
+import {select} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 import {CreateRecipe} from './createRecipe'
 
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
+stubMessages(key => key)
 
 describe('adding to the recipe list', () => {
     it('shows the recipe types when the button is clicked', () => {
@@ -45,13 +15,16 @@ describe('adding to the recipe list', () => {
 
         act(() => addButton().click())
 
-        expect(shownPanels()).toEqual(['SHOW_RECIPE_TYPES'])
+        expect(shownPanel()).toBe('SHOW_RECIPE_TYPES')
     })
 
     it('keeps Ctrl+n for adding a recipe', () => {
         mount()
 
-        expect(addButton().dataset.keybinding).toEqual('Ctrl+n')
+        act(() => document.dispatchEvent(new KeyboardEvent('keydown', {key: 'n', ctrlKey: true, bubbles: true})))
+
+        expect(shownPanel()).toBe('SHOW_RECIPE_TYPES')
+        expect(optionLabels()).toEqual([])
     })
 
     it('offers a recipe and a folder', () => {
@@ -68,7 +41,7 @@ describe('adding to the recipe list', () => {
 
         act(() => option('process.recipe.newRecipe.label').click())
 
-        expect(shownPanels()).toEqual(['SHOW_RECIPE_TYPES'])
+        expect(shownPanel()).toBe('SHOW_RECIPE_TYPES')
     })
 
     it('asks for a folder, and leaves the recipe types closed, when the folder is chosen', () => {
@@ -79,37 +52,28 @@ describe('adding to the recipe list', () => {
         act(() => option('process.folder.add').click())
 
         expect(onCreateFolder).toHaveBeenCalledTimes(1)
-        expect(shownPanels()).toEqual([])
+        expect(shownPanel()).toBeUndefined()
     })
 })
 
-let container, root
+let root
 
-beforeEach(() => {
-    actions.length = 0
-    container = document.createElement('div')
-    document.body.appendChild(container)
-    root = createRoot(container)
-})
+afterEach(() => root?.dispose())
 
-afterEach(() => {
-    act(() => root.unmount())
-    container.remove()
-})
+const mount = ({onCreateFolder = vi.fn()} = {}) => {
+    root = guiRoot()
+    root.render(<CreateRecipe recipeId='tab-1' recipeTypes={[]} onCreateFolder={onCreateFolder}/>)
+}
 
-const mount = ({onCreateFolder = vi.fn()} = {}) =>
-    act(() => root.render(<CreateRecipe recipeId='tab-1' recipeTypes={[]} onCreateFolder={onCreateFolder}/>))
+const addButton = () => [...root.container.querySelectorAll('button')]
+    .find(({textContent}) => textContent === 'process.recipe.newRecipe.label')
 
-const buttons = () => [...container.querySelectorAll('button')]
+const chevron = () => root.container.querySelector('[data-icon="chevron-down"]').closest('button')
 
-const addButton = () => buttons().find(({textContent}) => textContent === 'process.recipe.newRecipe.label')
-
-const chevron = () => buttons().find(({dataset}) => dataset.icon === 'chevron-down')
-
-const optionButtons = () => [...container.querySelectorAll('[data-options] button')]
+const optionButtons = () => [...document.querySelectorAll('[data-hook="option"]')]
 
 const optionLabels = () => optionButtons().map(({textContent}) => textContent)
 
 const option = label => optionButtons().find(({textContent}) => textContent === label)
 
-const shownPanels = () => actions.map(({set}) => set['ui.createRecipe']).filter(Boolean)
+const shownPanel = () => select('ui.createRecipe')

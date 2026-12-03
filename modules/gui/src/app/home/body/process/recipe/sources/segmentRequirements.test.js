@@ -1,13 +1,14 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
 
 import {INCOMPATIBLE_SEGMENT_STRUCTURE} from '#sepal/recipe/requirement/ccdcSegments'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 import {typedSegmentsAssetDescription} from '../ccdc/segmentsAsset'
 import {NEEDS_EVIDENCE, SUPPORTED} from '../requirements/sourceRequirements'
 import {SEGMENTS} from './segmentCapability'
 import {SLICEABLE_SEGMENTS} from './segmentRequirements'
 
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
+stubMessages((key, values) => values ? `${key} ${JSON.stringify(values)}` : key)
 
 // The shared segment requirements as the GUI reads them: the facts an accepted observation supplies, and what their
 // diagnoses say. The rules themselves are the shared library's (requirement/ccdcSegments.test.js).

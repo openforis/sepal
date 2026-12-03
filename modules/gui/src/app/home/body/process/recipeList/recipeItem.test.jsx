@@ -1,19 +1,22 @@
-import {act} from 'react'
-import {createRoot} from 'react-dom/client'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {renderToStaticMarkup} from 'react-dom/server'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
-const {crudItemProps} = vi.hoisted(() => ({crudItemProps: []}))
-vi.mock('~/widget/crudItem', () => ({
+import {guiRoot} from '~/guiRoot.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import * as crudItem from '~/widget/crudItem'
+
+import {stubPanelFunctions} from '../recipeSession/panelDependencies.test.fixtures'
+import {DropTargetContext} from './dropTargetContext'
+import {RecipeItem} from './recipeItem'
+
+const crudItemProps = []
+stubPanelFunctions(crudItem, {
     CrudItem: props => {
         crudItemProps.push(props)
         return null
     }
-}))
-vi.mock('~/widget/listItem', () => ({ListItem: ({children}) => children}))
-vi.mock('~/translate', () => ({msg: key => key}))
-
-import {DropTargetContext} from './dropTargetContext'
-import {RecipeItem} from './recipeItem'
+})
+stubMessages(key => key)
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -22,30 +25,19 @@ const recipe = {id: 'r1', name: 'nairobi_mosaic', type: 'MOSAIC', updateTime: '2
 let mounted
 
 const mount = (props, drag = null) => {
-    const container = document.createElement('div')
-    document.body.appendChild(container)
-    const root = createRoot(container)
-    act(() => root.render(
+    const root = guiRoot()
+    root.render(
         <DropTargetContext.Provider value={drag}>
             <RecipeItem {...props}/>
         </DropTargetContext.Provider>
-    ))
-    mounted.push(() => {
-        act(() => root.unmount())
-        container.remove()
-    })
+    )
+    mounted.push(root.dispose)
 }
 
 const lastProps = () => crudItemProps[crudItemProps.length - 1]
 
-const textOf = node => {
-    const element = document.createElement('div')
-    const root = createRoot(element)
-    act(() => root.render(node))
-    const text = element.textContent
-    act(() => root.unmount())
-    return text
-}
+const textOf = node =>
+    new DOMParser().parseFromString(renderToStaticMarkup(node), 'text/html').body.textContent
 
 beforeEach(() => {
     mounted = []
@@ -53,7 +45,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-    mounted.forEach(unmount => unmount())
+    mounted.reverse().forEach(unmount => unmount())
 })
 
 describe('RecipeItem', () => {

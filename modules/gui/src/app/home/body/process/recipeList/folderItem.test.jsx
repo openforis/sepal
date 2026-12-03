@@ -1,18 +1,20 @@
-import {act} from 'react'
-import {createRoot} from 'react-dom/client'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-const {crudItemProps} = vi.hoisted(() => ({crudItemProps: []}))
-vi.mock('~/widget/crudItem', () => ({
+import {guiRoot} from '~/guiRoot.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import * as crudItem from '~/widget/crudItem'
+
+import {stubPanelFunctions} from '../recipeSession/panelDependencies.test.fixtures'
+import {FolderItem} from './folderItem'
+
+const crudItemProps = []
+stubPanelFunctions(crudItem, {
     CrudItem: props => {
         crudItemProps.push(props)
         return null
     }
-}))
-vi.mock('~/widget/listItem', () => ({ListItem: ({children}) => children}))
-vi.mock('~/translate', () => ({msg: key => key}))
-
-import {FolderItem} from './folderItem'
+})
+stubMessages(key => key)
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -21,14 +23,9 @@ const folder = {id: 'kenya', name: 'Kenya'}
 let mounted
 
 const mount = props => {
-    const container = document.createElement('div')
-    document.body.appendChild(container)
-    const root = createRoot(container)
-    act(() => root.render(<FolderItem {...props}/>))
-    mounted.push(() => {
-        act(() => root.unmount())
-        container.remove()
-    })
+    const root = guiRoot()
+    root.render(<FolderItem {...props}/>)
+    mounted.push(root.dispose)
 }
 
 const lastProps = () => crudItemProps[crudItemProps.length - 1]
@@ -39,7 +36,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-    mounted.forEach(unmount => unmount())
+    mounted.reverse().forEach(unmount => unmount())
 })
 
 describe('FolderItem', () => {

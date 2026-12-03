@@ -1,42 +1,41 @@
+import {legacy_createStore as createStore} from 'redux'
 import {of, Subject, throwError} from 'rxjs'
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-const world = vi.hoisted(() => ({state: {}, listeners: [], refusals: []}))
+import {actionBuilder} from '~/action-builder'
+import {initStore, select} from '~/store'
 
-vi.mock('~/store', () => ({
-    select: path => world.state[path],
-    subscribe: (path, listener) => world.listeners.push(() => listener(world.state[path]))
-}))
-vi.mock('~/action-builder', () => ({
-    actionBuilder: () => {
-        const sets = {}
-        const builder = {
-            // The real store keeps a deep copy, so an entry read back is never the object that was written.
-            set: (path, value) => {
-                sets[path] = structuredClone(value)
-                return builder
-            },
-            dispatch: () => {
-                Object.assign(world.state, sets)
-                world.listeners.forEach(listener => listener())
-            }
-        }
-        return builder
-    }
-}))
-vi.mock('./listRefusals', () => ({
-    historyRefused: (error, options) => world.refusals.push({error, options})
-}))
-
-const {actionBuilder} = await import('~/action-builder')
-const {
-    HISTORY_LIMIT, canRedo, canUndo, checkHistoryOnListChange, nextRedo, nextUndo, recordAction, redo,
+import {stubPanelFunctions} from '../recipeSession/panelDependencies.test.fixtures'
+import {historyEntries} from './historyEntries'
+import {
+    canRedo, canUndo, checkHistoryOnListChange, HISTORY_LIMIT, nextRedo, nextUndo, recordAction, redo,
     setHistoryEntries, undo
-} = await import('./listHistory')
+} from './listHistory'
+import * as listRefusals from './listRefusals'
+
+const world = {refusals: []}
+stubPanelFunctions(listRefusals, {
+    historyRefused: (error, options) => world.refusals.push({error, options})
+})
+
+let release, stopWatching
+
+afterEach(() => {
+    stopWatching?.()
+    stopWatching = null
+    release()
+    setHistoryEntries(historyEntries)
+})
+
+const install = () => {
+    release = initStore(createStore(
+        (state, action) => action.reduce ? action.reduce(state) : state,
+        {process: {}}
+    ))
+}
 
 beforeEach(() => {
-    world.state = {}
-    world.listeners = []
+    install()
     world.refusals = []
     useHandlers({})
 })
@@ -181,7 +180,7 @@ describe('the undo and redo stack', () => {
     it('keeps the stacks when navigating between folders', () => {
         recordAction(entry('first'))
 
-        world.state['process.folderId'] = 'other-folder'
+        actionBuilder('SELECT_FOLDER').set('process.folderId', 'other-folder').dispatch()
         recordAction(entry('second'))
 
         expect(labels(history().undo)).toEqual(['first', 'second'])
@@ -193,7 +192,7 @@ describe('checking the stacks against the lists', () => {
     it('does not check while an undo is in flight, and checks once it has ended', () => {
         const request = new Subject()
         useHandlers({undo: () => request, undone: fitsWhileListed, redone: fitsWhileListed})
-        checkHistoryOnListChange()
+        stopWatching = checkHistoryOnListChange()
         recordAction(entry('first'))
         recordAction(entry('second'))
         undo()
@@ -208,7 +207,7 @@ describe('checking the stacks against the lists', () => {
 
     it('does not check until both lists have loaded', () => {
         useHandlers({undone: () => null})
-        checkHistoryOnListChange()
+        stopWatching = checkHistoryOnListChange()
         recordAction(entry('first'))
 
         storeTakes({folders: []})
@@ -223,7 +222,7 @@ const KIND = 'fake'
 
 const entry = label => ({kind: KIND, label})
 
-const history = () => world.state['process.listHistory']
+const history = () => select('process.listHistory')
 
 const labels = stack => stack.map(({label}) => label)
 

@@ -34,7 +34,7 @@ const mapStateToProps = (_state, ownProps) => ({
 
 class _WorkspaceDestinationBrowser extends React.Component {
     input = React.createRef()
-    monitor = new UserFilesMonitor()
+    monitor = new UserFilesMonitor(() => api.userFiles.ws())
 
     state = {
         tree: FileTree.create(),

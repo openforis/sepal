@@ -1,18 +1,16 @@
 import {act} from 'react'
-import {createRoot} from 'react-dom/client'
-import {Provider} from 'react-redux'
-import {legacy_createStore as createStore} from 'redux'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-import {initStore} from '~/store'
-
-vi.mock('~/translate', () => ({msg: key => key}))
-// The copy has its own test; what it is handed to copy is the contract here.
-vi.mock('~/widget/copyButton', () => ({CopyButton: ({value}) => <button data-copy={value}/>}))
+import * as clipboard from '~/clipboard'
+import {guiRoot} from '~/guiRoot.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 import {RecipeTabTooltip} from './recipeLocation'
+import {stubPanelFunctions} from './recipeSession/panelDependencies.test.fixtures'
 
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
+stubMessages(key => key)
+const copyToClipboard = vi.fn(() => Promise.resolve())
+stubPanelFunctions(clipboard, {copyToClipboard})
 
 describe('RecipeTabTooltip', () => {
     it('gives the folders holding the recipe, then its name', () => {
@@ -45,7 +43,9 @@ describe('RecipeTabTooltip', () => {
     it('offers to copy that path, without the spaces around the slashes', () => {
         show(<RecipeTabTooltip recipeId={RECIPE} name='Nairobi'/>)
 
-        expect(container.querySelector('[data-copy]').dataset.copy).toBe('/Kenya/2024/Nairobi')
+        act(() => container.querySelector('button').click())
+
+        expect(copyToClipboard.mock.calls[0][0]).toBe('/Kenya/2024/Nairobi')
     })
 })
 
@@ -53,7 +53,7 @@ const RECIPE = 'r1'
 const KENYA = {id: 'kenya', name: 'Kenya', parentId: null}
 const Y2024 = {id: '2024', name: '2024', parentId: 'kenya'}
 
-let store
+let root
 let container
 let unmount
 
@@ -66,24 +66,17 @@ const stateWith = ({folderId = Y2024.id} = {}) => ({
 })
 
 const show = (element, state) => {
-    store = createStore((state, action) => action.type === 'REPLACE' ? action.state : state, stateWith(state))
-    initStore(store)
-    container = document.createElement('div')
-    document.body.appendChild(container)
-    const root = createRoot(container)
-    act(() => root.render(<Provider store={store}>{element}</Provider>))
-    unmount = () => {
-        act(() => root.unmount())
-        container.remove()
-    }
+    root = guiRoot(stateWith(state))
+    container = root.container
+    root.render(element)
+    unmount = root.dispose
 }
 
-const moveTo = folderId => act(() => store.dispatch({type: 'REPLACE', state: stateWith({folderId})}))
+const moveTo = folderId => act(() => root.store.dispatch({type: 'MOVE', reduce: () => stateWith({folderId})}))
 
 beforeEach(() => {
     unmount = null
+    copyToClipboard.mockClear()
 })
 
-afterEach(() => {
-    unmount && unmount()
-})
+afterEach(() => unmount?.())

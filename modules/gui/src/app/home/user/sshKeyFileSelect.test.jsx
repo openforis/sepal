@@ -2,10 +2,12 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
 // Choosing a public key file for the add-key form, through the real drop zone. Files arrive through its
 // hidden file input, the way both a drop and the file dialog hand them over.
 
-vi.mock('~/translate', () => ({msg: key => key}))
+stubMessages(key => key)
 
 const {SshKeyFileSelect} = await import('./sshKeyFileSelect')
 

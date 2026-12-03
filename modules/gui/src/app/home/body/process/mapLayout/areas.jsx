@@ -16,7 +16,6 @@ import {withLayers} from '../withLayers'
 import styles from './areas.module.css'
 import {setLayerAreas} from './dependencyLayerSources'
 import {assignArea, removeArea, swapAreas, validAreas} from './layerAreas'
-import {layerSourceDescription} from './layerSourceNames'
 
 const AREA = Symbol('area')
 const SOURCE = Symbol('source')
@@ -150,9 +149,9 @@ class _Areas extends React.Component {
     }
 
     renderSourceInfo(area, sourceId) {
-        const {recipe, imageLayerSources} = this.props
+        const {imageLayerSources, describeSource} = this.props
         const source = imageLayerSources.find(source => source.id === sourceId)
-        const description = layerSourceDescription({recipe, source})
+        const description = describeSource(source)
         return source
             ? (
                 <div className={styles.areaContent}>

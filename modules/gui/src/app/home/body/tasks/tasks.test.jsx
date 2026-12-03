@@ -1,89 +1,69 @@
 import {act} from 'react'
-import {createRoot} from 'react-dom/client'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-vi.mock('~/connect', () => ({connect: () => Component => Component}))
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/apiRegistry', () => ({default: {}}))
-vi.mock('./taskDetails', () => ({TaskDetails: () => null}))
-// Like the real list, a row redraws only when its key or its task changes.
-vi.mock('~/widget/fastList', async () => {
-    const {memo} = await import('react')
-    const Row = memo(({item, itemRenderer}) => itemRenderer(item, false))
-    return {
-        FastList: ({items, itemKey, itemRenderer}) =>
-            items.map(item => <Row key={itemKey(item)} item={item} itemRenderer={itemRenderer}/>)
-    }
-})
-vi.mock('~/widget/crudItem', () => ({
-    CrudItem: ({description, descriptionTooltip}) =>
-        <div><span data-description>{description}</span><span data-tooltip>{descriptionTooltip}</span></div>
-}))
-vi.mock('~/widget/listItem', () => ({ListItem: ({children}) => children}))
-vi.mock('~/widget/sectionLayout', () => ({
-    SectionLayout: ({children}) => children,
-    TopBar: () => null,
-    Content: ({children}) => children
-}))
-vi.mock('~/widget/layout', () => ({Layout: ({children}) => children}))
-vi.mock('~/widget/searchBox', () => ({SearchBox: () => null}))
-vi.mock('~/widget/buttons', () => ({Buttons: () => null}))
-vi.mock('~/widget/scrollable', () => ({Scrollable: ({children}) => children}))
+import {actionBuilder} from '~/action-builder'
+import {guiRoot} from '~/guiRoot.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import crudItemStyles from '~/widget/crudItem.module.css'
 
 import {Tasks} from './tasks'
 
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
+stubMessages(key => key)
 
 describe('Tasks', () => {
-    it('shows the folders of a recipe task once they load', () => {
+    it('shows the folders of a recipe task once they load', async () => {
         const task = recipeTask({folderId: 'brazil', recipeName: 'Mosaic 2024'})
-        renderTasks({tasks: [task], folders: []})
+        await renderTasks({tasks: [task], folders: []})
 
-        renderTasks({tasks: [task], folders: [folder('amazon', 'Amazon'), folder('brazil', 'Brazil', 'amazon')]})
+        await renderTasks({tasks: [task], folders: [folder('amazon', 'Amazon'), folder('brazil', 'Brazil', 'amazon')]})
 
         expect(descriptions()).toEqual(['/Amazon/Brazil/Mosaic 2024'])
     })
 
-    it('finds the folder of a task made before projects were renamed folders', () => {
+    it('finds the folder of a task made before projects were renamed folders', async () => {
         const task = recipeTask({projectId: 'brazil', recipeName: 'Mosaic 2024'})
 
-        renderTasks({tasks: [task], folders: [folder('brazil', 'Brazil')]})
+        await renderTasks({tasks: [task], folders: [folder('brazil', 'Brazil')]})
 
         expect(descriptions()).toEqual(['/Brazil/Mosaic 2024'])
     })
 
-    it('gives the whole path of a recipe task on hover, as the row may cut it', () => {
+    it('gives the whole path of a recipe task on hover, as the row may cut it', async () => {
         const task = recipeTask({folderId: 'brazil', recipeName: 'Mosaic 2024'})
 
-        renderTasks({tasks: [task], folders: [folder('amazon', 'Amazon'), folder('brazil', 'Brazil', 'amazon')]})
+        await renderTasks({tasks: [task], folders: [folder('amazon', 'Amazon'), folder('brazil', 'Brazil', 'amazon')]})
 
         expect(descriptionTooltips()).toEqual(['/Amazon/Brazil/Mosaic 2024'])
     })
 })
 
-let container
 let root
 
 beforeEach(() => {
-    container = document.createElement('div')
-    document.body.appendChild(container)
-    root = createRoot(container)
+    vi.useFakeTimers()
+    root = guiRoot()
 })
 
 afterEach(() => {
-    act(() => root.unmount())
-    container.remove()
+    root.dispose()
+    vi.useRealTimers()
 })
 
-// connect() gives the page its stream; no task action is running here.
-const renderTasks = ({tasks, folders}) =>
-    act(() => root.render(<Tasks tasks={tasks} folders={folders} stream={() => ({active: false})}/>))
+const renderTasks = ({tasks, folders}) => act(async () => {
+    actionBuilder('SHOW_TASKS').set('tasks', tasks).set('process.folders', folders).dispatch()
+    root.render(<Tasks/>)
+})
 
-const descriptions = () =>
-    [...container.querySelectorAll('[data-description]')].map(element => element.textContent)
+const descriptionElements = () => [...root.container.querySelectorAll(`.${crudItemStyles.description}`)]
+const descriptions = () => descriptionElements().map(element => element.textContent)
 
-const descriptionTooltips = () =>
-    [...container.querySelectorAll('[data-tooltip]')].map(element => element.textContent)
+const descriptionTooltips = () => {
+    const [description] = descriptionElements()
+    Object.defineProperties(description, {scrollWidth: {value: 200}, clientWidth: {value: 100}})
+    act(() => description.dispatchEvent(new MouseEvent('mouseover', {bubbles: true})))
+    act(() => vi.advanceTimersByTime(1500))
+    return [...document.querySelectorAll('.rc-tooltip .rc-tooltip-inner')].map(element => element.textContent)
+}
 
 const recipeTask = ({recipeName, ...taskInfo}) => ({
     id: 'task-1',

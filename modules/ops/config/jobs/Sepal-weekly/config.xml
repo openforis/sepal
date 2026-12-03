@@ -1,7 +1,7 @@
 <?xml version='1.1' encoding='UTF-8'?>
 <project>
   <actions/>
-  <description>Weekly clean build of dev: every image layer rebuilt on the latest base images, every test suite run and the R package caches emptied. Disabled until registry cleanup is accepted and the tests are fast and reliable enough; enable it by changing the seeded job configuration and redeploying ops.</description>
+  <description>Weekly clean build of dev. Rebuilds every image layer on the latest base images, runs every test suite and reuses compatible cached R package binaries. Disabled until registry cleanup is accepted and the tests are fast and reliable enough. Enable it by changing the seeded job configuration and redeploying ops.</description>
   <keepDependencies>false</keepDependencies>
   <properties>
     <jenkins.model.BuildDiscarderProperty>

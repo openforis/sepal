@@ -1,7 +1,11 @@
-import {afterEach, describe, expect, it} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {ccdcChart, ccdcChartRows, ccdcExportRecords} from './ccdcChart'
 import {toT} from './t'
+
+// The fixtures use UTC dates. The local-midnight cases supply their own timezones.
+beforeEach(() => vi.stubEnv('TZ', 'UTC'))
+afterEach(() => vi.unstubAllEnvs())
 
 // Two segments in Unix milliseconds (dateFormat 2): A fitted from day 5 to day 10, B from day 20 to day 25, charted
 // from day 0 to day 30.
@@ -83,7 +87,7 @@ describe('the model of a CCDC chart', () => {
         ['Pacific/Kiritimati', '2019-12-31T10:00:00.000Z'],
         ['America/Los_Angeles', '2020-01-01T08:00:00.000Z']
     ])('is evaluated in %s at the instant its date is exported with, local midnight, over a leap day', (timezone, firstMidnight) => {
-        inTimezone(timezone)
+        vi.stubEnv('TZ', timezone)
         const sloped = segmentsOf([2020, 2021, {intercept: 0.1, slope: 0.5, rmse: 0.01}])
         const chart = ccdcChart({band: 'ndvi', latLng: PIXEL, dateFormat: 1, segments: sloped})
 
@@ -154,15 +158,6 @@ const START = Date.UTC(2020, 0, 1)
 const PIXEL = {lat: 1, lng: 2}
 const A = {intercept: 1, rmse: 0.1}
 const B = {intercept: 2, rmse: 0.2}
-const ORIGINAL_TIMEZONE = process.env.TZ
-
-afterEach(() => {
-    process.env.TZ = ORIGINAL_TIMEZONE
-})
-
-const inTimezone = timezone => {
-    process.env.TZ = timezone
-}
 
 function day(n) {
     return START + n * DAY

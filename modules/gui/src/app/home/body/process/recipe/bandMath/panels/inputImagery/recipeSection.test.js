@@ -1,4 +1,8 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
+
+import {registerPanelRecipeTypes} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
+
+import {RecipeSection} from './recipeSection'
 
 // What Band Math takes from a recipe chosen as an input image. Selecting a source brings over what that
 // source says about its output - the presets its type derives AND the styles someone made for it - so a
@@ -7,21 +11,10 @@ import {describe, expect, it, vi} from 'vitest'
 // Derived from a Band Math recipe over one radar image, whose output carries `VV`, `VH` and a calculated
 // `ratio`.
 
-vi.mock('~/compose', () => ({
-    compose: (Component, ..._wrappers) => Component,
-    composeHoC: () => Component => Component
-}))
-
-vi.mock('~/app/home/body/process/recipe/sources/recipeInput', () => ({RecipeInput: () => null}))
-
-vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({
-    getRecipeType: () => ({
-        getAvailableBands: () => ({VV: {}, VH: {}}),
-        getPreSetVisualizations: recipe => recipe.model.presets || []
-    })
-}))
-
-const {RecipeSection} = await import('./recipeSection')
+registerPanelRecipeTypes(() => [{
+    id: 'RADAR_MOSAIC',
+    getPreSetVisualizations: recipe => recipe.model.presets || []
+}])
 
 const OWN_STYLE = {id: 'v-vv', bands: ['VV'], type: 'continuous', userDefined: true}
 const PRESET = {id: 'p-vvvh', bands: ['VV', 'VH'], type: 'rgb'}

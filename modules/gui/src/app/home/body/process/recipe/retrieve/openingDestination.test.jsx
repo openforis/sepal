@@ -1,17 +1,22 @@
-import {describe, expect, it, vi} from 'vitest'
+import {NEVER} from 'rxjs'
+import {afterEach, describe, expect, it} from 'vitest'
 
-// The fields get what their HOCs would hand them; the rule itself is tested with proposedDestination.
+import {guiRoot} from '~/guiRoot.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {Form} from '~/widget/form'
+import {withForm} from '~/widget/form/form'
 
-vi.mock('~/compose', () => ({
-    compose: Component => Component,
-    composeHoC: () => Component => Component
+import {PanelRecipe} from '../../recipeSession/activatePanel.test.fixtures'
+import {stubPanelApi} from '../../recipeSession/panelDependencies.test.fixtures'
+import {disposeInstalledSessions, installStore} from '../../recipeSession/recipeSession.test.fixtures'
+import {AssetDestination} from './assetDestination'
+import {WorkspaceDestination} from './workspaceDestination'
+
+stubMessages(key => key)
+stubPanelApi(() => ({
+    gee: {assetMetadata$: () => NEVER},
+    userFiles: {listFiles$: () => NEVER}
 }))
-vi.mock('~/connect', () => ({connect: () => Component => Component}))
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/apiRegistry', () => ({default: {}}))
-
-const {AssetDestination} = await import('./assetDestination')
-const {WorkspaceDestination} = await import('./workspaceDestination')
 
 const ASSET_ROOT = 'projects/me/assets'
 
@@ -19,19 +24,16 @@ describe('an asset destination opening empty', () => {
     it('proposes the folders below an ancestor under the asset destination it remembers, as a valid asset id', () => {
         const kenya = folder('kenya', {defaultAssetFolder: 'users/me/kenya_exports', defaultWorkspaceFolder: 'kenya/files'})
         const year = folder('2024', {parentId: kenya.id})
-        const assetInput = input()
 
-        mount(AssetDestination, {assetInput, folders: [kenya, year], folderId: year.id, recipeName: 'Kenya classif'})
+        mount(AssetDestination, {folders: [kenya, year], folderId: year.id, recipeName: 'Kenya classif'})
 
-        expect(assetInput.value).toBe('users/me/kenya_exports/2024/Kenya_classif')
+        expect(destinationValue()).toBe('users/me/kenya_exports/2024/Kenya_classif')
     })
 
     it('proposes the recipe under the first asset root while the folder list has not loaded', () => {
-        const assetInput = input()
+        mount(AssetDestination, {folders: undefined, folderId: 'kenya', recipeName: 'classif'})
 
-        mount(AssetDestination, {assetInput, folders: undefined, folderId: 'kenya', recipeName: 'classif'})
-
-        expect(assetInput.value).toBe(`${ASSET_ROOT}/classif`)
+        expect(destinationValue()).toBe(`${ASSET_ROOT}/classif`)
     })
 })
 
@@ -39,31 +41,40 @@ describe('a workspace destination opening empty', () => {
     it('proposes the folders below an ancestor under the workspace destination it remembers', () => {
         const kenya = folder('kenya', {defaultAssetFolder: 'users/me/kenya_exports', defaultWorkspaceFolder: 'kenya/files'})
         const year = folder('2024', {parentId: kenya.id})
-        const workspacePathInput = input()
 
-        mount(WorkspaceDestination, {workspacePathInput, folders: [kenya, year], folderId: year.id, recipeName: 'classif'})
+        mount(WorkspaceDestination, {folders: [kenya, year], folderId: year.id, recipeName: 'classif'})
 
-        expect(workspacePathInput.value).toBe('kenya/files/2024/classif')
+        expect(destinationValue()).toBe('kenya/files/2024/classif')
     })
 })
 
 const folder = (id, fields = {}) => ({id, name: id, parentId: null, ...fields})
 
-const input = () => ({
-    value: null,
-    set(value) {
-        this.value = value
-    },
-    setInvalid: () => {}
-})
+const DestinationForm = withForm({fields: {destination: new Form.Field(), strategy: new Form.Field()}})(
+    ({Destination, inputs: {destination, strategy}}) => Destination === AssetDestination
+        ? <AssetDestination label='Destination' type='Image' assetInput={destination} strategyInput={strategy}/>
+        : <WorkspaceDestination label='Destination' workspacePathInput={destination}/>
+)
 
-const mount = (Destination, props) => {
-    const destination = new Destination({
-        assetRoots: [ASSET_ROOT],
-        strategyInput: input(),
-        addSubscription: subscription => subscription.unsubscribe(),
-        ...props
+let root
+
+afterEach(() => root?.dispose())
+
+const mount = (Destination, {folders, folderId, recipeName}) => {
+    const id = 'recipe'
+    root = guiRoot({
+        process: {folders, loadedRecipes: {[id]: {id, title: recipeName, folderId}}, tabs: []},
+        assets: {roots: [ASSET_ROOT]},
+        user: {currentUser: {}}
+    }, store => {
+        installStore(store, {load$: () => NEVER})
+        return disposeInstalledSessions
     })
-    destination.setState = state => Object.assign(destination.state, state)
-    destination.componentDidMount()
+    root.render(
+        <PanelRecipe id={id}>
+            <DestinationForm Destination={Destination}/>
+        </PanelRecipe>
+    )
 }
+
+const destinationValue = () => root.container.querySelector('input').value

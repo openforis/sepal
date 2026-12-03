@@ -2,14 +2,17 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {selectFrom} from '~/stateUtils'
 import lookStyles from '~/style/look.module.css'
+import * as formatter from '~/translate'
 import listItemStyles from '~/widget/listItem.module.css'
+import * as tooltipView from '~/widget/tooltip'
 
 // A saved input of Classification, Regression or Unsupervised Classification, as the editor they share learns its
 // source's bands over a real store: its band sets - image bands, and an index derived from them - are the user's, kept
@@ -18,16 +21,16 @@ import listItemStyles from '~/widget/listItem.module.css'
 // Whether a selection is one its source provides is judged through the recipe's output read
 // (recipe/classification/inputBandSets.test.jsx).
 
-const fake = vi.hoisted(() => ({requests: []}))
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', async () => {
+const fake = {requests: []}
+const io = {storage: null}
+stubPanelApi(async () => {
     const {NEVER, of, Subject} = await import('rxjs')
     const request = id => {
         const answer$ = new Subject()
         fake.requests.push({id, answer$})
         return answer$
     }
-    return {default: {
+    return {
         recipe: {
             save$: request => io.storage.save$(request),
             load$: id => of({id, type: 'MOSAIC', revision: 1, model: {}}),
@@ -38,31 +41,21 @@ vi.mock('~/apiRegistry', async () => {
             assetMetadata$: ({asset}) => request(asset),
             datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}})
         }
-    }}
+    }
 })
-vi.mock('~/app/home/body/process/recipeTypeRegistry', async importOriginal => ({
-    ...await importOriginal(),
-    getRecipeType: id => ({id, imageSource: true, getPreSetVisualizations: () => []})
-}))
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : `${key}`}))
+registerPanelRecipeTypes(() => ['STACK', 'CLASSIFICATION', 'MOSAIC', 'BAND_MATH', 'REMAPPING'].map(id => ({
+    id,
+    sourceRequirements: [],
+    getPreSetVisualizations: () => []
+})))
+stubPanelFunctions(formatter, {msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : `${key}`})
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltipView, {
     Tooltip: ({msg, disabled, children}) => msg && !disabled && typeof msg !== 'function'
         ? <span data-tooltip={JSON.stringify([msg].flat().filter(Boolean))}>{children}</span>
         : children
-}))
-// The panel editing one input is open for the input it was activated with, until it closes.
-vi.mock('~/widget/activation/activatable', async () => {
-    const {useState} = await import('react')
-    return {
-        withActivatable: ({id}) => Component => props => {
-            const [active, setActive] = useState(true)
-            return id === 'inputImage' && active
-                ? <Component {...props} activatable={{active, imageId: 'input-a', activate: () => setActive(true), deactivate: () => setActive(false)}}/>
-                : null
-        }
-    }
 })
+// The panel editing one input is open for the input it was activated with, until it closes.
 
 const {InputImage} = await import('./inputImage')
 const {EventShield} = await import('~/widget/eventShield')
@@ -345,7 +338,7 @@ const editInput = async (saved = SAVED) => {
     root = createRoot(container)
     await act(async () => root.render(
         <Provider store={store}>
-            <Recipe id={ID}>
+            <PanelRecipe id={ID}>
                 <EventShield>
                     <PortalContainer/>
                     <PortalContainer id='panels'/>
@@ -353,9 +346,10 @@ const editInput = async (saved = SAVED) => {
                         <InputImage/>
                     </PortalContext>
                 </EventShield>
-            </Recipe>
+            </PanelRecipe>
         </Provider>
     ))
+    await openPanel(ID, 'inputImage', {imageId: 'input-a'})
     await settled()
 }
 

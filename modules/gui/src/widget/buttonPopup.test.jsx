@@ -1,71 +1,70 @@
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {Provider} from 'react-redux'
+import {legacy_createStore as createStore} from 'redux'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
-vi.mock('~/connect', () => ({connect: () => Component => Component}))
-vi.mock('~/widget/floatingBox', () => ({
-    FloatingBox: ({children}) => <div data-testid='floating-box'>{children}</div>
-}))
-vi.mock('~/widget/tooltip', () => ({Tooltip: ({children}) => children}))
+import {initStore} from '~/store'
 
 import {Button} from './button'
 import buttonStyles from './button.module.css'
 import {ButtonGroup} from './buttonGroup'
 import {ButtonPopup} from './buttonPopup'
+import {EventShield} from './eventShield'
+import {DEFAULT_PORTAL_CONTAINER_ID} from './portal'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
+let container, portal, root, store, restoreStore
+
+beforeEach(() => {
+    store = createStore(() => ({dimensions: {width: 1280, height: 800}}))
+    restoreStore = initStore(store)
+    portal = document.createElement('div')
+    portal.id = DEFAULT_PORTAL_CONTAINER_ID
+    container = document.createElement('div')
+    document.body.append(portal, container)
+    root = createRoot(container)
+})
+
+afterEach(() => {
+    act(() => root.unmount())
+    container.remove()
+    portal.remove()
+    restoreStore()
+})
+
+const render = children => act(() => root.render(
+    <Provider store={store}>
+        <EventShield>{children}</EventShield>
+    </Provider>
+))
+
 describe('ButtonPopup disabled state', () => {
-    let container, root
+    const picker = () => portal.querySelector('[data-testid="picker"]')
 
-    const render = disabled => {
-        act(() => root.render(
-            <ButtonPopup disabled={disabled}>
-                <div data-testid='picker'/>
-            </ButtonPopup>
-        ))
-    }
-
-    beforeEach(() => {
-        container = document.createElement('div')
-        document.body.appendChild(container)
-        root = createRoot(container)
-    })
-
-    afterEach(() => {
-        act(() => root.unmount())
-        container.remove()
-    })
+    const show = disabled => render(
+        <ButtonPopup disabled={disabled}>
+            <div data-testid='picker'/>
+        </ButtonPopup>
+    )
 
     it('stays closed when re-enabled after being disabled while open', () => {
-        render(false)
+        show(false)
         act(() => container.querySelector('button').click())
-        expect(container.querySelector('[data-testid="picker"]')).not.toBeNull()
+        expect(picker()).not.toBeNull()
 
-        render(true)
-        expect(container.querySelector('[data-testid="picker"]')).toBeNull()
+        show(true)
+        expect(picker()).toBeNull()
 
-        render(false)
-        expect(container.querySelector('[data-testid="picker"]')).toBeNull()
+        show(false)
+        expect(picker()).toBeNull()
     })
 })
 
 describe('ButtonPopup in a joined group', () => {
-    let container, root
-
-    beforeEach(() => {
-        container = document.createElement('div')
-        document.body.appendChild(container)
-        root = createRoot(container)
-    })
-
-    afterEach(() => {
-        act(() => root.unmount())
-        container.remove()
-    })
-
     it('leaves the buttons in its popup out of the group', () => {
-        act(() => root.render(
+        render(
             <ButtonGroup spacing='none'>
                 <Button label='before'/>
                 <ButtonPopup label='open'>
@@ -73,14 +72,14 @@ describe('ButtonPopup in a joined group', () => {
                 </ButtonPopup>
                 <Button label='after'/>
             </ButtonGroup>
-        ))
-        act(() => buttonLabelled('open').click())
+        )
+        act(() => buttonLabelled(container, 'open').click())
 
-        expect(isJoined(buttonLabelled('inside'))).toBe(false)
+        expect(isJoined(buttonLabelled(portal, 'inside'))).toBe(false)
     })
 
-    const buttonLabelled = label =>
-        [...container.querySelectorAll('button')].find(({textContent}) => textContent.includes(label))
+    const buttonLabelled = (element, label) =>
+        [...element.querySelectorAll('button')].find(({textContent}) => textContent.includes(label))
 
     const isJoined = button =>
         button.classList.contains(buttonStyles['join-left']) || button.classList.contains(buttonStyles['join-right'])

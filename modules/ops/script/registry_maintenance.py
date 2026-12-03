@@ -6,17 +6,19 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import signal
 import subprocess
 import sys
 import time
 from uuid import uuid4
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import xml.etree.ElementTree as ET
 
 from registry_cleanup import BUILD, CleanupError, Registry, plan_cleanup
 
 MAINTENANCE = 'maintenance/registry-cleanup'
+MARKER_LIFETIME = timedelta(days=14)
 GC_LABEL = 'org.openforis.sepal.registry-gc'
 R_CACHE_RESET = 'sepal-r-cache-reset'
 R_CACHE_RESET_LABEL = 'org.openforis.sepal.r-cache-reset'
@@ -38,7 +40,9 @@ class GitTags:
             sha, ref = line.split()
             name = ref.removeprefix('refs/tags/')
             if name.endswith('^{}'):
-                refs[name[:-3]] = sha
+                # Cleanup leases the tag object it observed. Build and deployment records use commits.
+                if not name.startswith('deploying/'):
+                    refs[name[:-3]] = sha
             else:
                 refs.setdefault(name, sha)
         return refs
@@ -47,12 +51,29 @@ class GitTags:
         ref = 'refs/tags/' + name
         self.git('push', '--quiet', '--force-with-lease=' + ref + ':', 'origin', commit + ':' + ref)
 
-    def remove(self, name):
+    def remove(self, name, expected=None):
         ref = 'refs/tags/' + name
-        found = self.git('ls-remote', '--refs', 'origin', ref)
-        if found:
-            sha, _ = found.split()
-            self.git('push', '--quiet', '--force-with-lease=' + ref + ':' + sha, 'origin', ':' + ref)
+        if expected is None:
+            found = self.git('ls-remote', '--refs', 'origin', ref)
+            if not found:
+                return
+            expected, _ = found.split()
+        self.git('push', '--quiet', '--force-with-lease=' + ref + ':' + expected, 'origin', ':' + ref)
+
+    def expire(self, markers):
+        refs = [('refs/tags/' + name, sha) for name, sha in markers.items()]
+        self.git('push', '--quiet', '--atomic', *('--force-with-lease=' + ref + ':' + sha for ref, sha in refs),
+            'origin', *(':' + ref for ref, _ in refs))
+
+    def record_deployment(self, name, marker, commit):
+        record_ref, marker_ref = 'refs/tags/' + name, 'refs/tags/' + marker
+        try:
+            self.git('push', '--quiet', '--atomic', '--force-with-lease=' + record_ref + ':',
+                '--force-with-lease=' + marker_ref + ':' + commit, 'origin', commit + ':' + record_ref, ':' + marker_ref)
+        except CleanupError:
+            refs = self.read()
+            if refs.get(name) != commit or marker in refs:
+                raise
 
     def ensure_commit(self, commit):
         if not re.fullmatch('[0-9a-f]{40}', commit):
@@ -84,7 +105,7 @@ class GitTags:
         return ['openforis/' + name for name in names]
 
 
-def protect_run(git, environment, build, record, command, *, wait=False):
+def protect_run(git, environment, build, record, command, *, wait=False, legacy=False, expected_commit=None):
     if not BUILD.fullmatch(build) or not re.fullmatch('[a-z0-9-]+', environment):
         raise CleanupError('Invalid build or deployment environment')
     commit = git.read().get('build-' + build)
@@ -94,41 +115,58 @@ def protect_run(git, environment, build, record, command, *, wait=False):
         commit = git.read().get('build-' + build)
     if commit is None:
         raise CleanupError(f'Missing remote build-{build} tag')
+    if expected_commit and commit != expected_commit:
+        raise CleanupError(f'Remote build-{build} no longer matches the selected sources')
     git.ensure_commit(commit)
     started = datetime.now(timezone.utc)
     marker = f'deploying/{environment}/{started.strftime("%Y%m%dT%H%M%S.%fZ")}/{build}/{uuid4().hex}'
     git.create(marker, commit)
     try:
         refs = git.read()
+        if refs.get(marker) != commit:
+            raise CleanupError('Cannot confirm deployment protection')
         if MAINTENANCE in refs:
             raise CleanupError('Registry cleanup is active or needs recovery; run Sepal-cleanup in dry-run mode')
     except BaseException:
-        git.remove(marker)
+        git.remove(marker, commit)
         raise
     print(f'Protecting build {build} with {marker}', flush=True)
-    complete = False
+    dispatch_by = started + timedelta(days=1)
+    status = None
     try:
-        status = child(command, dict(os.environ, SEPAL_REGISTRY_GUARDED='1'))
+        # A legacy launcher may wait at a prompt or for images after acquiring its marker.
+        # The watchdog stays with the launcher even if this guard is killed.
+        if legacy:
+            seconds = int((dispatch_by - datetime.now(timezone.utc)).total_seconds())
+            if seconds <= 0:
+                raise CleanupError('Legacy deployment timed out before dispatch')
+            command = ['timeout', '--kill-after=10s', str(seconds), *command]
+        env = dict(os.environ, SEPAL_REGISTRY_GUARDED='1', SEPAL_DISPATCH_BY=str(int(dispatch_by.timestamp())))
+        status = child(command, env)
         if status:
             return status
-        if record:
-            prefix = 'deployed/' + environment + '/'
-            earliest = started.strftime('%Y%m%dT%H%M%SZ')
-            refs = git.read()
-            matching = any(name.startswith(prefix) and len(name.split('/')) == 4
-                and name.split('/')[2] >= earliest and name.endswith('/' + build) and sha == commit
-                for name, sha in refs.items())
-            if not matching:
-                name = prefix + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '/' + build
-                git.create(name, commit)
-                if git.read().get(name) != commit:
-                    raise CleanupError('Cannot confirm the deployment record')
-        git.remove(marker)
-        complete = True
-        return 0
     finally:
-        if not complete:
-            print(f'Protection retained: {marker}. Review the operation before removing this remote tag.', file=sys.stderr)
+        if status != 0:
+            print(f'Operation did not complete. Protection retained: {marker}', file=sys.stderr)
+    if record:
+        prefix = 'deployed/' + environment + '/'
+        if legacy:
+            # Older launchers may have already written their own completion record.
+            earliest = started.strftime('%Y%m%dT%H%M%SZ')
+            if any(name.startswith(prefix) and len(name.split('/')) == 4
+                    and name.split('/')[2] >= earliest and name.endswith('/' + build) and sha == commit
+                    for name, sha in git.read().items()):
+                git.remove(marker, commit)
+                return 0
+        name = prefix + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '/' + build
+        print(f'Deployment succeeded. Recording {name} and releasing {marker}', flush=True)
+        try:
+            git.record_deployment(name, marker, commit)
+        except CleanupError as error:
+            raise CleanupError(f'Deployment succeeded. Recording is unconfirmed; check {name} and {marker}. {error}') from error
+    else:
+        git.remove(marker, commit)
+    return 0
 
 
 def child(command, env=None, lock_fd=None):
@@ -244,11 +282,21 @@ def cleanup(git, registry, host, dry_run):
     try:
         git.create(MAINTENANCE, git.git('rev-parse', 'HEAD'))
         refs = git.read()
-        active = sorted(name for name in refs if name.startswith('deploying/'))
-        if active:
-            print('Cleanup skipped; image consumers still have protection (review old markers manually):')
-            for marker in active:
-                print(marker + marker_age(marker))
+        now = datetime.now(timezone.utc)
+        expired = {}
+        blocked = False
+        for name, sha in sorted(refs.items()):
+            if name.startswith('deploying/'):
+                age = marker_age(name, now)
+                if age is not None and age >= MARKER_LIFETIME:
+                    expired[name] = sha
+                    print(f'Expired marker ({age.days} days old): {name}')
+                else:
+                    detail = 'unknown age' if age is None else f'{int(age.total_seconds() // 3600)} hours old'
+                    print(f'Protected marker ({detail}): {name}')
+                    blocked = True
+        if blocked:
+            print('Cleanup skipped; image consumers still have protection')
             return
         try:
             plan = plan_cleanup(registry, refs, git.repositories)
@@ -261,6 +309,12 @@ def cleanup(git, registry, host, dry_run):
             print('DRY RUN: ' + reason)
         if not dry_run:
             host.check_version()
+        for name in expired:
+            build = name.split('/')[3]
+            retention = 'retained' if build in plan.protected else 'outside retention'
+            print(f'{"Would remove" if dry_run else "Removing"} {name} (build {build} is {retention})', flush=True)
+        if expired and not dry_run:
+            git.expire(expired)
         for repo, digest in plan.delete:
             print(f'{"Would delete" if dry_run else "Deleting"} {repo}@{digest}', flush=True)
             if not dry_run:
@@ -282,14 +336,18 @@ def cleanup(git, registry, host, dry_run):
                 signal.signal(signum, handler)
 
 
-def marker_age(marker):
+def marker_age(marker, now):
+    parts = marker.split('/')
+    if len(parts) not in (4, 5) or not BUILD.fullmatch(parts[3]):
+        return None
+    stamp = parts[2]
+    if not re.fullmatch(r'[0-9]{8}T[0-9]{6}(?:\.[0-9]{1,6})?Z', stamp):
+        return None
+    pattern = '%Y%m%dT%H%M%S.%fZ' if '.' in stamp else '%Y%m%dT%H%M%SZ'
     try:
-        stamp = marker.split('/')[2]
-        pattern = '%Y%m%dT%H%M%S.%fZ' if '.' in stamp else '%Y%m%dT%H%M%SZ'
-        age = datetime.now(timezone.utc) - datetime.strptime(stamp, pattern).replace(tzinfo=timezone.utc)
-        return f' ({int(age.total_seconds() // 3600)} hours old' + (', possibly abandoned)' if age.days else ')')
-    except (ValueError, IndexError):
-        return ' (unknown age; still protected)'
+        return now - datetime.strptime(stamp, pattern).replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
 
 
 def recovery_repo(home):
@@ -324,6 +382,9 @@ def main():
     protect.add_argument('--build', required=True)
     protect.add_argument('--record', action='store_true')
     protect.add_argument('--wait', action='store_true')
+    protect.add_argument('--legacy', action='store_true')
+    protect.add_argument('--commit')
+    protect.add_argument('--publish-key', metavar='PATH')
     protect.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
 
@@ -334,8 +395,22 @@ def main():
     signal.signal(signal.SIGINT, cancelled)
     try:
         if args.operation == 'protect':
-            return protect_run(GitTags(args.repo), args.environment, args.build, args.record,
-                args.command[1:] if args.command[:1] == ['--'] else args.command, wait=args.wait)
+            if args.publish_key and (not args.record or args.environment != 'prod' or args.legacy):
+                parser.error('--publish-key requires a recorded, non-legacy production deployment')
+            status = protect_run(GitTags(args.repo), args.environment, args.build, args.record,
+                args.command[1:] if args.command[:1] == ['--'] else args.command, wait=args.wait,
+                legacy=args.legacy, expected_commit=args.commit)
+            if status or not args.publish_key:
+                return status
+            publisher = str(Path(args.repo) / 'bin/publish')
+            published = False
+            try:
+                published = child([publisher, '--key', args.publish_key, '--yes', args.build]) == 0
+            finally:
+                if not published:
+                    print(f'Build {args.build} is deployed to production. Retry publishing with '
+                        f'bin/publish --key {shlex.quote(args.publish_key)} {args.build}', flush=True)
+            return 0 if published else 1
         home = Path(os.environ['JENKINS_HOME'])
         home.mkdir(parents=True, exist_ok=True)
         with (home / 'registry.lock').open('a') as lock:

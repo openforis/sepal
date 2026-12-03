@@ -77,8 +77,8 @@ export const operationLoading = ({recipeId, operation, catalogue}) => {
 // The section of the recipe that a finding over it is said in, as its type's declarations over its output locate the
 // same finding (sourceRequirements.js) - its own, or one of a recipe it references, where a declaration names that
 // edge's role (`upstreamReferences`) - or null where none does.
-export const sectionOfFindings = (recipe, findings) => {
-    const declarations = (getRecipeType(recipe.type)?.sourceRequirements || []).filter(({outputDiagnostics}) => outputDiagnostics)
+export const sectionOfFindings = (recipe, findings, recipeTypeOf = getRecipeType) => {
+    const declarations = (recipeTypeOf(recipe.type)?.sourceRequirements || []).filter(({outputDiagnostics}) => outputDiagnostics)
     const own = findings
         .filter(({recipePath = []}) => recipePath.length === 1 && recipePath[0] === recipe.id)
         .flatMap(finding => declarations.filter(({outputDiagnostics: {codes, itemOf}}) =>

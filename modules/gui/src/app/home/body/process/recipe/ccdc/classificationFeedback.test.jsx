@@ -3,15 +3,19 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {of} from 'rxjs'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, openStoredRecipe} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as formatter from '~/translate'
 import {EventShield} from '~/widget/eventShield'
+import {Notifications} from '~/widget/notifications'
 import {PortalContainer, PortalContext} from '~/widget/portal'
+import * as tooltipView from '~/widget/tooltip'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
 
 // The Classification a CCDC's Sources select is part of its analysis, whatever its breakpoint bands (type/ccdc.js):
@@ -20,8 +24,8 @@ import {tooltipText} from '~/widget/tooltip.test.fixtures'
 // computes, which trains it, and for breakpoint bands of the images alike. The panel, store, source runtime and recipe types are real; storage answers as
 // the recipe module does, Earth Engine the bands of a recipe's image or an asset at once - a radar asset's VV and VH.
 
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', () => ({default: {
+const io = {storage: null}
+stubPanelApi(() => ({
     gee: {
         bands$: ({recipe, asset}) => of(recipe?.type === 'CCDC'
             ? ['tStart', 'tEnd', 'tBreak', 'numObs', 'changeProb', 'ndvi_coefs', 'ndvi_rmse', 'ndvi_magnitude']
@@ -30,35 +34,28 @@ vi.mock('~/apiRegistry', () => ({default: {
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
     },
     recipe: {load$: id => io.storage.load$(id), loadAll$: () => of(LISTING), save$: request => io.storage.save$(request)}
-}}))
-vi.mock('~/translate', () => ({msg: (key, values) => {
-    const text = [key].flat().join('.')
-    return values ? `${text} ${JSON.stringify(values)}` : text
-}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
+}))
+stubPanelFunctions(formatter, {
+    msg: (key, values) => {
+        const text = [key].flat().join('.')
+        return values ? `${text} ${JSON.stringify(values)}` : text
+    }
+})
+stubPanelFunctions(Notifications, {error: () => {}})
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltipView, {
     Tooltip: ({msg, disabled, children}) => !disabled && [msg].flat().map(tooltipText).some(line => typeof line === 'string')
         ? <span data-tooltip={JSON.stringify([msg].flat().map(tooltipText).filter(line => typeof line === 'string'))}>{children}</span>
         : children
-}))
-// The Sources panel is open.
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: () => Component => props => (
-        <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-    )
-}))
+})
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: ccdc} = await import('./ccdc')
 const {default: classification} = await import('../classification/classification')
 const {default: opticalMosaic} = await import('../opticalMosaic/opticalMosaic')
 const {Sources} = await import('./panels/sources/sources')
 const {retrieveAvailability} = await import('../requirements/operationAvailability')
 
-addRecipeType(ccdc())
-addRecipeType(classification())
-addRecipeType(opticalMosaic())
+registerPanelRecipeTypes(() => [ccdc(), classification(), opticalMosaic()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -70,6 +67,22 @@ afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+})
+
+it('locates incompatible classifier inputs at Sources through the registered recipe type', () => {
+    const recipe = ccdcRecipe({breakpointBands: ['VV']})
+    Object.assign(recipe.model.sources, {dataSetType: 'RADAR', dataSets: {SENTINEL_1: ['SENTINEL_1']}})
+    const records = [recipe, classificationRecipe({classifier: RANDOM_FOREST, points: true}), mosaicRecipe()]
+    const state = {process: {loadedRecipes: Object.fromEntries(records.map(record => [record.id, record]))}}
+
+    const {gate} = retrieveAvailability({state, recipe, heldFor: () => null})
+
+    expect(gate).toMatchObject({
+        withdraw: true, read: {
+            item: {path: ['model', 'sources', 'dataSets']},
+            verdict: {diagnostic: {diagnostics: [{code: 'UNSUPPLIED_CLASSIFIER_INPUTS', missing: ['red', 'nir']}]}}
+        }
+    })
 })
 
 describe.each([
@@ -305,14 +318,15 @@ async function render() {
                 <PortalContainer id='test-portal'/>
                 <PortalContext id='test-portal'>
                     <EventShield>
-                        <Recipe id={CCDC}>
+                        <PanelRecipe id={CCDC}>
                             <Sources/>
-                        </Recipe>
+                        </PanelRecipe>
                     </EventShield>
                 </PortalContext>
             </SourceRuntimeProvider>
         </Provider>
     ))
+    await openPanel(CCDC, 'sources')
     await settled()
 }
 

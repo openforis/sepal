@@ -1,7 +1,9 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
+
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 // msg() needs the React intl provider; the key is what matters here.
-vi.mock('~/translate', () => ({msg: key => key}))
+stubMessages(key => key)
 
 import {launchFailureMessage, launchFailureRetry} from './instanceLaunchFailure'
 

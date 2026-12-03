@@ -1,31 +1,11 @@
 # SEPAL workplan
-Calibration behaviour in time-series isn't consistent with optical mosaic.
 
-Retry tasks, open recipe creating a task. Warn when recipe or its dependencies changed
+Open work for recipes, tasks, applications and infrastructure. Reproduce reported symptoms before choosing a
+fix and record proposal scope and acceptance criteria. Entries are unscheduled unless marked next. Server
+preview readiness and the wider band presentation review remain deferred.
 
-MySQL -> PostgreSQL
-
-AQS keys - separate for PROD and DEV, locked to specific regions.
-
-Redo the backup scripts
-
-Don't do all AOI rendering using EE. For Countries/areas, serve PMTiles perhaps, polygons - client rendered? Only custom EE tables throw EE
-
-
-The single backlog for SEPAL recipes, tasks, applications and infrastructure. Reports need reproduction;
-proposals need bounded scope and acceptance criteria; research questions do not select an implementation.
-Except where an item is explicitly marked next, no ordering, delivery date or deployment is implied.
-Server-preview readiness and the broader band-presentation review remain explicitly deferred.
-
-Technical documents retain current behavior, compatibility constraints and detailed target contracts.
-Add and maintain planned work here; link to those documents for design detail instead of keeping parallel roadmaps.
-
-| Technical reference | Scope |
-| --- | --- |
-| [Recipe architecture](recipes/data-sources.md) | Shared contracts and the design-document index. |
-| [Recipe notes](../recipes/README.md) | Current behavior, compatibility and verification. |
-| [Task architecture](tasks/orchestration.md) | Current task ownership and proposed durable execution contracts. |
-| [Imagery workspace](imagery-workspace.md) | Proposed GIS integration mechanisms and acceptance criteria. |
+Current contracts live in [Recipe architecture](recipes/data-sources.md), [Recipe notes](../recipes/README.md),
+[Task architecture](tasks/orchestration.md) and [Imagery workspace](imagery-workspace.md).
 
 ## Recipe correctness
 
@@ -157,7 +137,8 @@ Remapping's proposed [default class](#default-or-fallback-class) is specified be
 | Item | Scope and acceptance |
 | --- | --- |
 | Charted-pixel map marker | Follow the chart recipe/pixel; remove or hide it on closure/tab change. Decide marker interaction separately from chart validity. |
-| AOI redraw efficiency | Measure unrelated geometry/redraw work; avoid it without suppressing real changes or stale-response cancellation. |
+| AOI redraw efficiency | Measure unrelated redraws and avoid them while preserving real changes and cancellation of stale responses. |
+| Standard AOI rendering | Compare PMTiles and client-rendered polygons for countries and areas. Assess reserving Earth Engine rendering for custom EE tables. |
 | Cycle diagnostics | Carry structured cycle paths through shared layer-error presentation, using known names and a safe fallback. Preserve execution rejection. |
 | Standalone asset visualization selection | Reconcile to the first candidate only after a successful current read; preserve intent through pending/failed/empty answers and never delete local styles. |
 | Large categorical default palettes | Assess shared interpolation by entry position/count. Preserve saved colors and verify Class Change's one-based codes. |
@@ -300,52 +281,19 @@ with the chosen policy, including unknown categories and genuinely masked pixels
 
 ## GUI code organization
 
-The [shared recipe GUI reorganization](#shared-recipe-gui-organization) is implemented. These follow-up candidates
-are confirmed by code and imports, not by file count alone. Keep each move bounded and preserve behavior and existing
-lifecycle, acquisition, caching and validation owners.
+The current layout and ownership are documented in [GUI source runtime](recipes/gui-source-runtime.md#code-layout).
+Remaining moves and ownership decisions:
 
-The GUI import graph is acyclic, and test mocks used solely to cut those cycles have been removed. Import-time side
-effects still need review when changing import order. Shared support now lives in leaf modules: the user-details hint
-(`app/home/user/userDetailsHint.js`), notification publication (`widget/notificationPublisher.js`, behind the
-`Notifications` API) and the Earth Engine credential generation (`credentialId.js` in `process/sourceRuntime/`).
+- Give the shared AOI and radar-options panels in `mosaic/` a shared location with their tests, styles and
+  `mosaicRecipe.js`.
+- Check ownership of `classification/bands.js` and `ccdc/segmentsAsset.js`, which shared collection and
+  capability code read.
+- Handle mosaic catalogues, bands, processing panels and `~/sources.js` with
+  [source planning](#source-planning-and-temporal-collection-composition).
 
-- **Application code out of `widget/`.** The application monitors live in `app/home/monitoring/`; the asset listing
-  and selection in `browse/assets/`, workspace browsing in `browse/files/`, Retrieve's destination fields in
-  `recipe/retrieve/` and the recipe selector (`RecipeInput`, Map Layers and the training samplers included) in
-  `recipe/sources/`. `Form.AssetCombo` and `Form.AssetInput` stay in `widget/form/`, the adapter being the widget
-  library's one import of the asset feature, and the input reading the map's asset parser. Beyond them, only the
-  legend widgets import `app/`: the recipe context, and the map's context and legend builder. Keep generic controls in
-  the widget library.
-- **Recipe-session support out of the `process/` root.** What the session holds of storage - drafts, cache
-  acceptance and claims, listing authority and save coordination - lives in `process/recipeSession/`, which gives each
-  store its one session (`recipeSession.js`, [lifetime](recipes/gui-source-runtime.md#recipe-session)). The folder
-  imports what saving needs - `apiRegistry`, `hash`, `gzip`, the store and action builder, event publication,
-  translations and notifications - and nothing of `process/`. The process entry points keep the orchestration
-  (`recipe.jsx`, which hands opening, saving and forgetting to the installed store's session and re-exports
-  `saveStatePath`), `recipeAccess.jsx` and `recipeContext.jsx`, the registries, screens, menus and shared form
-  panel.
-- **Feature-layer code in `app/home/map/`.** The Earth Engine table-asset overlay lives in `map/eeTableAsset/`: its
-  options panel, the style, filter, category and asset-style helpers, and `eeTableAssetLayer.jsx`, the one renderer that
-  reads that style and filter. The overlay stack stays in the root: `featureLayers.jsx` renders every overlay type and
-  `featureLayerOrder.js` orders them, while `eeTableLayer.jsx` also draws the AOI, which keeps its own style and panel.
-  Legend helpers are not grouped by name: `legendBuilder.jsx` and `legendValue.js` serve recipe legends, `visParams/`
-  and `widget/legend/`; `legendImport.jsx` serves those legends and the table-asset panel; `legendLayer.jsx` is a
-  presentation overlay beside palette and values. Preserve the `visParams/`, `imageLayerSource/`, `tileProvider/` and
-  `tileManager/` boundaries rather than reshuffling the map tree.
-- **Application preferences in `app/preferences/`.** `themeSelector.jsx` and `languageSelector.jsx` serve both Landing
-  and the authenticated user menu: Landing shows the theme selector and its intro the language selector, and the user
-  menu offers both as the popups of its preference entries. The folder sits beside `landing/` and `home/`, which both
-  import it while it imports neither. The selectors hold no state of their own: `theme.js` and `themeHooks.jsx` keep
-  the theme preference, its persistence and system-theme following, `translate.jsx` keeps the language and its
-  persistence, and the language selector keeps its page reload.
-
-Acceptance for each move: a concrete old-to-new path map; companion tests/styles kept together; static and dynamic
-imports, test mocks and documentation links updated. Each mechanical batch passes its focused tests, lint and a
-production GUI build, with every import resolving, the graph acyclic, and module code and import targets unchanged from
-HEAD apart from paths and import order. The full GUI suite runs at the organization checkpoint before merge, or earlier
-where uncertainty warrants it. Tests use at most two workers. Keep moves separate from behavior/API redesign and
-introduce no compatibility re-exports, barrels or aliases solely for relocation. Shared recipe `type/`, `source/` and
-`output/` already have clear responsibilities and are not candidates merely because they contain many files.
+Keep each move mechanical and bounded. Move companion files together, update importers and docs, and verify
+focused tests, lint, import resolution and the production build. Run the full GUI suite at the organization
+checkpoint. Preserve behavior, lifecycle owners and the acyclic import graph.
 
 ## Deferred recipe architecture
 
@@ -387,59 +335,37 @@ Commits keep applied results derived in the same action (`commitRecipe`, same fi
 
 #### Recipe adoption inventory
 
-The code assessment covers all 23 current shared recipe types and the common workflows below. It identifies
-reuse opportunities, not reproduced defects in every listed path. Sampling Design, Band Math, Stack and Class Change
-use the shared bindings; the remaining migrations are separate work. Paths in the table are relative to
-`modules/gui/src/app/home/body/process/recipe/` unless qualified.
+These are reuse candidates from code inspection. Prefer synchronous derivation for local rules, shared runtime
+acquisition for temporary facts, and operation-produced evidence for persisted calculations. Keep saved imports
+and manual selections under their existing ownership.
 
-Use the part of the mechanism each responsibility needs:
+| Recipes | Remaining work |
+| --- | --- |
+| CCDC, Time Series, Phenology | See [Temporal Sources dependencies](#temporal-sources-dependencies) for Planet Daily bands and retained labels. |
+| LandTrendr | Chart gating belongs to [server preview readiness](#server-preview-readiness). |
+| Optical Mosaic | Share scene discovery's AOI/source/date request identity and cancellation. Preserve explicit auto-selection and manual choices. Decide retention before changing scene deletion. |
+| Classification, Regression | Share sampled and table-import request lifecycle and stage prerequisites where duplicated. Rows stay snapshots and source IDs record provenance. Keep adequacy and encoding separate. |
+| Unsupervised Classification | Consider shared conditional sampling and clusterer requirements during validation migration. Keep the preset legend a synchronous derivation. |
+| Remapping, Masking | Extend existing requirements for concrete missing prerequisites. Preserve independent entry repair and mapping constraints. |
+| Index Change | Declare confidence prerequisites only for confidence outputs. Preserve ordinary differences and user thresholds, mappings and legends. |
+| Asset Mosaic | Supply current kind, band and property facts to filters and masks. Check collection schema beyond the first member. |
+| Radar Mosaic, Planet Mosaic, BAYTS Historical | Share conditional processing requirements and product projections as concrete rules migrate. Keep processing defaults and algorithms with their owners. |
+| Change Alerts, BAYTS Alerts | Extend cross-section compatibility in the existing declarations. Keep reference-owned settings derived and monitoring settings editable. |
+| CCDC Slice | Declare date-mode and break-band dependencies. Preserve extrapolation and independent chart availability. Metadata extents alone cannot prove pixel coverage. |
+| PyEO Alerts | Reuse existing gate candidates and acquisition for baseline-to-gate prerequisites. Preserve explicit proposals and manual settings. |
+| Sampling Design | See [derived-result freshness](#sampling-design-derived-result-freshness). |
 
-- **Local derivation and compatibility:** synchronous projections and pure requirements, with declared section or
-  item prerequisites. Cheap derived names and band lists need no persisted evidence or hashing.
-- **Acquired facts and temporary results:** the existing source runtime and candidate/output watches, with shared
-  request identity, cancellation and rejection of superseded answers. Loading facts must not rewrite user choices.
-- **Persisted calculated results:** operation-produced evidence and currency checks, including execution checks
-  where later work reads live inputs. Saved imports and manual selections need their own policy before being
-  treated as recalculable results.
+Review common workflows at their existing owners:
 
-| Recipes | Concrete reuse and existing owner | Migration boundary |
-| --- | --- | --- |
-| CCDC, Time Series, Phenology | The selected Classification is read once per recipe for its UI (`collections/selectedClassification.js`). Chosen bands of the images, classified outputs and CCDC's TMask are judged in shared readiness, and Sources keep chosen bands shown. `collections/collectionClassifierRequirements.js`, `collections/collectionBandRequirements.js` and CCDC's `segmentDescription.js` establish reusable owners. | [Remaining items](#temporal-sources-dependencies): unmatched Planet Daily's imagery-dependent bands. No persisted fit evidence. |
-| LandTrendr | Sources' data-set, date and index dependencies are judged in shared readiness, and Sources keep chosen values shown and say which inputs an index lacks ([LandTrendr](../recipes/landtrendr.md#sources)). Data sets follow the shared [data-set availability](recipes/data-sources.md#data-set-availability). | The annual mosaic is held for the change map's Sources and Dates ([LandTrendr](../recipes/landtrendr.md#sources)); chart gating stays with [server preview readiness](#server-preview-readiness). |
-| Optical Mosaic | `sceneAreas.jsx`, `sceneSelection.jsx`, `autoSelectScenes.jsx` and `sceneDeselection.jsx` separately coordinate AOI/source/date-dependent reads and selected scenes. | Shared question identity and request lifecycle can replace local coordination. Scene discovery results are temporary; manual selections remain user-owned. Preserve explicit auto-selection and define retention/reconciliation before changing scene deletion behaviour. |
-| Classification, Regression | Shared input-band and training-data requirements already judge live dependencies. `panels/trainingData/sample*Section.jsx` and table-import sections own similar asynchronous import requests and mapping stages. | Reuse acquisition lifecycle and declared stage prerequisites where duplicated. Sampled/imported rows are persisted snapshots, and source IDs there record provenance; do not turn them into live execution dependencies or invalidate them automatically. Keep training adequacy and value/encoding policy separate. |
-| Unsupervised Classification | Shared derived-input requirements already validate its band sets; sampling and clustering run during execution. Cluster-dependent preset legends are computed synchronously by `visualizations.js`. | No persisted calculation sidecar is justified by these paths. Conditional sampling/clusterer rules can use shared requirements when their validation is migrated; retain the domain parameter rules and cheap preset derivation. |
-| Remapping, Masking | `remappingRequirements.js`, `maskRequirements.js` and shared input/constraint requirements already locate source problems and permit isolated draft repair. | Extend those declarations for concrete missing dependencies. Preserve mapping constraints and independent entry repair; no new result-freshness layer is needed for the current configuration-only workflows. |
-| Index Change | Shared selected-band rules judge both change/error bands; `hasErrorBands` controls optional confidence settings, while legend/mapping choices are explicit. | Use conditional requirements for the optional error/confidence path and retain the existing input-source lifecycle. A confidence prerequisite must not hold ordinary difference outputs. Thresholds, mappings and legends stay user-owned. |
-| Asset Mosaic | `asset/panels/assetDetails` saves metadata for the filter/mask editors; the current output description already reads the asset through shared machinery. | Feed metadata-dependent controls from current acquired facts and declare their dependencies on asset kind, bands or properties. Keep filters/masks explicit. A first collection member's properties alone do not prove every member's schema. |
-| Radar Mosaic, Planet Mosaic, BAYTS Historical | Processing panels have source/mode-dependent fields; Radar shares its PRC panel, and Historical shares monitoring presentation with BAYTS Alerts. Their computed images/statistics are built during execution. | Reuse conditional requirements and product-owned projections as concrete rules migrate. No separate persisted panel calculation was identified. Keep processing defaults, effective values and numerical algorithms with their existing owners. |
-| Change Alerts, BAYTS Alerts | Shared effective-processing functions, reference observations, creation seeding and operation requirements already own reference-dependent settings. | Preserve these owners. Remaining cross-section compatibility can use the same requirement declarations; reference-owned values stay derived, and editable monitoring settings remain user-owned. No renewed background copying or parallel evidence cache. |
-| CCDC Slice | `sourceRequirement.js` and shared segment evidence already govern the source; Dates use source coverage, while OPT's break settings depend on date mode and the selected analysis band. | Declare these conditional dependencies and the existing [break-band validation follow-up](#validation-and-execution-coverage). Preserve extrapolation policy and independent chart availability; metadata date extents do not prove per-pixel coverage. |
-| PyEO Alerts | `sourcesRequirements.js` and `gateIndexCandidates.js` already share candidate evaluation. Sources separately acquires baseline metadata and proposes dates/processing at selection Apply. | Reuse existing candidates and acquisition ownership; declare the baseline-to-gate prerequisites where this removes local coordination. Preserve explicit proposal/defaulting policy and manual settings. Broader index/encoding work stays separate. |
-| Sampling Design | Areas and automatic proportions consume persisted-result evidence; manual proportions and the allocation consume the draft bindings, the allocation with an explicit review record. | Complete the [remaining live checks, compatibility cleanup and optional derivations](#sampling-design-derived-result-freshness). |
+- **Input descriptions and AOI.** Share acquired facts and request identity while preserving draft isolation, AOI
+  semantics and geometry ownership.
+- **Histograms and image values.** Identify requests by product, band and spatial question. Keep edited ranges,
+  legends and Paste cancellation intact.
+- **Charts and Retrieve.** Extend the existing watches and operation boundaries for concrete gaps.
 
-**Shared workflows.** Review these at their common owners rather than migrating every recipe independently:
-
-- **Input descriptions and AOI lookup:** the shared input editors, `mosaic/panels/aoi/` and source candidates combine
-  selected sources, table columns/rows, buffers and geometry lookups. Reuse acquired facts and request identity;
-  preserve draft isolation and each AOI kind's meaning. The resolved AOI belongs to its existing geometry owner.
-- **Histograms and image values:** `app/home/map/visParams/visParamsPanel.jsx` owns temporary histogram results,
-  explicit stretching and legend-value requests. Request identity includes the image/product, band and spatial
-  question. Sharing/currency must preserve edited ranges and legends; a fresh result does not authorize replacing
-  them. Retain the existing Paste cancellation safeguards.
-- **Charts and Retrieve:** `charts/pixelChartUpdate.js`, operation watches, selected-Classification reads and the shared
-  Retrieve panel already coordinate relevant consumers. Extend those owners where a migration exposes a gap;
-  do not add a second chart/request coordinator or duplicate server-preview readiness work.
-
-**Adoption order and acceptance.** The rows are an inventory, not a commitment to migrate working code.
-Product-owned input projections can be added independently where the conservative fallback causes unnecessary
-recalculation.
-
-Each migration must name the domain projection, the old coordination it deletes and the user choices it preserves.
-Verify irrelevant edits, prerequisites, valid draft repair and Apply/Cancel; asynchronous migrations additionally
-cover superseded responses and shared-work teardown. Reproduce suspected behavioural defects before treating them
-as confirmed. This assessment used code inspection; browser behaviour, request costs and end-to-end races remain
-unverified for these follow-ups.
+Each migration names the projection, redundant coordination it removes and choices it preserves. Check irrelevant
+edits, valid draft repair, Apply/Cancel and, for async work, superseded responses and teardown. Validate browser
+behavior, request costs and races where relevant.
 
 #### Temporal Sources dependencies
 
@@ -465,42 +391,19 @@ to be the same case:
 
 #### Sources data-set availability
 
-Date-filtered Sources share one data-set availability policy, LandTrendr's included, and new recipes resolve their
-initial data sets by it ([current behaviour](recipes/data-sources.md#data-set-availability),
-[initial data sets](recipes/data-sources.md#initial-data-sets)). Auxiliary mosaic layers are held with the result they
-accompany, and Change Alerts needs each of its windows covered
-([Change Alerts](../recipes/change-alerts.md#collection-mosaic), [LandTrendr](../recipes/landtrendr.md#sources)).
-Classifier-input findings name only repairs it allows, for the complete feature set
-([Time Series](../recipes/time-series.md#inputs)). Availability is judged by the days of the collections execution reads
-under the recipe's correction, as the Earth Engine catalogue states them, so a period within a data set's first or last
-year is judged by when its imagery begins or ends. Change Alerts' is judged by its readiness under the correction its
-reference's description establishes, so whatever is built on the changes is held with them; so is processing that
-description shows cannot be used. Remaining:
+The shared [availability and initial-selection policy](recipes/data-sources.md#data-set-availability) is in place.
+Remaining cases:
 
-- **Layers shown elsewhere, not scheduled.** In another recipe's map, a layer withdrawn by its product's own readiness -
-  LandTrendr's annual mosaic, a Change Alerts collection mosaic, CCDC's count - is not explained on its selector, as one
-  withdrawn for its source is (`heldSource`, `recipeImageLayer.jsx`). Within its own recipe, the section holding it
-  says why.
-- **Open drafts.** A form panel's draft is judged again when the panel renders. An applied change made elsewhere while
-  it is open is seen only then; panels open one at a time, so no current path reaches this.
-- **Choices unavailable anew, not scheduled.** A data set the period excludes is disabled without saying why; only one
-  kept chosen says when it holds imagery. A tooltip on the disabled choice would explain it, if hover on disabled
-  buttons is reliable.
-- **Catalogue dates.** `optical/collectionDates.js` and `radar/collectionDates.js` record the catalogue as read on
-  2026-11-11, and nothing follows it. Two entries rest on what it states rather than on a check of the collections:
-  Landsat 5 Tier 2 top of atmosphere ends in February 2001, ten years before its surface reflectance, and
-  `COPERNICUS/S1_GRD_FLOAT`, which the catalogue does not list, is given `COPERNICUS/S1_GRD`'s first day.
-- **Landsat 8 Tier 2 top of atmosphere.** `dataSetSpecs` reads `LANDSAT/LC08/C02/T1_TOA` for it, so it is judged by Tier
-  1's days. Whether execution should read `LANDSAT/LC08/C02/T2_TOA`, which begins in October 2021, is a separate
-  question.
-- **Change Alerts processing read twice per chart request.** Readiness judges the reference's processing from its
-  description ([Change Alerts REF](recipes/source-resolution.md#change-alerts-ref)), while the observations job reads
-  it again itself (`segmentSourceFacts$`, `lib/js/ee/src/timeSeries/segmentSource.js`) and evaluates the same rule
-  first. A CCDC's catalogue, or a segments asset, is so read twice per request. One acquisition per request would
-  serve both; the image and mosaic construction paths read it once more when built.
-- **Abandoned set-up drafts.** Wizard Back leaves an invalid Sources draft uncommitted, as for every panel; Sources
-  opened again are proposed again over the dates then chosen. Keeping such a draft would need draft persistence, not
-  defaulting.
+- Explain product-held layers on another recipe's map, as for layers held by a source. Examples include
+  LandTrendr's annual mosaic, Change Alerts' collection mosaic and CCDC count.
+- Explain disabled data-set choices where hover works. A kept selection already shows when it holds imagery.
+- Verify the catalogue's February 2001 Landsat 5 Tier 2 TOA end date and the GRD start date used for Sentinel-1
+  GRD Float. Decide separately whether Landsat 8 Tier 2 TOA should read `LANDSAT/LC08/C02/T2_TOA`, which
+  starts in October 2021, in place of its current Tier 1 collection.
+- Reuse Change Alerts reference-processing facts within a chart request. Readiness and the observation job
+  currently acquire them separately, and image/mosaic construction can read them again.
+- Revisit cross-panel draft refresh if simultaneous panels become reachable. Retaining invalid Sources drafts
+  across Wizard Back would require draft persistence.
 
 #### Class Change transition styles
 
@@ -675,19 +578,6 @@ zoom, outer-layer transformations, and superseded requests on location/source ch
 generic charts can follow separately. Scalar/array and unit/encoded-value presentation still need decisions;
 physical-value presentation remains deferred separately. No new tool-registration framework is selected.
 
-### Shared recipe GUI organization
-
-Shared recipe GUI modules are grouped by responsibility ([code layout](recipes/gui-source-runtime.md#code-layout)).
-Remaining, each a separate bounded move or decision:
-
-- **`mosaic/` shared panels.** The AOI and radar-options panels several types use sit in a folder that is no recipe
-  type. Give them a shared location with their tests, styles and `mosaicRecipe.js`.
-- **Shared code reading type folders.** `collections/` reads `classification/bands.js`, and
-  `sources/segmentCapability.js` reads `ccdc/segmentsAsset.js`. Assess whether those owners should move, not just
-  the files.
-- **Collection definitions.** The mosaic types' data-set catalogues, bands and processing panels, and `~/sources.js`,
-  follow [source planning](#source-planning-and-temporal-collection-composition).
-
 ### Recipe packages and supporting work
 
 **Shared-library cohesion.** Group recipe-specific shared definitions, prerequisites and helpers by their recipe or
@@ -817,8 +707,10 @@ Stack the GUI creates holds; a model written elsewhere without it should open wi
 
 ### Time Series
 
-Empty periods can fail as `Image.reduce: Unable to reduce an image with 0 bands` before a no-scenes diagnosis;
-unknown requested bands still return `count`. Include controlled errors and request handling in operation coverage.
+- **Calibration consistency.** Reproduce the reported difference between Time Series and Optical Mosaic with
+  the same optical inputs and calibration settings. Establish the intended behavior before changing either.
+- **Empty periods.** An empty period can fail as `Image.reduce: Unable to reduce an image with 0 bands` before a
+  no-scenes diagnosis. Unknown requested bands still return `count`. Include both cases in operation coverage.
 
 ### Time Series cloud cover
 
@@ -846,7 +738,11 @@ unknown requested bands still return `count`. Include controlled errors and requ
 
 ## Tasks and exports
 
-Technical contracts: [task orchestration](tasks/orchestration.md#proposal).
+Technical contracts are in [task orchestration](tasks/orchestration.md#proposal).
+
+- **Retry and inspect a task.** Expose retry and recipe navigation in the task list. Task-manager can resubmit
+  the stored parameters. Decide when to reuse them and warn when the recipe or its dependencies changed since
+  submission.
 
 ### Durable workflow slices
 
@@ -1026,6 +922,7 @@ choose production only from measured results.
 
 ## Storage and credentials
 
+- **AWS keys.** Separate production and test keys and restrict each to its intended AWS regions.
 - **Relocate EE credentials.** Inventory writers, readers, permissions and lifecycle before choosing a path.
   Include account link/refresh/revoke, sandbox Python/JavaScript tools, app environments and existing sessions.
   Separate user credentials from service-account keys; migrate or remove the old file without leaving stale copies.
@@ -1055,95 +952,41 @@ choose production only from measured results.
 
 ## Sandbox build time
 
-Reduce sandbox build time with tests disabled. Prioritize preserving expensive cached layers, then R package
-installation and validation, slow UbuntuGIS downloads, and standalone DGGRID compilation. Deliver live Jenkins
-progress alongside these changes; assess GPU dependency reductions after the larger measured costs.
+Optimize image building separately from test time. The two-CPU Sepal-test #477 run took 62m 44s before export:
+R installation, Torch and validation 20m 30s, GMT 8m 12s, GPU libraries 7m 03s and standalone DGGRID 5m 49s.
+An OFT change invalidated later layers despite unchanged GPU dependencies. The remaining steps took 21m 10s.
 
-Observed on the two-CPU ops host in [Sepal-test #477](https://ops.sepal.io:8443/job/Sepal-test/477/):
+- **Layer reuse.** Assess earlier layers for stable GPU dependencies and later layers for frequently changed
+  inputs. Check system-library and shared Python environment dependencies before reordering.
+- **R installation and validation.** Use the binary proxy for costly misses such as `interp`. Assess Torch
+  runtime reuse separately and batch load checks where the loaded-DLL limit permits. Preserve ABI and runtime checks.
+- **Downloads and native tools.** Assess APT and `uv` build caches, prioritizing UbuntuGIS downloads such as
+  GMT. Compare a pinned, checksummed DGGRID binary with a separate build stage. Keep shipped image size,
+  cache disk budget, OS/architecture compatibility and GDAL features in view.
+- **GPU overlap.** Inventory system CUDA and framework packages before removing dependencies.
+- **Measurements.** Compare cold, warm, unchanged and unrelated-installer runs on the same hardware. Measure
+  download, install, validation, export and push separately. Check image/cache size, imports, native tools and GPU
+  behavior.
 
-| Sandbox step | Elapsed time | Observation |
-|---|---:|---|
-| R packages, R Torch and package-load checks | 20m 30s | Roughly 12 minutes installing packages, 3m 26s setting up Torch, and five minutes checking package loads. |
-| GMT / GMTSAR | 8m 12s | Six minutes downloading about 83 MB from UbuntuGIS, including retries. |
-| GPU libraries, TensorFlow and Python PyTorch | 7m 03s | Downloads and installation of prebuilt packages. |
-| Standalone DGGRID | 5m 49s | Builds from source. |
-| Remaining Dockerfile steps | 21m 10s | Includes SNAP, Orfeo, other Python packages, OFT and application setup. |
-| **Total before image export** | **62m 44s** | Excludes export and registry pushes; their final timings were not captured in this sample. |
-
-The four largest steps account for about two-thirds of the measured time. This was not a fully clean build:
-the base image and early configuration layers were reused, but an OFT installer change invalidated subsequent
-layers even though the GPU installer was unchanged. Most R packages already came from the binary proxy;
-source misses such as `interp`, R Torch setup and package validation still add work. Standalone DGGRID and
-R's cached `dggridR` package are separate concerns.
-
-- **Preserve expensive installation layers.** Assess moving stable GPU dependencies earlier in the sandbox's
-  own Dockerfile, with configuration and frequently changed inputs later. Establish actual dependencies before
-  reordering: Python installers share one environment, and R/native tools depend on compatible system libraries.
-- **Optimize R installation and validation.** Use the existing binary proxy to prepare expensive misses such
-  as `interp`, and avoid duplicate foreground/background compilation where practical. Assess reuse of the
-  runtime downloaded by `torch::install_torch()` separately from the R package binary cache. Package validation
-  currently starts a separate R process per package, repeatedly loading dependencies; assess bounded batches
-  or fewer processes while respecting R's loaded-DLL limit. Preserve R ABI checks, detection of missing or
-  unloadable packages, and the Torch runtime check, including when Jenkins application tests are disabled.
-- **Reuse downloads without enlarging the shipped image.** Assess BuildKit cache mounts for APT and `uv` so a
-  necessary layer rebuild can reuse downloaded packages. Keep caches outside image layers and measure their
-  contribution to the ops disk and cache budget. Prioritize reliable download paths and reuse for slow UbuntuGIS
-  packages: most of the observed GMT step was downloading, rather than compilation.
-- **Reuse compiled tools.** Assess a pinned standalone DGGRID binary published as a checksummed release asset,
-  or an independent build stage that survives unrelated sandbox changes. Match OS, architecture, runtime
-  libraries and required GDAL/features. A full new package repository is not selected.
-- **Assess GPU dependency overlap.** Inventory system CUDA packages and the NVIDIA libraries installed with
-  Python frameworks. Establish compiler, R and native-application requirements before proposing removals.
-- **Show live sandbox progress in Jenkins.** Report each installer starting, completing or being reused from
-  cache, with elapsed times. During long GPU and R installers, identify the current substep: downloading,
-  installing, setting up Torch or checking package loads; show completed/total counts where known. Periodic
-  progress lines must name the current installer/substep and its elapsed time, rather than only saying the
-  sandbox build is running. Distinguish image export and registry push from installation. Keep detailed tool
-  output in the full log and keep summaries visible while the build runs; do not imply a percentage or ETA from
-  Dockerfile step counts.
-- **Make measurements usable.** Capture completed step timings and sufficient diagnostics despite BuildKit's
-  per-step log clipping, while keeping the Jenkins console concise. Separate download, unpack/install and
-  compilation costs, and measure R validation, image export and registry push separately before choosing further
-  optimization.
-
-Acceptance: compare cold and warm builds on the same hardware, including an unchanged rebuild and a change to
-an unrelated installer. Show which expensive work is reused, report image/cache sizes and timings, and preserve
-package imports, native-tool features and representative GPU behavior. Start with bounded Dockerfile/cache
-changes; choose additional artifact hosting or dependency reductions only from measured remaining costs.
+Console progress and per-build logs are implemented. The [ops notes](../../modules/ops/README.md#build-console-and-logs)
+describe the current behavior. Verify live output on a long run, including failure and cancellation. After that,
+trim repetitive raw output while preserving useful warnings, retries and diagnostics.
 
 ## Test quality and execution time
 
-Review and improve tests across SEPAL, starting with the GUI. GUI runs take several minutes on two CPUs and
-emit React `act()` warnings; the wider concern about test quality needs an assessment of what regressions the
-tests actually detect. Follow the [testing rules](../../CLAUDE.md#testing) and
-[test boundaries](../code-design.md#test-boundaries).
+GUI suites share workers by default. Keep `--isolate` for diagnosing order failures. Follow the
+[testing rules](../../CLAUDE.md#testing) and [test boundaries](../code-design.md#test-boundaries).
 
-- **Measure and prioritize.** Identify slow files, repeated setup, import/transform cost, unnecessary DOM/store
-  construction and real-time waits. Establish comparable timings with at most two workers, then improve bounded
-  groups of tests; increasing parallelism or skipping tests does not resolve poor test design.
-- **Test the right seam.** Test rules and application operations directly through stable behavioral contracts.
-  Use component tests for rendering, interaction and lifecycle, real infrastructure for adapter guarantees, and
-  a small set of composed tests for wiring. Remove duplicated scenarios and assertions tied to private helpers,
-  incidental call order, component structure or a harness's own behavior. Preserve meaningful failure, security
-  and asynchronous regression coverage.
-- **Separate business logic from GUI mechanics.** Include focused production refactorings where business rules
-  and application state transitions can currently be tested only through large React/store setups. Give those
-  responsibilities stable operations that can be exercised without rendering; keep rendering, interaction and
-  framework bindings at the GUI boundary. Move behavioral tests with the extracted responsibility, remove
-  redundant UI scenarios, and retain representative wiring and lifecycle tests. Preserve user-visible behavior
-  and existing ownership; avoid test-only APIs or a new abstraction framework.
-- **Delete development scaffolding.** Implementation-coupled tests may help during implementation, but must be
-  deleted before final review. Replace any lasting regression protection they provided with behavioral tests at
-  the appropriate seam; do not keep temporary probes as permanent coverage.
-- **Make asynchronous tests deterministic.** Control clocks and external completions, wait for meaningful
-  outcomes, and clean up subscriptions, timers, React roots and shared state. Fix genuine `act()` warnings and
-  avoid sleeps or arbitrary flush loops; do not silence warnings to make a suite appear healthy.
-
-Acceptance for each slice: report comparable before/after timings and the tests removed, simplified or moved,
-with the behavior each retained test protects. Demonstrate selected meaningful regressions are still caught,
-and resolve warnings/flakiness in the changed tests. Prefer fewer, faster tests that survive behavior-preserving
-implementation changes; test counts and coverage percentages are not success criteria. Begin with a bounded GUI
-assessment and improvement slice, not a wholesale suite or framework rewrite. Jenkins log presentation is separate.
+- **Prioritize the slow rendered paths.** Start with Change Alerts reference requirements and Sampling Design
+  calculated results when test work resumes. Compare timings on the same worker limit for performance changes.
+- **Use stable seams.** Move decisions and state transitions to their owning application or domain operations
+  where responsibility warrants it. Test them directly. Keep a small number of UI tests for important wiring,
+  interaction and lifecycle, and use real infrastructure for adapter contracts.
+- **Prune and stabilize.** Remove duplicate scenarios, implementation assertions and temporary probes. Preserve
+  meaningful refusal, security and async coverage. Control clocks and external completions, restore shared state,
+  and fix genuine `act()` warnings in the suites being changed. Confirm retained tests catch the relevant failures.
+- **Jenkins rollout.** Deploy the ops image with tests enabled by default and confirm a regular Sepal-test build's
+  test gate completes before publishing.
 
 ## Platform and development research
 

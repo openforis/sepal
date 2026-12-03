@@ -1,6 +1,8 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
 
-vi.mock('~/translate', () => ({msg: key => key}))
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+stubMessages(key => key)
 
 const {hidePrivateKey, publicKeyField, publicKeyProblem} = await import('./publicKey')
 

@@ -161,7 +161,7 @@ function trainingDataRequirements(missing) {
 const trainingDataList = () => ({
     id: TRAINING_DATA_LIST,
     path: ['model', 'trainingData', 'dataSets'],
-    label: msg(TRAINING_DATA.label)
+    label: feedbackMessage(TRAINING_DATA.label)
 })
 
 // What the classifier needs of the training points and they lack, naming the classes concerned by their legend labels,

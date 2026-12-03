@@ -1,21 +1,36 @@
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {legacy_createStore as createStore} from 'redux'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
-vi.mock('~/widget/icon', () => ({Icon: () => null}))
-
+import {initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {themeManager} from '~/theme'
-import {setLanguage, TranslationProvider} from '~/translate'
 
 import {CodeEditor} from './codeEditor'
 
+stubMessages(key => key)
+
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-setLanguage('en')
+const THEME_STORAGE_KEY = 'sepal:theme'
 
 describe('CodeEditor', () => {
-    afterEach(() => themeManager.setPreference('dark'))
+    let preference, storedPreference, restoreStore
+
+    beforeEach(() => {
+        restoreStore = initStore(createStore((state = {dimensions: {width: 1024, height: 768}}) => state))
+        preference = themeManager.preference
+        storedPreference = localStorage.getItem(THEME_STORAGE_KEY)
+    })
+
+    afterEach(() => {
+        restoreStore()
+        themeManager.setPreference(preference)
+        storedPreference === null
+            ? localStorage.removeItem(THEME_STORAGE_KEY)
+            : localStorage.setItem(THEME_STORAGE_KEY, storedPreference)
+    })
 
     it('stops touching its input once unmounted, even when the theme changes', () => {
         const input = {value: 'b1 + b2', set: vi.fn(), setInvalid: vi.fn()}
@@ -24,7 +39,7 @@ describe('CodeEditor', () => {
         unmount()
         input.set.mockClear()
         input.setInvalid.mockClear()
-        themeManager.setPreference('light')
+        themeManager.setPreference(preference === 'light' ? 'dark' : 'light')
 
         expect(input.setInvalid).not.toHaveBeenCalled()
         expect(input.set).not.toHaveBeenCalled()
@@ -36,9 +51,7 @@ const render = input => {
     document.body.appendChild(container)
     const root = createRoot(container)
     act(() => root.render(
-        <TranslationProvider>
-            <CodeEditor input={input} autoComplete={() => null} lint={() => []}/>
-        </TranslationProvider>
+        <CodeEditor input={input} autoComplete={() => null} lint={() => []}/>
     ))
     return () => {
         act(() => root.unmount())

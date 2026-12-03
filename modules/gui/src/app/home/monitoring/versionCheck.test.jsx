@@ -1,41 +1,34 @@
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
-import {Subject} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-// The gateway announces the gui deployed when a tab connects and whenever it changes.
+import {event$} from '~/api/ws'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {published$} from '~/widget/notificationPublisher'
 
-const ws = {event$: new Subject()}
-vi.mock('~/api/ws', () => ({
-    get event$() {
-        return ws.event$
-    }
-}))
+import {VersionCheck} from './versionCheck'
 
-const notifications = []
-vi.mock('~/widget/notifications', () => ({Notifications: {success: notification => notifications.push(notification)}}))
-vi.mock('~/translate', () => ({msg: key => key}))
-
-const {VersionCheck} = await import('./versionCheck')
-
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
+stubMessages(key => key)
 
 const RUNNING = 'aaaaaaaaaaaa'
 const DEPLOYED = 'bbbbbbbbbbbb'
 const NEWER = 'cccccccccccc'
 
 describe('VersionCheck', () => {
-    let root
+    let root, container, notificationWatch, notifications
 
     beforeEach(() => {
-        ws.event$ = new Subject()
-        notifications.length = 0
-        window._sepal_global_ = {version: RUNNING}
+        notifications = []
+        notificationWatch = published$.subscribe(notification => notifications.push(notification))
+        vi.stubGlobal('_sepal_global_', {version: RUNNING})
     })
 
     afterEach(() => {
-        act(() => root.unmount())
-        delete window._sepal_global_
+        act(() => root?.unmount())
+        root = null
+        container?.remove()
+        notificationWatch.unsubscribe()
+        vi.unstubAllGlobals()
     })
 
     it('tells the user to reload when another gui is deployed', () => {
@@ -76,16 +69,17 @@ describe('VersionCheck', () => {
     it('ignores the message meant for GUIs from before the gateway announced the gui version', () => {
         render()
 
-        act(() => ws.event$.next({type: 'clientVersionMismatch'}))
+        act(() => event$.next({type: 'clientVersionMismatch'}))
 
         expect(notifications).toHaveLength(0)
     })
 
     const render = () => {
-        root = createRoot(document.body.appendChild(document.createElement('div')))
+        container = document.body.appendChild(document.createElement('div'))
+        root = createRoot(container)
         act(() => root.render(<VersionCheck/>))
     }
 })
 
 const announce = version =>
-    act(() => ws.event$.next({type: 'guiVersion', data: {version}}))
+    act(() => event$.next({type: 'guiVersion', data: {version}}))

@@ -21,30 +21,31 @@ import {RemappingImageLayer} from './recipe/remapping/remappingImageLayer'
 import {StackImageLayer} from './recipe/stack/stackImageLayer'
 import {TimeSeriesImageLayer} from './recipe/timeSeries/timeSeriesImageLayer'
 import {UnsupervisedClassificationImageLayer} from './recipe/unsupervisedClassification/unsupervisedClassificationImageLayer'
-import {addRecipeImageLayer} from './recipeImageLayerRegistry'
 
-export const registerRecipeImageLayers = () => {
-    addRecipeImageLayer('MOSAIC', OpticalMosaicImageLayer)
-    addRecipeImageLayer('RADAR_MOSAIC', RadarMosaicImageLayer)
-    addRecipeImageLayer('PLANET_MOSAIC', PlanetMosaicImageLayer)
-    addRecipeImageLayer('CLASSIFICATION', ClassificationImageLayer)
-    addRecipeImageLayer('UNSUPERVISED_CLASSIFICATION', UnsupervisedClassificationImageLayer)
-    addRecipeImageLayer('REGRESSION', RegressionImageLayer)
-    addRecipeImageLayer('STACK', StackImageLayer)
-    addRecipeImageLayer('BAND_MATH', BandMathImageLayer)
-    addRecipeImageLayer('CLASS_CHANGE', ClassChangeImageLayer)
-    addRecipeImageLayer('INDEX_CHANGE', IndexChangeImageLayer)
-    addRecipeImageLayer('REMAPPING', RemappingImageLayer)
-    addRecipeImageLayer('CHANGE_ALERTS', ChangeAlertsImageLayer)
-    addRecipeImageLayer('DIAS', DiasImageLayer)
-    addRecipeImageLayer('PYEO_ALERTS', PyeoAlertsImageLayer)
-    addRecipeImageLayer('CCDC', CCDCImageLayer)
-    addRecipeImageLayer('CCDC_SLICE', CCDCSliceImageLayer)
-    addRecipeImageLayer('TIME_SERIES', TimeSeriesImageLayer)
-    addRecipeImageLayer('PHENOLOGY', PhenologyImageLayer)
-    addRecipeImageLayer('LANDTRENDR', LandTrendrImageLayer)
-    addRecipeImageLayer('MASKING', MaskingImageLayer)
-    addRecipeImageLayer('BAYTS_HISTORICAL', BaytsHistoricalImageLayer)
-    addRecipeImageLayer('BAYTS_ALERTS', BaytsAlertsImageLayer)
-    addRecipeImageLayer('ASSET_MOSAIC', AssetImageLayer)
-}
+export const recipeRendererFor = recipeType => renderers.get(recipeType)
+
+const renderers = new Map([
+    ['MOSAIC', OpticalMosaicImageLayer],
+    ['RADAR_MOSAIC', RadarMosaicImageLayer],
+    ['PLANET_MOSAIC', PlanetMosaicImageLayer],
+    ['CLASSIFICATION', ClassificationImageLayer],
+    ['UNSUPERVISED_CLASSIFICATION', UnsupervisedClassificationImageLayer],
+    ['REGRESSION', RegressionImageLayer],
+    ['STACK', StackImageLayer],
+    ['BAND_MATH', BandMathImageLayer],
+    ['CLASS_CHANGE', ClassChangeImageLayer],
+    ['INDEX_CHANGE', IndexChangeImageLayer],
+    ['REMAPPING', RemappingImageLayer],
+    ['CHANGE_ALERTS', ChangeAlertsImageLayer],
+    ['DIAS', DiasImageLayer],
+    ['PYEO_ALERTS', PyeoAlertsImageLayer],
+    ['CCDC', CCDCImageLayer],
+    ['CCDC_SLICE', CCDCSliceImageLayer],
+    ['TIME_SERIES', TimeSeriesImageLayer],
+    ['PHENOLOGY', PhenologyImageLayer],
+    ['LANDTRENDR', LandTrendrImageLayer],
+    ['MASKING', MaskingImageLayer],
+    ['BAYTS_HISTORICAL', BaytsHistoricalImageLayer],
+    ['BAYTS_ALERTS', BaytsAlertsImageLayer],
+    ['ASSET_MOSAIC', AssetImageLayer]
+])

@@ -1,6 +1,11 @@
 import {firstValueFrom, of, throwError} from 'rxjs'
 import {describe, expect, it, vi} from 'vitest'
 
+import {registerPanelRecipeTypes} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+import {NOT_DERIVABLE, readInputImagery$, SELECTED_SCENES} from './inputImagery'
+
 // What PyEO Alerts can learn about the imagery a classification was trained on: the bands its index gate is
 // limited to, and the collection configuration its own panels can be filled from.
 //
@@ -10,16 +15,10 @@ import {describe, expect, it, vi} from 'vitest'
 //
 // Real discovery and real declarations throughout; the recipe and asset reads are the substitutes.
 
-vi.mock('~/translate', () => ({msg: key => key}))
+stubMessages(key => key)
 // The window a producer covers is its own registered answer, stood in for here: what this proves is that
 // the reader asks the producer and carries what it said, not how an optical mosaic computes its season.
-vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({
-    getRecipeType: type => type === 'MOSAIC'
-        ? {getDateRange: ({model: {dates}}) => [dates.seasonStart, dates.seasonEnd]}
-        : undefined
-}))
-
-const {NOT_DERIVABLE, readInputImagery$, SELECTED_SCENES} = await import('./inputImagery')
+registerPanelRecipeTypes(() => [{id: 'MOSAIC', getDateRange: ({model: {dates}}) => [dates.seasonStart, dates.seasonEnd]}])
 
 const MOSAIC = 'mosaic-1'
 const MASKED = 'masked-mosaic'

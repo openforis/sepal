@@ -1,4 +1,6 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
+
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 // What reaches a Masking recipe when its source is an existing CCDC Segments asset, and what is left of it by
 // the time Masking exports. Characterization only - nothing here asks Masking to know anything about CCDC.
@@ -8,25 +10,7 @@ import {describe, expect, it, vi} from 'vitest'
 // its `_phase_n` / `_amplitude_n` bands. Masking stores the physical band names and the logical templates side
 // by side, and every consumer that matches one against the other finds nothing.
 
-vi.mock('~/compose', () => ({
-    compose: Component => Component,
-    composeHoC: () => Component => Component
-}))
-
-vi.mock('~/translate', () => ({
-    msg: key => (Array.isArray(key) ? key.join('.') : key)
-}))
-
-// The panel builds its field descriptors at module load, and the real `Form` barrel is not resolvable outside a
-// mounted app. Only the fluent no-ops are needed; nothing here renders the panel.
-vi.mock('~/widget/form', () => {
-    class Field {
-        notBlank() { return this }
-        notEmpty() { return this }
-        skip() { return this }
-    }
-    return {Form: {Field}}
-})
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 
 const {modelToValues, valuesToModel} = await import('./panels/inputImage/inputImage')
 const {getPreSetVisualizations} = await import('./visualizations')

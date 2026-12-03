@@ -3,8 +3,6 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import folder from './folder'
 import recipe from './recipe'
 
-vi.mock('./ws.js', () => ({moduleWebSocket$: () => null}))
-
 let requests
 
 // A write that applied but lost its answer would be refused when sent again, so the user would be told of a

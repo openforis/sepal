@@ -1,13 +1,27 @@
 import {legacy_createStore as createStore} from 'redux'
 import {Observable, of} from 'rxjs'
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
+
+import {initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+import {buildMapDependencyGraph} from '../recipe/outputs/mapDependencyGraph'
+import {readRecipeOutput} from '../recipe/outputs/recipeOutput'
+import {stubPanelApi} from '../recipeSession/panelDependencies.test.fixtures'
+import {assetEvidenceOfState} from './assetEvidence'
+import {recordStalenessOfState} from './recordCurrency'
+import {createReduxSourceEnvironment} from './reduxSourceEnvironment'
+import {createSourceRuntime} from './sourceRuntime'
 
 // What an editor's question adds to a recipe refused for its own configuration: the refusal at once, as every consumer
 // has it, and what reading the inputs it names establishes, once read. A real store, the real Redux adapter, runtime
 // and common read; Earth Engine and storage are fakes answering only when a test says so.
 
-const fake = vi.hoisted(() => ({bands: [], versionReads: [], recipeLoads: []}))
-vi.mock('~/apiRegistry', () => ({default: {
+const fake = {bands: [], versionReads: [], recipeLoads: []}
+
+stubMessages(key => key)
+
+stubPanelApi(() => ({
     recipe: {
         load$: id => new Observable(subscriber => {
             fake.recipeLoads.push({id, subscriber})
@@ -24,22 +38,17 @@ vi.mock('~/apiRegistry', () => ({default: {
             fake.versionReads.push({ids, subscriber})
         })
     }
-}}))
-vi.mock('~/translate', () => ({msg: key => key}))
+}))
 
-const {buildMapDependencyGraph} = await import('../recipe/outputs/mapDependencyGraph')
-const {readRecipeOutput} = await import('../recipe/outputs/recipeOutput')
-const {assetEvidenceOfState} = await import('./assetEvidence')
-const {createReduxSourceEnvironment} = await import('./reduxSourceEnvironment')
-const {recordStalenessOfState} = await import('./recordCurrency')
-const {createSourceRuntime} = await import('./sourceRuntime')
-const {initStore} = await import('~/store')
+let disposers = []
 
 beforeEach(() => {
     fake.bands = []
     fake.versionReads = []
     fake.recipeLoads = []
 })
+
+afterEach(() => disposers.splice(0).reverse().forEach(dispose => dispose()))
 
 describe('an editor reading a recipe refused for its own configuration', () => {
     it('has the refusal at once, before anything is read', () => {
@@ -380,7 +389,7 @@ const sessionHolding = (records, {root = LAYER.recipeId} = {}) => {
             saveStates: {}
         }
     })
-    initStore(store)
+    const restoreStore = initStore(store)
     const environment = createReduxSourceEnvironment({store})
     const runtime = createSourceRuntime({
         environment$: environment.environment$,
@@ -402,6 +411,12 @@ const sessionHolding = (records, {root = LAYER.recipeId} = {}) => {
             clearTimeout: timer => timers = timers.filter(other => other !== timer)
         }
     })
+    disposers.push(restoreStore, () => environment.close(), () => runtime.close())
+    const watch = request => {
+        const subscription = runtime.watchOutput$(request).subscribe()
+        disposers.push(() => subscription.unsubscribe())
+        return subscription
+    }
     return {
         runtime,
         // What the consumer asking renders from: an editor explaining, or a map layer.
@@ -419,8 +434,8 @@ const sessionHolding = (records, {root = LAYER.recipeId} = {}) => {
                 explain
             })
         },
-        watchEditor: () => runtime.watchOutput$({...EDITOR, recipeId: root}).subscribe(),
-        watchLayer: () => runtime.watchOutput$({...LAYER, recipeId: root}).subscribe(),
+        watchEditor: () => watch({...EDITOR, recipeId: root}),
+        watchLayer: () => watch({...LAYER, recipeId: root}),
         replaceCredentials: () => store.dispatch({
             type: 'CREDENTIALS',
             reduce: state => ({...state, user: {currentUser: {googleTokens: {}}}})

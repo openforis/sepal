@@ -75,6 +75,14 @@ function execute_from_build_sources() {
     git -C $PROJECT_DIR worktree add --quiet --detach $WORKTREE_DIR $COMMIT
 
     echo "Deploying build $BUILD_NUMBER from commit $(git -C $PROJECT_DIR rev-parse --short $COMMIT)"
+    if [[ -n "$REGISTRY_STEP" && ${SEPAL_REGISTRY_GUARDED:-} != 1 ]]; then
+        export SEPAL_REGISTRY_SCRIPT
+        # Only a pinned launcher with this entry point can acquire its own guard after preflight.
+        if ! grep -Fxq 'function run_with_registry_guard() {' "$WORKTREE_DIR/bin/deploy"; then
+            GIT_COMMIT=$COMMIT run_with_registry_guard --legacy -- \
+                "$WORKTREE_DIR/bin/deploy" --local "${ARGS[@]}"
+        fi
+    fi
     # Both signals: whichever of the two the checked out version understands stops it re-pinning
     exec env GIT_COMMIT=$COMMIT $WORKTREE_DIR/bin/deploy --local "${ARGS[@]}"
 }
@@ -373,22 +381,29 @@ elif [ -n "$UPDATE_VERSION" ]; then
     RELEASE_ACTION=update
 fi
 
-# The outer checkout protects pulls even when the selected build has an older deployment script.
-if [[ ${SEPAL_REGISTRY_GUARDED:-} != 1 && "$SCRIPT_PATH" =~ ^aws/sepal/(provision|deploy|rollout|build-worker-ami)\.sh$ ]]; then
-    REGISTRY_STEP=${BASH_REMATCH[1]}
+function run_with_registry_guard() {
+    local REGISTRY_ENV REGISTRY_ARGS=()
     REGISTRY_ENV=$(deployed_tag_environment)
     if [ -z "$REGISTRY_ENV" ]; then
         REGISTRY_ENV=$(deploy_environment | tr '[:upper:]' '[:lower:]')
     fi
-    REGISTRY_ARGS=()
     if [[ ("$REGISTRY_STEP" == deploy || "$REGISTRY_STEP" == rollout) && ("$REGISTRY_ENV" == prod || "$REGISTRY_ENV" == test) ]]; then
         REGISTRY_ARGS+=(--record)
     fi
     if [ -n "$WAIT" ]; then
         REGISTRY_ARGS+=(--wait)
     fi
-    exec python3 "$PROJECT_DIR/modules/ops/script/registry_maintenance.py" protect --repo "$PROJECT_DIR" \
-        --environment "$REGISTRY_ENV" --build "$BUILD_NUMBER" "${REGISTRY_ARGS[@]}" -- "$PROJECT_DIR/bin/deploy" "${ARGS[@]}"
+    if [ -n "$GIT_COMMIT" ]; then
+        REGISTRY_ARGS+=(--commit "$GIT_COMMIT")
+    fi
+    exec python3 "$SEPAL_REGISTRY_SCRIPT" protect --repo "$PROJECT_DIR" \
+        --environment "$REGISTRY_ENV" --build "$BUILD_NUMBER" "${REGISTRY_ARGS[@]}" "$@"
+}
+
+REGISTRY_STEP=
+if [[ "$SCRIPT_PATH" =~ ^aws/sepal/(provision|deploy|rollout|build-worker-ami)\.sh$ ]]; then
+    REGISTRY_STEP=${BASH_REMATCH[1]}
+    SEPAL_REGISTRY_SCRIPT=${SEPAL_REGISTRY_SCRIPT:-"$PROJECT_DIR/modules/ops/script/registry_maintenance.py"}
 fi
 
 if [ -n "$GIT_COMMIT" ]; then
@@ -427,16 +442,37 @@ elif [[ "$SCRIPT_PATH" == aws/* && ("$STEP" == "deploy" || "$STEP" == "rollout")
     usage "Missing $AWS_COMMON/env, the settings all AWS deploy environments share"
 fi
 
-if [ -n "$PRODUCTION" ]; then
+if [[ -n "$PRODUCTION" && ${SEPAL_DEPLOY_ONLY:-} != 1 ]]; then
     confirm_build_merged
 fi
 
+if [[ -n "$REGISTRY_STEP" && ${SEPAL_REGISTRY_GUARDED:-} != 1 ]]; then
+    if [[ -n "$WAIT" && ("$STEP" == deploy || "$STEP" == rollout) ]]; then
+        verify_images
+    fi
+    PUBLISH_ARGS=()
+    if [[ -n "$PRODUCTION" && ("$STEP" == deploy || "$STEP" == rollout) ]]; then
+        PUBLISH_ARGS=(--publish-key "$AWS_COMMON/sepal-publish")
+    fi
+    run_with_registry_guard "${PUBLISH_ARGS[@]}" -- env SEPAL_DEPLOY_ONLY=1 "$PROJECT_DIR/bin/deploy" --local "${ARGS[@]}"
+fi
+
 if [[ "$STEP" == "deploy" || "$STEP" == "rollout" ]]; then
+    if [[ ${SEPAL_DEPLOY_ONLY:-} == 1 ]]; then
+        WAIT=
+    fi
     verify_images
 fi
 
 build_docker_image
+if [[ -n "${SEPAL_DISPATCH_BY:-}" && $(date +%s) -ge $SEPAL_DISPATCH_BY ]]; then
+    echo "Protection is too old to start deployment work. Run bin/deploy again." >&2
+    exit 1
+fi
 run_docker_image
+if [[ ${SEPAL_DEPLOY_ONLY:-} == 1 ]]; then
+    exit 0
+fi
 
 if [[ "$STEP" == "deploy" || "$STEP" == "rollout" ]]; then
     TAG_ENVIRONMENT=$(deployed_tag_environment)

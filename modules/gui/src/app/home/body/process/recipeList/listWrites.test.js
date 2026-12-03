@@ -1,43 +1,34 @@
 import {legacy_createStore as createStore} from 'redux'
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {Subject} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
-// The writes against the real store and action builder, so a store change is seen as the tab sees it. Storage
-// answers each request when the test does.
-const server = vi.hoisted(() => ({requests: [], closedTabs: []}))
+import {actionBuilder} from '~/action-builder'
+import {currentStore, select, state} from '~/store'
+import * as tabActions from '~/widget/tabs/tabActions'
 
-vi.mock('~/apiRegistry', async () => {
-    const {Subject} = await import('rxjs')
-    const request = (kind, ...args) => {
-        const response = new Subject()
-        server.requests.push({kind, args, response})
-        return response
+import {hasUnsavedWork, loadFolders$, loadRecipes$} from '../recipe'
+import {stubPanelApi, stubPanelFunctions} from '../recipeSession/panelDependencies.test.fixtures'
+import {disposeInstalledSessions, installStore} from '../recipeSession/recipeSession.test.fixtures'
+import {SAVING} from '../recipeSession/saveCoordinator'
+import {moveRecipes$, removeItems$, restoreItems$} from './listWrites'
+
+const server = {requests: [], closedTabs: []}
+const request = (kind, ...args) => {
+    const response = new Subject()
+    server.requests.push({kind, args, response})
+    return response
+}
+
+stubPanelApi(() => ({
+    folder: {loadAll$: () => request('loadFolders')},
+    recipe: {
+        loadAll$: () => request('loadRecipes'),
+        move$: (recipes, folderId) => request('move', recipes, folderId),
+        removeItems$: items => request('removeItems', items),
+        restoreItems$: items => request('restoreItems', items)
     }
-    return {default: {
-        folder: {loadAll$: () => request('loadFolders')},
-        recipe: {
-            loadAll$: () => request('loadRecipes'),
-            move$: (recipes, folderId) => request('move', recipes, folderId),
-            removeItems$: items => request('removeItems', items),
-            restoreItems$: items => request('restoreItems', items)
-        }
-    }}
-})
-
-vi.mock('~/widget/tabs/tabActions', () => ({closeTab: (id, statePath) => server.closedTabs.push([statePath, id])}))
-
-// The installed session forgets a save state by taking it out of the store, as recipeSession.js does.
-vi.mock('../recipeSession/recipeSession', async () => {
-    const {actionBuilder} = await import('~/action-builder')
-    return {currentRecipeSession: () => ({
-        forget: recipeId => actionBuilder('FORGET_SAVE_STATE').del(['process.saveStates', recipeId]).dispatch()
-    })}
-})
-
-const {actionBuilder} = await import('~/action-builder')
-const {currentStore, initStore, select, state} = await import('~/store')
-const {SAVING} = await import('../recipeSession/saveCoordinator')
-const {hasUnsavedWork, loadFolders$, loadRecipes$} = await import('../recipe')
-const {moveRecipes$, removeItems$, restoreItems$} = await import('./listWrites')
+}))
+stubPanelFunctions(tabActions, {closeTab: (id, statePath) => server.closedTabs.push([statePath, id])})
 
 // A move answers with the listing, merged like any other, where a recipe still saving keeps its own entry.
 describe('moving a recipe', () => {
@@ -224,10 +215,17 @@ const recipe = (id, folderId = null) => ({id, folderId, name: `Recipe ${id}`})
 beforeEach(() => {
     server.requests = []
     server.closedTabs = []
-    initStore(createStore(
+    installStore(createStore(
         (state, action) => action.reduce ? action.reduce(state) : state,
         {process: {folders: [], recipes: [], loadedRecipes: {}, saveStates: {}}}
     ))
+})
+
+const subscriptions = []
+
+afterEach(() => {
+    subscriptions.splice(0).forEach(unsubscribe => unsubscribe())
+    disposeInstalledSessions()
 })
 
 const storeHolds = lists =>
@@ -239,13 +237,13 @@ const storeHolds = lists =>
 const listChanges = () => {
     const changes = []
     let previous = lists()
-    currentStore().subscribe(() => {
+    subscriptions.push(currentStore().subscribe(() => {
         const current = lists()
         if (current.folders !== previous.folders || current.recipes !== previous.recipes) {
             changes.push(current)
         }
         previous = current
-    })
+    }))
     return changes
 }
 

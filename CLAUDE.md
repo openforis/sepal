@@ -244,17 +244,14 @@ playbooks.
 pulls), changing no running container, then recreates containers on every host at once (`deploy-run-*.yml`), and
 the gui last, on its own (`deploy-run-gui.yml`).
 
-Jenkins tests are temporarily skipped by default while their runtime and reliability are improved. Set
-`SKIP_TESTS=false` (clear the job's checkbox) to enable them; skipped builds leave the saved test record unchanged.
-Local test commands remain available.
+Jenkins runs the suites in `ci/tests.yml` through `ci/test-images.sh` before publishing. Regular builds reuse
+passing results for unchanged test and service images. Clean builds run every suite. An explicit
+`SKIP_TESTS=true` skips the gate and leaves the saved test record unchanged.
 
-When enabled, it tests each module right after building it, with the suites in `ci/tests.yml` run through
-`ci/test-images.sh`, stops at the first failing suite, and pushes only once every suite has passed. A
-module with tests gives its Dockerfile a `test` stage, never the last, whose default command runs the
-suite and exits, and gets a suite there naming the services it needs; the script builds those services
-before the module. A suite that is no module's needs its own `tests run` in the script, or builds fail
-for leaving it untested. A suite runs again only when its test image or a service image it uses
-changes, so keep build numbers and commits out of test stages. Check changes to this machinery with
+A module with tests gives its Dockerfile a `test` stage before the final stage. Its default command runs the
+suite and exits. List the suite and its dependencies in `ci/tests.yml` so Jenkins can build those services
+before the module and test the module right after building it. Standalone checks need their own `tests run`
+call in the build script. Keep build numbers and commits out of test stages. Check build-test changes with
 `ci/test/test-images.test.sh` and `ci/test/module-test-images.test.sh`.
 
 Ops retention, deployment coordination and recovery: [Ops builds and registry cleanup](modules/ops/README.md).

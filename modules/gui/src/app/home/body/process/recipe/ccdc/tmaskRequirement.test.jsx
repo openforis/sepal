@@ -3,18 +3,32 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {Observable, of} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
 import {IMAGE_OUTPUT, PIXEL_OBSERVATIONS, PIXEL_SEGMENTS} from '#sepal/recipe/output/readiness'
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, openStoredRecipe} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as mapView from '~/app/home/map/map'
 import {selectFrom} from '~/stateUtils'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {ActivationContext} from '~/widget/activation/activationContext'
 import {EventShield} from '~/widget/eventShield'
+import {Notifications} from '~/widget/notifications'
 import {PortalContainer, PortalContext} from '~/widget/portal'
 import toolbarButtonStyles from '~/widget/toolbar/toolbarButton.module.css'
+import * as tooltip from '~/widget/tooltip'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
+
+import * as aoiLayer from '../map/aoi'
+import * as layerSources from '../map/recipeImageLayerSource'
+import {mapProductGate, pixelOperationsAvailability, retrieveAvailability} from '../requirements/operationAvailability'
+import {requestGate} from '../requirements/sourceRequirements'
+import ccdc from './ccdc'
+import {breakDetectionOptions} from './ccdcRecipe'
 
 // TMask screens a pixel's observations with two of the bands CCDC segments, so an enabled one must use breakpoint bands
 // (type/ccdc.js). A Sources Apply may remove one it uses: OPT is then marked, and what segments the image is held,
@@ -22,8 +36,8 @@ import {tooltipText} from '~/widget/tooltip.test.fixtures'
 // storage answers as the recipe module does, Earth Engine with CCDC's segment bands, and no request ever completes for a
 // chart.
 
-const fake = vi.hoisted(() => ({storage: null, open: new Set()}))
-vi.mock('~/apiRegistry', () => ({default: {
+const fake = {storage: null}
+stubPanelApi(() => ({
     gee: {
         bands$: () => of(['tStart', 'tEnd', 'tBreak', 'numObs', 'changeProb', 'ndvi_coefs', 'ndvi_rmse', 'ndvi_magnitude']),
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))}),
@@ -31,58 +45,34 @@ vi.mock('~/apiRegistry', () => ({default: {
         loadTimeSeriesObservations$: () => new Observable()
     },
     recipe: {load$: id => fake.storage.load$(id), loadAll$: () => of(LISTING), save$: request => fake.storage.save$(request)}
-}}))
-vi.mock('~/translate', () => ({msg: (key, values) => {
+}))
+stubMessages((key, values) => {
     const text = [key].flat().join('.')
     return values ? `${text} ${JSON.stringify(values)}` : text
-}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
+})
+stubPanelFunctions(Notifications, {error: () => {}})
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltip, {
     Tooltip: ({msg, disabled, children}) => !disabled && [msg].flat().map(tooltipText).some(line => typeof line === 'string')
         ? <span data-tooltip={JSON.stringify([msg].flat().map(tooltipText).filter(line => typeof line === 'string'))}>{children}</span>
         : children
-}))
+})
 // The panels the test opens are open; no toolbar button is pressed.
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: ({id}) => Component => props => fake.open.has(id)
-        ? <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-        : null
-}))
-vi.mock('~/widget/activation/activator', () => ({
-    withActivators: () => Component => props => <Component {...props} activator={{
-        activatables: {button: {active: false, canActivate: true, toggle: () => {}}},
-        updateActivatables: () => {}
-    }}/>
-}))
 // The root's map and its layers: the toolbar is what is looked at.
-vi.mock('~/app/home/map/map', async importOriginal => ({...await importOriginal(), Map: ({children}) => children}))
-vi.mock('../map/aoi', async importOriginal => ({...await importOriginal(), Aoi: () => null}))
-vi.mock('../map/recipeImageLayerSource', async importOriginal => ({...await importOriginal(), initializeLayers: () => {}}))
+stubPanelFunctions(mapView, {Map: ({children}) => children})
+stubPanelFunctions(aoiLayer, {Aoi: () => null})
+stubPanelFunctions(layerSources, {initializeLayers: () => {}})
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
-const {default: ccdc} = await import('./ccdc')
-const {breakDetectionOptions} = await import('./ccdcRecipe')
-const {mapProductGate, pixelOperationsAvailability, retrieveAvailability} = await import('../requirements/operationAvailability')
-const {requestGate} = await import('../requirements/sourceRequirements')
-
-addRecipeType(ccdc())
+registerPanelRecipeTypes(() => [ccdc()])
 const Root = ccdc().components.recipe
 
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
-
 let root, container, store, runtime
-
-beforeEach(() => {
-    fake.open = new Set()
-})
-
-afterEach(disposeInstalledSessions)
 
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    disposeInstalledSessions()
 })
 
 describe('a TMask band removed from the breakpoint bands in Sources', () => {
@@ -319,7 +309,6 @@ const RuntimeProbe = withSourceRuntime()(({sourceRuntime}) => {
 async function open({breakpointBands, tmaskBands, options, panels}) {
     const recipe = ccdcRecipe({breakpointBands, tmaskBands, options})
     fake.storage = recipeStorage({records: [recipe]})
-    fake.open = new Set(panels)
     const initialState = {
         dimensions: {width: 1024, height: 768},
         user: {currentUser: {googleTokens: {accessToken: 'token'}}},
@@ -345,14 +334,19 @@ async function open({breakpointBands, tmaskBands, options, panels}) {
                 <PortalContainer id='test-portal'/>
                 <PortalContext id='test-portal'>
                     <EventShield>
-                        <Recipe id={CCDC}>
-                            <Root/>
-                        </Recipe>
+                        <ActivationContext id='root'>
+                            <Recipe id={CCDC}>
+                                <Root/>
+                            </Recipe>
+                        </ActivationContext>
                     </EventShield>
                 </PortalContext>
             </SourceRuntimeProvider>
         </Provider>
     ))
+    if (recipe.ui.initialized) {
+        for (const panel of panels) await openPanel(recipe.id, panel)
+    }
     await settled()
 }
 
