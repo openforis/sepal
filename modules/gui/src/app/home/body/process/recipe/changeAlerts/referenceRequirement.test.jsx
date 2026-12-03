@@ -2,212 +2,185 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
+import {Observable, of, Subject, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-import {withRecipe} from '~/app/home/body/process/recipeContext'
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {Recipe, recipeActivationPath, withRecipe} from '~/app/home/body/process/recipeContext'
+import {PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, openStoredRecipe} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
-import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import {createRecipeReads, SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as previewModule from '~/app/home/map/layer/earthEngineImageLayer'
 import {compose} from '~/compose'
+import * as gzipModule from '~/gzip'
 import {selectFrom} from '~/stateUtils'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import lookStyles from '~/style/look.module.css'
+import {withActivatable} from '~/widget/activation/activatable'
+import {activateIn} from '~/widget/activation/activator'
+import {Notifications} from '~/widget/notifications'
+import * as tooltipView from '~/widget/tooltip'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
 import widgetStyles from '~/widget/widget.module.css'
+
+import * as graphView from '../ccdc/ccdcGraph'
 
 // Whether Change Alerts' reference authorizes Retrieve, composed as its editor composes it: the evidence lifecycle
 // mounted beside a Retrieve, over a real store and source runtime. Earth Engine and storage are faked.
 
-const fake = vi.hoisted(() => ({
+const fake = {
     assets: {}, failing: new Set(), heldMetadata: null, failingPicker: new Set(), heldPickerMetadata: null, versions: {},
     heldVersions: null, missingVersions: new Set(), calls: [], segmentRequests: [], storage: null, heldLoads: null,
     failingLoads: new Set(), segmentBands: [], observationBands: [], graphs: [], heldObservations: null,
     cancelledObservations: [], heldSegments: null, cancelledSegments: [], heldAssetBands: null
-}))
-vi.mock('~/apiRegistry', async () => {
-    const {Observable, of, throwError} = await import('rxjs')
-    const read$ = (asset, {held, failing}) => {
-        if (held) {
+}
+
+const read$ = (asset, {held, failing}) => {
+    if (held) {
+        return new Observable(subscriber => {
+            held.push(() => {
+                subscriber.next(fake.assets[asset])
+                subscriber.complete()
+            })
+        })
+    }
+    return failing.has(asset)
+        ? throwError(() => new Error('Earth Engine unreachable'))
+        : of(fake.assets[asset])
+}
+stubPanelApi(() => ({
+    gee: {
+        // The asset picker's read - for the date representation it prefills - names the types it allows; the evidence's
+        // does not. They are told apart, and held or failed apart.
+        assetMetadata$: ({asset, allowedTypes}) => {
+            if (allowedTypes) {
+                fake.calls.push(['pickerMetadata', asset])
+                return read$(asset, {held: fake.heldPickerMetadata, failing: fake.failingPicker})
+            }
+            fake.calls.push(['assetMetadata', asset])
+            return read$(asset, {held: fake.heldMetadata, failing: fake.failing})
+        },
+        datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}}),
+        // Readiness observes an asset with the properties it records ({bands, properties}).
+        bands$: ({asset, recipe, includeDataTypes, includeProperties}) => {
+            fake.calls.push(['bands', asset || recipe?.id])
+            const metadata = fake.assets[asset || recipe?.model?.assetDetails?.assetId]
+            const bands = metadata?.bands.map(({id, data_type}) => ({name: id, arrayDimensions: data_type?.dimensions || 0}))
+            if (metadata && includeProperties && fake.heldAssetBands) {
+                return new Observable(subscriber => {
+                    fake.heldAssetBands.push(() => {
+                        subscriber.next({bands, properties: metadata.properties || {}})
+                        subscriber.complete()
+                    })
+                })
+            }
+            return metadata ? of(includeProperties ? {bands, properties: metadata.properties || {}} : bands)
+                : recipe ? of(includeDataTypes ? [{name: 'ndvi', arrayDimensions: 0}] : ['ndvi'])
+                    : throwError(() => new Error(`Asset ${asset} unavailable`))
+        },
+        // A pixel's segments as Earth Engine answers for them: the segment bands and, per band asked for, its fit.
+        loadCCDCSegments$: ({recipe, bands}) => {
+            fake.segmentRequests.push(recipe)
+            fake.segmentBands.push(...bands)
+            const answer = {
+                tStart: [2018], tEnd: [2024], tBreak: [0], numObs: [100], changeProb: [0],
+                ...Object.fromEntries(bands.flatMap(band => [
+                    [`${band}_coefs`, [[0.1, 0, 0, 0, 0, 0, 0, 0]]], [`${band}_rmse`, [0.1]], [`${band}_magnitude`, [0]]
+                ]))
+            }
+            if (!fake.heldSegments) {
+                return of(answer)
+            }
             return new Observable(subscriber => {
-                held.push(() => {
-                    subscriber.next(fake.assets[asset])
+                let answered = false
+                fake.heldSegments.push(() => {
+                    answered = true
+                    subscriber.next(answer)
                     subscriber.complete()
                 })
+                return () => answered || fake.cancelledSegments.push(...bands)
             })
-        }
-        return failing.has(asset)
-            ? throwError(() => new Error('Earth Engine unreachable'))
-            : of(fake.assets[asset])
-    }
-    return {default: {
-        gee: {
-            // The asset picker's read - for the date representation it prefills - names the types it allows; the evidence's
-            // does not. They are told apart, and held or failed apart.
-            assetMetadata$: ({asset, allowedTypes}) => {
-                if (allowedTypes) {
-                    fake.calls.push(['pickerMetadata', asset])
-                    return read$(asset, {held: fake.heldPickerMetadata, failing: fake.failingPicker})
-                }
-                fake.calls.push(['assetMetadata', asset])
-                return read$(asset, {held: fake.heldMetadata, failing: fake.failing})
-            },
-            datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}}),
-            // Readiness observes an asset with the properties it records ({bands, properties}).
-            bands$: ({asset, recipe, includeDataTypes, includeProperties}) => {
-                fake.calls.push(['bands', asset || recipe?.id])
-                const metadata = fake.assets[asset || recipe?.model?.assetDetails?.assetId]
-                const bands = metadata?.bands.map(({id, data_type}) => ({name: id, arrayDimensions: data_type?.dimensions || 0}))
-                if (metadata && includeProperties && fake.heldAssetBands) {
-                    return new Observable(subscriber => {
-                        fake.heldAssetBands.push(() => {
-                            subscriber.next({bands, properties: metadata.properties || {}})
-                            subscriber.complete()
-                        })
-                    })
-                }
-                return metadata ? of(includeProperties ? {bands, properties: metadata.properties || {}} : bands)
-                    : recipe ? of(includeDataTypes ? [{name: 'ndvi', arrayDimensions: 0}] : ['ndvi'])
-                        : throwError(() => new Error(`Asset ${asset} unavailable`))
-            },
-            // A pixel's segments as Earth Engine answers for them: the segment bands and, per band asked for, its fit.
-            loadCCDCSegments$: ({recipe, bands}) => {
-                fake.segmentRequests.push(recipe)
-                fake.segmentBands.push(...bands)
-                const answer = {
-                    tStart: [2018], tEnd: [2024], tBreak: [0], numObs: [100], changeProb: [0],
-                    ...Object.fromEntries(bands.flatMap(band => [
-                        [`${band}_coefs`, [[0.1, 0, 0, 0, 0, 0, 0, 0]]], [`${band}_rmse`, [0.1]], [`${band}_magnitude`, [0]]
-                    ]))
-                }
-                if (!fake.heldSegments) {
-                    return of(answer)
-                }
-                return new Observable(subscriber => {
-                    let answered = false
-                    fake.heldSegments.push(() => {
-                        answered = true
-                        subscriber.next(answer)
-                        subscriber.complete()
-                    })
-                    return () => answered || fake.cancelledSegments.push(...bands)
-                })
-            },
-            loadTimeSeriesObservations$: ({bands}) => {
-                fake.observationBands.push(...bands)
-                if (!fake.heldObservations) {
-                    return of({features: []})
-                }
-                return new Observable(subscriber => {
-                    let answered = false
-                    fake.heldObservations.push(() => {
-                        answered = true
-                        subscriber.next({features: []})
-                        subscriber.complete()
-                    })
-                    return () => answered || fake.cancelledObservations.push(...bands)
-                })
-            },
-            assetVersions$: ({ids}) => {
-                fake.calls.push(['assetVersions', ids])
-                const answer = () => ({assets: ids.map(id => fake.missingVersions.has(id)
-                    ? {id, failure: {kind: 'DEFINITIVE', code: 'NOT_FOUND'}}
-                    : {id, type: 'IMAGE', version: fake.versions[id] ?? 'v1'})})
-                return fake.heldVersions
-                    ? new Observable(subscriber => {
-                        fake.heldVersions.push(() => {
-                            subscriber.next(answer())
-                            subscriber.complete()
-                        })
-                    })
-                    : of(answer())
-            }
         },
-        recipe: {
-            // Storage answers as the recipe module does, a read of a record it holds once let go while reads are held,
-            // unless reading the record fails.
-            load$: id => {
-                fake.calls.push(['loadRecipe', id])
-                if (fake.failingLoads.has(id)) {
-                    return throwError(() => new Error(`Recipe ${id} could not be read`))
-                }
-                return fake.heldLoads && fake.storage.stored(id)
-                    ? new Observable(subscriber => {
-                        fake.heldLoads.push(() => fake.storage.load$(id).subscribe(subscriber))
+        loadTimeSeriesObservations$: ({bands}) => {
+            fake.observationBands.push(...bands)
+            if (!fake.heldObservations) {
+                return of({features: []})
+            }
+            return new Observable(subscriber => {
+                let answered = false
+                fake.heldObservations.push(() => {
+                    answered = true
+                    subscriber.next({features: []})
+                    subscriber.complete()
+                })
+                return () => answered || fake.cancelledObservations.push(...bands)
+            })
+        },
+        assetVersions$: ({ids}) => {
+            fake.calls.push(['assetVersions', ids])
+            const answer = () => ({assets: ids.map(id => fake.missingVersions.has(id)
+                ? {id, failure: {kind: 'DEFINITIVE', code: 'NOT_FOUND'}}
+                : {id, type: 'IMAGE', version: fake.versions[id] ?? 'v1'})})
+            return fake.heldVersions
+                ? new Observable(subscriber => {
+                    fake.heldVersions.push(() => {
+                        subscriber.next(answer())
+                        subscriber.complete()
                     })
-                    : fake.storage.load$(id)
-            },
-            save$: request => fake.storage.save$(request),
-            loadAll$: () => of(LISTING)
+                })
+                : of(answer())
         }
-    }}
-})
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : Array.isArray(key) ? key.join('.') : key}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
+    },
+    recipe: {
+        // Storage answers as the recipe module does, a read of a record it holds once let go while reads are held,
+        // unless reading the record fails.
+        load$: id => {
+            fake.calls.push(['loadRecipe', id])
+            if (fake.failingLoads.has(id)) {
+                return throwError(() => new Error(`Recipe ${id} could not be read`))
+            }
+            return fake.heldLoads && fake.storage.stored(id)
+                ? new Observable(subscriber => {
+                    fake.heldLoads.push(() => fake.storage.load$(id).subscribe(subscriber))
+                })
+                : fake.storage.load$(id)
+        },
+        save$: request => fake.storage.save$(request),
+        loadAll$: () => of(LISTING)
+    }
+}))
+stubMessages((key, values) => values ? `${key} ${JSON.stringify(values)}` : Array.isArray(key) ? key.join('.') : key)
+stubPanelFunctions(Notifications, {error: () => {}})
 // Compression runs as it does, unless a case holds it to end a test while a save is still being compressed.
-const compression = vi.hoisted(() => ({held: null}))
-vi.mock('~/gzip', async importOriginal => {
-    const {gzip$} = await importOriginal()
-    const {Observable} = await import('rxjs')
-    return {gzip$: content => compression.held
+const actualGzip$ = gzipModule.gzip$
+const compression = {held: null}
+stubPanelFunctions(gzipModule, {
+    gzip$: content => compression.held
         ? new Observable(subscriber => {
             compression.held.push(() => {
                 subscriber.next(content)
                 subscriber.complete()
             })
         })
-        : gzip$(content)}
+        : actualGzip$(content)
 })
-// The editor's panels open with it, and close as they do when cancelled or applied; how they get opened is not what
-// this exercises.
-const panelActivations = vi.hoisted(() => ({}))
-vi.mock('~/widget/activation/activatable', async () => {
-    const {useState} = await import('react')
-    return {
-        withActivatable: ({id} = {}) => Component => props => {
-            const [active, setActive] = useState(!['maskOptions', 'spatialSpeckleFilterOptions', 'multitemporalSpeckleFilterOptions'].includes(id))
-            panelActivations[id] = () => setActive(true)
-            return active
-                ? <Component {...props} activatable={{active, activate: () => setActive(true), deactivate: () => setActive(false)}}/>
-                : null
-        }
-    }
-})
-// Filled in once the modules registering these are imported: importing them from within the mock would never resolve.
-// The map area menu's own activators open the visualization editor; nothing here opens it.
-// A toolbar action's activator opens its panel: what it opens is recorded.
-const opened = vi.hoisted(() => [])
-vi.mock('~/widget/activation/activator', () => ({
-    withActivators: (...ids) => Component => props => {
-        const activatables = Object.fromEntries(ids
-            .filter(id => id && typeof id === 'object' && !Array.isArray(id))
-            .flatMap(Object.entries)
-            .map(([key, idOf]) => [key, {active: false, canActivate: true, toggle: () => opened.push(idOf(props))}]))
-        ids.filter(id => typeof id === 'string').forEach(id => activatables[id] = {active: false, activate: () => panelActivations[id]?.()})
-        if (props.panels) {
-            props.panels.forEach((id, index) => activatables[id] = {active: index === 0, activate: () => panelActivations[id]?.()})
-        }
-        return <Component {...props} activator={{activatables, updateActivatables: updates => updates.filter(({active}) => active).forEach(({id}) => panelActivations[id]?.())}}/>
-    }
-}))
-const registry = vi.hoisted(() => ({}))
-vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({getRecipeType: type => registry[type]}))
-vi.mock('../ccdc/ccdcRecipe', () => ({getAllVisualizations: () => []}))
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltipView, {
     Tooltip: ({msg, disabled, children}) => msg && !disabled && typeof msg !== 'function'
         ? <span data-tooltip={JSON.stringify([msg].flat().map(tooltipText).filter(value => typeof value === 'string'))}>{children}</span>
         : children
-}))
+})
 // The graph renderer is the chart's output boundary: what it is given to draw is recorded.
-vi.mock('../ccdc/ccdcGraph', () => ({
+stubPanelFunctions(graphView, {
     CCDCGraph: props => {
         fake.graphs.push(props.chart)
         return null
     }
-}))
+})
 // Constructing a preview layer is what requests a preview: the map mounts it and Earth Engine is asked for its tiles.
-const previews = vi.hoisted(() => ({constructed: [], shown: undefined}))
-vi.mock('~/app/home/map/layer/earthEngineImageLayer', () => ({
+const previews = {constructed: [], shown: undefined}
+stubPanelFunctions(previewModule, {
     EarthEngineImageLayer: class {
         constructor({previewRequest, watchedProps}) {
             previews.constructed.push(this)
@@ -216,8 +189,10 @@ vi.mock('~/app/home/map/layer/earthEngineImageLayer', () => ({
         }
         removeFromMap() {}
     }
-}))
+})
 
+const {registerRecipeTypes} = await import('../../recipeTypes')
+const {getRecipeType} = await import('../../recipeTypeRegistry')
 const {SourceEvidenceSync} = await import('../sources/sourceEvidenceSync')
 const {changeAlertsObservation} = await import('./referenceObservation')
 const {withRetrieveOutput} = await import('../retrieve/withRetrieveOutput')
@@ -227,18 +202,14 @@ const {
     CHECKING_SOURCE, selectedSourceStatusOfState, sourceProblemsOfState, UNAVAILABLE_SOURCE, UNSUITABLE_SOURCE
 } = await import('../requirements/selectedSourceStatus')
 const {assetsMutated} = await import('~/app/home/body/browse/assets/assetMutations')
-const {describeSegments$} = await import('../ccdc/segmentDescription')
-const {mapProducts} = await import('./bands')
 const {recipeAccess} = await import('../../recipeAccess')
 const {CHART_OPERATIONS, ChartPixel} = await import('./panels/chartPixel')
 const {requestGate} = await import('../requirements/sourceRequirements')
-const {mapProductGate} = await import('../requirements/operationAvailability')
+const {mapProductGate, retrieveAvailability} = await import('../requirements/operationAvailability')
 const {actionBuilder} = await import('~/action-builder')
 const {PortalContainer, PortalContext} = await import('~/widget/portal')
 const {RecipeImageLayer} = await import('../map/recipeImageLayer')
-const {addRecipeImageLayer} = await import('../../recipeImageLayerRegistry')
 const {TabContext} = await import('~/widget/tabs/tabContext')
-const {Subject} = await import('rxjs')
 const {VisualizationSelector} = await import('~/app/home/map/imageLayerSource/visualizationSelector')
 const {MapAreaContext} = await import('~/app/home/map/mapAreaContext')
 const {Reference} = await import('./panels/reference/reference')
@@ -247,7 +218,7 @@ const {Date: DatePanel} = await import('./panels/date/date')
 const {PanelWizard} = await import('~/widget/panelWizard')
 const {createCompositeOptions} = await import('../opticalMosaic/panels/compositeOptions/compositeOptions')
 const {presentProcessingInputs, preserveProcessingCopies, settingsOf} = await import('./processingSettings')
-const {defaultModel, initialSources} = await import('./changeAlertsRecipe')
+const {defaultModel} = await import('./changeAlertsRecipe')
 const {initialSectionModel} = await import('../collections/initialSources')
 const {Options: RadarOptions} = await import('../mosaic/panels/radarMosaicOptions/options')
 const OpticalOptions = createCompositeOptions({id: 'options'})
@@ -260,23 +231,18 @@ const {ChartPixelButton} = await import('../charts/chartPixelButton')
 const {RetrieveButton} = await import('../retrieve/retrieveButton')
 const {MapContext} = await import('~/app/home/map/mapContext')
 const {Toolbar} = await import('~/widget/toolbar/toolbar')
-const {observedBands} = await import('./monitoringData')
 
 // Change Alerts' own layer form is replaced by one that reports the layer it is given to draw, and shows the selector
 // every layer form shows, where a layer says what is known of its sources.
-addRecipeImageLayer('CHANGE_ALERTS', ({layer, source, recipe}) => {
+const ChangeAlertsRenderer = ({layer, source, recipe}) => {
     previews.shown = layer
     return (
         <MapAreaContext mapArea={{area: 'center', updateLayerConfig: () => {}}}>
             <VisualizationSelector source={source} recipe={recipe}/>
         </MapAreaContext>
     )
-})
-
-// Its source requirements as the type registers them: its reference's, its data sets' and its dates'.
-const {default: changeAlertsRegistration} = await import('./changeAlerts')
-registry.CHANGE_ALERTS = {sourceRequirements: changeAlertsRegistration().sourceRequirements, sourceObservation: changeAlertsObservation, mapProducts, observedBands, initialSources}
-registry.CCDC = {id: 'CCDC', describeSegments$}
+}
+const recipeRendererFor = type => type === 'CHANGE_ALERTS' ? ChangeAlertsRenderer : undefined
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -287,9 +253,10 @@ const RED_EDGE_ASSET = 'users/x/red-edge-segments'
 const CIRRUS_ASSET = 'users/x/cirrus-segments'
 const UNMONITORABLE_ASSET = 'users/x/canopy-height-segments'
 
-let root, container, store, retrieve, runtime, openedAlerts
+let root, container, store, retrieve, runtime, openedAlerts, withdrawTypes, unsubscribeStore
 
 beforeEach(() => {
+    withdrawTypes = registerRecipeTypes()
     fake.assets = {[SEGMENTS_ASSET]: segmentsAsset(VALID_BANDS)}
     fake.segmentRequests = []
     previews.constructed = []
@@ -318,7 +285,15 @@ beforeEach(() => {
     compression.held = null
 })
 
-afterEach(() => endTest())
+afterEach(async () => {
+    try {
+        await endTest()
+    } finally {
+        unsubscribeStore?.()
+        unsubscribeStore = null
+        withdrawTypes()
+    }
+})
 
 describe('a reference that supplies the segments Change Alerts reads', () => {
     it.each([
@@ -345,8 +320,8 @@ describe('a reference that cannot supply them', () => {
         await editor({selection: ref('masking-mosaic')})
 
         expect(referenceStatus()).toMatchObject({state: UNSUITABLE_SOURCE})
-        expect(referenceStatus().message).toContain('"way":"MASKING \'Forest mask\' → "')
-        expect(referenceStatus().message).toContain('"source":"MOSAIC \'Sentinel 2021\'"')
+        expect(referenceStatus().message).toContain('"way":"process.masking.create \'Forest mask\' → "')
+        expect(referenceStatus().message).toContain('"source":"process.mosaic.create \'Sentinel 2021\'"')
         expect(sourceProblemsOfState(store.getState(), ALERTS, id => runtime.evidenceOwnerOf(id), Date.now(), key => runtime.heldFor(key)).reference)
             .toBe(referenceStatus().message)
         expect(alertsRecipe().model.reference).toEqual(ref('masking-mosaic'))
@@ -1348,13 +1323,13 @@ describe('the chart and Retrieve actions', () => {
         fake.heldMetadata = []
         await editor({selection: {type: 'ASSET', id: SEGMENTS_ASSET}, actions: true})
 
-        expect(await opens('chart')).toBe(false)
-        expect(await opens('retrieve')).toBe(false)
+        expect(await opensChart()).toBe(false)
+        expect(retrieveOffered()).toBe(false)
 
         await answerHeldReads()
 
-        expect(await opens('chart')).toBe(true)
-        expect(await opens('retrieve')).toBe(true)
+        expect(await opensChart()).toBe(true)
+        expect(retrieveOffered()).toBe(true)
     })
 
     it('cannot be reached from the keyboard while the reference is being checked, and can once it is known to suit', async () => {
@@ -1372,7 +1347,7 @@ describe('the chart and Retrieve actions', () => {
 
     it('let go of a pixel being chosen for the chart once the chart can no longer be opened', async () => {
         await editor({selection: {type: 'ASSET', id: SEGMENTS_ASSET}, actions: true})
-        await opens('chart')
+        await opensChart()
 
         fake.heldMetadata = []
         await act(async () => replaceCredentials())
@@ -1402,14 +1377,14 @@ describe('the chart and Retrieve actions', () => {
     it('cannot be opened over a reference that cannot supply segments, and can once a suitable one is selected', async () => {
         await editor({selection: ref('masking-mosaic'), actions: true})
 
-        expect(await opens('chart')).toBe(false)
-        expect(await opens('retrieve')).toBe(false)
+        expect(await opensChart()).toBe(false)
+        expect(retrieveOffered()).toBe(false)
 
         await act(async () => store.dispatch(set(['process', 'loadedRecipes', ALERTS, 'model', 'reference'], ref('masking-ccdc'))))
         await settled()
 
-        expect(await opens('chart')).toBe(true)
-        expect(await opens('retrieve')).toBe(true)
+        expect(await opensChart()).toBe(true)
+        expect(retrieveOffered()).toBe(true)
     })
 
     it('hold back only the chart over segments the alerts can use but a chart cannot plot', async () => {
@@ -1417,8 +1392,8 @@ describe('the chart and Retrieve actions', () => {
 
         await editor({selection: {type: 'ASSET', id: SEGMENTS_ASSET}, actions: true})
 
-        expect(await opens('chart')).toBe(false)
-        expect(await opens('retrieve')).toBe(true)
+        expect(await opensChart()).toBe(false)
+        expect(retrieveOffered()).toBe(true)
     })
 
     it('hold back Retrieve and the chart while Sources monitors a measure the reference lacks', async () => {
@@ -1427,8 +1402,8 @@ describe('the chart and Retrieve actions', () => {
         await act(async () => store.dispatch(set(['process', 'loadedRecipes', ALERTS, 'model', 'sources', 'band'], 'nbr')))
         await settled()
 
-        expect(await opens('retrieve')).toBe(false)
-        expect(await opens('chart')).toBe(false)
+        expect(retrieveOffered()).toBe(false)
+        expect(await opensChart()).toBe(false)
     })
 
     // NDVI the alerts monitor, but only VV, which optical monitoring does not observe, plotted.
@@ -1436,14 +1411,14 @@ describe('the chart and Retrieve actions', () => {
         fake.assets[SEGMENTS_ASSET] = segmentsAsset([...SEGMENT_BANDS, ['ndvi_coefs', 2], ['ndvi_rmse', 1], ...measureBands('VV')])
         await editor({selection: {type: 'ASSET', id: SEGMENTS_ASSET}, actions: true})
 
-        expect(await opens('chart')).toBe(false)
-        expect(await opens('retrieve')).toBe(true)
+        expect(await opensChart()).toBe(false)
+        expect(retrieveOffered()).toBe(true)
 
         fake.assets[SEGMENTS_ASSET] = segmentsAsset(VALID_BANDS)
         await act(async () => replaceCredentials())
         await settled()
 
-        expect(await opens('chart')).toBe(true)
+        expect(await opensChart()).toBe(true)
     })
 })
 
@@ -1459,7 +1434,8 @@ describe('S6 configured monitoring choices', () => {
         await act(async () => field(BAND).closest('form').dispatchEvent(new Event('submit', {bubbles: true, cancelable: true})))
         expect(alertsRecipe().model).toBe(saved)
         expect(actionButton('chart').disabled).toBe(false)
-        expect(actionButton('retrieve').disabled).toBe(false)
+        expect(retrieveAvailabilityNow().available).toBe(true)
+        expect(decisionAtApply()).toBe('RETRIEVABLE')
         expect(panelButton('button.cancel').disabled).toBe(false)
         await cancel()
         expect(alertsRecipe().model).toBe(saved)
@@ -1487,8 +1463,8 @@ describe('S6 configured monitoring choices', () => {
     })
 
     it('keeps a valid chart independent of an unrelated image-only requirement', async () => {
-        const original = registry.CHANGE_ALERTS.sourceRequirements
-        registry.CHANGE_ALERTS.sourceRequirements = [...original, {
+        const original = getRecipeType('CHANGE_ALERTS').sourceRequirements
+        getRecipeType('CHANGE_ALERTS').sourceRequirements = [...original, {
             id: 'EXPORT_ONLY_TEST', section: {id: 'retrieve', label: 'retrieve'}, operations: ['IMAGE_OUTPUT'],
             localFacts: () => [{id: 'destination'}],
             requirement: {id: 'EXPORT_ONLY_TEST', evaluate: () => ({status: 'UNSUPPORTED', diagnostic: {code: 'EXPORT_ONLY_TEST'}}),
@@ -1501,7 +1477,7 @@ describe('S6 configured monitoring choices', () => {
             expect(fake.segmentBands).toEqual(['ndvi'])
             expect(fake.observationBands).toEqual(['ndvi'])
         } finally {
-            registry.CHANGE_ALERTS.sourceRequirements = original
+            getRecipeType('CHANGE_ALERTS').sourceRequirements = original
         }
     })
 
@@ -1684,11 +1660,11 @@ describe('the segment chart over a reference recipe built as its own image', () 
         expect(fake.cancelledSegments).toEqual(['ndvi'])
         await answerHeldSegments()
         expect(fake.graphs.filter(({segments}) => segments)).toEqual([])
-        expect(await opens('chart')).toBe(false)
+        expect(await opensChart()).toBe(false)
 
         await editRecord('masking-ccdc', {imageMask: ref('mosaic-1')})
 
-        expect(await opens('chart')).toBe(true)
+        expect(await opensChart()).toBe(true)
         expect(fake.calls.filter(([name, id]) => name === 'bands' && id !== 'ccdc-1')).toEqual([])
     })
 
@@ -1758,8 +1734,8 @@ describe('the segment chart over a reference recipe built as its own image', () 
         await act(async () => store.dispatch(set(['process', 'loadedRecipes', ALERTS, 'model', 'sources', 'band'], 'probability_1')))
         await settled()
 
-        expect(await opens('retrieve')).toBe(false)
-        expect(await opens('chart')).toBe(false)
+        expect(retrieveOffered()).toBe(false)
+        expect(await opensChart()).toBe(false)
     })
 
     // The action is read rather than pressed: the panel open shields what lies outside it.
@@ -2018,8 +1994,8 @@ describe('reference-owned PRC values and consumer drafts', () => {
         fake.assets[SEGMENTS_ASSET] = segmentsAsset(VALID_BANDS, {dateFormat: 1, processing: '{broken'})
         await editor({selection: {type: 'ASSET', id: SEGMENTS_ASSET}, actions: true})
 
-        expect(await opens('chart')).toBe(false)
-        expect(await opens('retrieve')).toBe(false)
+        expect(await opensChart()).toBe(false)
+        expect(retrieveOffered()).toBe(false)
     })
 })
 
@@ -2438,6 +2414,57 @@ describe('a Retrieve whose recipe nothing else watches', () => {
 
         expect(decision()).toBe('RETRIEVABLE')
     })
+
+    it('watches and judges the reference declared by its Process metadata', async () => {
+        const original = getRecipeType('CHANGE_ALERTS')
+        const monitored = original.sourceRequirements.find(({role, section}) => role && section.id === 'sources')
+        const section = {id: 'reference', label: 'Reference with NBR'}
+        const observe$ = vi.fn(changeAlertsObservation.observe$)
+        const definition = {
+            ...original,
+            sourceObservation: {...changeAlertsObservation, observe$},
+            sourceRequirements: [...original.sourceRequirements, {...monitored, section, parameters: () => ({measure: 'nbr'})}]
+        }
+        const recipeReads = createRecipeReads(type => type === 'CHANGE_ALERTS' ? definition : getRecipeType(type))
+        const submitTask = vi.fn()
+        const submit = () => retrieve.submitRetrieveOutput({
+            retrieveOptions: {destination: 'GEE'}, submitTask
+        }).status
+
+        fake.heldMetadata = []
+        await editor({selection: {type: 'ASSET', id: SEGMENTS_ASSET}, owner: false, recipeReads})
+
+        expect(observe$).toHaveBeenCalledTimes(1)
+        expect(fake.heldMetadata).toHaveLength(1)
+        expect(retrieve.readRetrieveOutput()).toMatchObject({
+            pending: true, output: {diagnostics: [{code: 'SOURCE_PENDING'}]}
+        })
+        expect(submit()).toBe('REFUSED')
+        await answerHeldReads()
+
+        // The reference supplies NDVI, so the ordinary Change Alerts requirement would allow export here.
+        expect(retrieve.readRetrieveOutput().output.diagnostics).toEqual([{code: 'SOURCE_UNSUITABLE', section: section.label}])
+        expect(submit()).toBe('REFUSED')
+        expect(submitTask).not.toHaveBeenCalled()
+
+        fake.assets[SEGMENTS_ASSET] = segmentsAsset([...VALID_BANDS, ...measureBands('nbr')])
+        await act(async () => retrieve.refreshRetrieveOutput())
+        expect(observe$).toHaveBeenCalledTimes(2)
+        expect(submit()).toBe('DISPATCH_STARTED')
+        expect(submitTask).toHaveBeenCalledTimes(1)
+    })
+
+    it('skips the reference observation when its Process metadata declares no selected-source requirements', async () => {
+        const original = getRecipeType('CHANGE_ALERTS')
+        const definition = {...original, sourceRequirements: original.sourceRequirements.filter(({role}) => !role)}
+        const recipeReads = createRecipeReads(type => type === 'CHANGE_ALERTS' ? definition : getRecipeType(type))
+
+        await editor({selection: {type: 'ASSET', id: SEGMENTS_ASSET}, owner: false, recipeReads})
+
+        expect(metadataReads(SEGMENTS_ASSET)).toBe(0)
+        expect(runtime.evidenceOwnerOf(ALERTS)).toBeNull()
+        expect(decisionAtApply()).toBe('RETRIEVABLE')
+    })
 })
 
 describe('a test ending while its editor is saving', () => {
@@ -2597,7 +2624,7 @@ function alertsModel(selection) {
     }
 }
 
-const editor = async ({selection, owner = true, chart = false, chartBand = 'ndvi', layer = false, actions = false, panels = [], unloaded, initialized = true, wizard = false, options, records, sources, date}) => {
+const editor = async ({selection, owner = true, chart = false, chartBand = 'ndvi', layer = false, actions = false, panels = [], unloaded, initialized = true, wizard = false, options, records, sources, date, recipeReads}) => {
     const initialState = sessionState({selection, tabs: [{id: ALERTS}], unloaded, records})
     const alerts = initialState.process.loadedRecipes[ALERTS]
     alerts.ui.initialized = initialized
@@ -2612,7 +2639,7 @@ const editor = async ({selection, owner = true, chart = false, chartBand = 'ndvi
         initialState.process.tabs = []
     }
     store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)
-    store.subscribe(() => firstListener())
+    unsubscribeStore = store.subscribe(() => firstListener())
     installStore(store)
     if (initialized) {
         openedAlerts = openStoredRecipe(store, fake.storage, ALERTS)
@@ -2622,8 +2649,8 @@ const editor = async ({selection, owner = true, chart = false, chartBand = 'ndvi
     root = createRoot(container)
     await act(async () => root.render(
         <Provider store={store}>
-            <SourceRuntimeProvider>
-                <Recipe id={ALERTS}>
+            <SourceRuntimeProvider recipeReads={recipeReads}>
+                <PanelRecipe id={ALERTS}>
                     {owner ? <SourceEvidenceSync observation={changeAlertsObservation}/> : null}
                     <RetrieveProbe/>
                     <RuntimeProbe/>
@@ -2644,6 +2671,7 @@ const editor = async ({selection, owner = true, chart = false, chartBand = 'ndvi
                         ? (
                             <TabContext id={ALERTS} busyIn$={new Subject()}>
                                 <RecipeImageLayer
+                                    recipeRendererFor={recipeRendererFor}
                                     source={{id: ALERTS, sourceConfig: {recipeId: ALERTS}}}
                                     layerConfig={typeof layer === 'object' ? layer : {visualizationType: 'changes', mosaicType: 'latest', visParams: {type: 'continuous', bands: ['confidence']}}}
                                     map={{}}
@@ -2661,6 +2689,7 @@ const editor = async ({selection, owner = true, chart = false, chartBand = 'ndvi
                                     <Toolbar vertical>
                                         <span data-action='chart'><ChartPixelButton operations={CHART_OPERATIONS} onPixelSelected={latLng => selecting.charted.push(latLng)}/></span>
                                         <span data-action='retrieve'><RetrieveButton/></span>
+                                        <RetrievePanel/>
                                     </Toolbar>
                                 </PortalContext>
                             </MapContext>
@@ -2676,10 +2705,11 @@ const editor = async ({selection, owner = true, chart = false, chartBand = 'ndvi
                             </>
                         )
                         : null}
-                </Recipe>
+                </PanelRecipe>
             </SourceRuntimeProvider>
         </Provider>
     ))
+    await openPanels(panels, wizard)
     if (chart) {
         act(() => actionBuilder('CHART_PIXEL').set(['process.loadedRecipes', ALERTS, 'ui.chartPixel'], {lat: 0, lng: 0}).dispatch())
     }
@@ -2687,10 +2717,10 @@ const editor = async ({selection, owner = true, chart = false, chartBand = 'ndvi
 }
 
 // Starting a pixel selection is what opening the chart does; the pixel then clicked is the one charted.
-const selecting = {listener: null, charted: []}
+const selecting = {listener: null, charted: [], started: false}
 const SELECTING_MAP = {
     addOneShotClickListener: listener => {
-        opened.push('chart')
+        selecting.started = true
         selecting.listener = listener
         return {remove: () => selecting.listener = null}
     },
@@ -2699,12 +2729,34 @@ const SELECTING_MAP = {
 
 const clickMap = () => act(async () => selecting.listener?.({lat: 1, lng: 2}))
 
-// Whether clicking a toolbar action opens it, as the user would.
-const opens = async action => {
-    opened.length = 0
-    await act(async () => actionButton(action).click())
-    return opened.includes(action)
+// Whether clicking the chart action starts a pixel selection, as the user would.
+const opensChart = async () => {
+    selecting.started = false
+    await act(async () => actionButton('chart').click())
+    return selecting.started
 }
+
+const retrieveAvailabilityNow = () => retrieveAvailability({
+    state: store.getState(),
+    recipe: alertsRecipe(),
+    evidenceOwnerOf: id => runtime.evidenceOwnerOf(id),
+    heldFor: key => runtime.heldFor(key),
+    now: Date.now()
+})
+
+const retrieveOffered = () => !actionButton('retrieve').disabled
+
+// The Retrieve panel the toolbar's button opens, present for the button to be offered; what it holds is not the subject.
+const RetrievePanel = compose(() => null, withActivatable({id: 'retrieve', policy: () => ({_: 'allow'})}))
+
+const ROOT = ['activation', 'contexts', 'root']
+
+// The editor's panels as they open with it; a wizard opens its own.
+const openPanels = (ids, wizard) => act(async () => {
+    if (!wizard) {
+        ids.forEach(id => expect(activateIn(recipeActivationPath(ROOT, ALERTS), id)).toBe(true))
+    }
+})
 
 // Whether a keyboard user can reach a toolbar action to activate it: what cannot take focus, Enter cannot press.
 const reachesByKeyboard = action => {
@@ -2769,7 +2821,7 @@ const selectRecipe = async name => {
 
 // A panel opened again, as its toolbar button opens it.
 const reopen = async id => {
-    await act(async () => panelActivations[id]())
+    await act(async () => expect(activateIn(recipeActivationPath(ROOT, ALERTS), id)).toBe(true))
     await settled()
 }
 
@@ -2881,6 +2933,7 @@ const show = async next => {
                             {shown.layers.map((layerConfig, index) => (
                                 <RecipeImageLayer
                                     key={index}
+                                    recipeRendererFor={recipeRendererFor}
                                     source={{id: `alerts-layer-${index}`, sourceConfig: {recipeId: ALERTS}}}
                                     layerConfig={layerConfig}
                                     map={{}}

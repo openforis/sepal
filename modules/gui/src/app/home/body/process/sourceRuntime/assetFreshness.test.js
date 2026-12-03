@@ -1,14 +1,29 @@
 import {legacy_createStore as createStore} from 'redux'
 import {Observable, of} from 'rxjs'
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
+
+import {assetsMutated} from '~/app/home/body/browse/assets/assetMutations'
+import {initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+import {buildMapDependencyGraph} from '../recipe/outputs/mapDependencyGraph'
+import {readRecipeOutput} from '../recipe/outputs/recipeOutput'
+import {readRetrieveOutput, retrieveDecision} from '../recipe/retrieve/retrieveOutput'
+import {stubPanelApi} from '../recipeSession/panelDependencies.test.fixtures'
+import {assetEvidenceOfState} from './assetEvidence'
+import {recordStalenessOfState} from './recordCurrency'
+import {createReduxSourceEnvironment} from './reduxSourceEnvironment'
+import {createSourceRuntime} from './sourceRuntime'
 
 // Whether what is drawn and authorized is still about the assets it reads. A real store, the real Redux adapter,
 // runtime, common read and Retrieve read; Earth Engine is a counting fake whose version reads answer only when a test
 // says so. Each change reaches the runtime the way it reaches it in the application: as a dispatch.
 
-const fake = vi.hoisted(() => ({bands: [], versionReads: []}))
+const fake = {bands: [], versionReads: []}
 
-vi.mock('~/apiRegistry', () => ({default: {
+stubMessages(key => key)
+
+stubPanelApi(() => ({
     recipe: {
         load$: () => new Observable(() => {}),
         loadAll$: () => new Observable(() => {})
@@ -21,24 +36,16 @@ vi.mock('~/apiRegistry', () => ({default: {
             fake.versionReads.push({ids, subscriber})
         })
     }
-}}))
+}))
 
-vi.mock('~/translate', () => ({msg: key => key}))
-
-const {buildMapDependencyGraph} = await import('../recipe/outputs/mapDependencyGraph')
-const {readRecipeOutput} = await import('../recipe/outputs/recipeOutput')
-const {readRetrieveOutput, retrieveDecision} = await import('../recipe/retrieve/retrieveOutput')
-const {assetEvidenceOfState} = await import('./assetEvidence')
-const {createReduxSourceEnvironment} = await import('./reduxSourceEnvironment')
-const {recordStalenessOfState} = await import('./recordCurrency')
-const {createSourceRuntime} = await import('./sourceRuntime')
-const {initStore} = await import('~/store')
-const {assetsMutated} = await import('~/app/home/body/browse/assets/assetMutations')
+const disposers = []
 
 beforeEach(() => {
     fake.bands = []
     fake.versionReads = []
 })
+
+afterEach(() => disposers.splice(0).reverse().forEach(dispose => dispose()))
 
 describe('Remapping constraints and current source-band evidence', () => {
     const reading = (id, type, source, band) => ({
@@ -151,7 +158,7 @@ describe('the assets an output reads', () => {
         }
         const session = sessionHolding([timeSeries])
 
-        session.runtime.watchOutput$({recipeId: timeSeries.id, operation: 'PIXEL_OBSERVATIONS'}).subscribe()
+        session.watchQuestion({recipeId: timeSeries.id, operation: 'PIXEL_OBSERVATIONS'})
         expect(versionReads()).toEqual([])
 
         session.watch(timeSeries.id)
@@ -173,7 +180,7 @@ describe('the assets an output reads', () => {
         }
         const session = sessionHolding([ccdc])
 
-        session.runtime.watchOutput$({recipeId: ccdc.id, operation: 'PIXEL_SEGMENTS'}).subscribe()
+        session.watchQuestion({recipeId: ccdc.id, operation: 'PIXEL_SEGMENTS'})
 
         expect(versionReads()).toEqual([])
     })
@@ -758,7 +765,7 @@ const sessionHolding = records => {
             saveStates: {}
         }
     })
-    initStore(store)
+    const restoreStore = initStore(store)
     const environment = createReduxSourceEnvironment({store})
     const runtime = createSourceRuntime({
         environment$: environment.environment$,
@@ -780,6 +787,12 @@ const sessionHolding = records => {
             clearTimeout: timer => timers = timers.filter(other => other !== timer)
         }
     })
+    const subscribe = question => {
+        const subscription = runtime.watchOutput$(question).subscribe()
+        disposers.push(() => subscription.unsubscribe())
+        return subscription
+    }
+    disposers.push(restoreStore, () => environment.close(), () => runtime.close())
     const heldFor = key => runtime.heldFor(key)
     const retrieveRead = recipeId => readRetrieveOutput({state: store.getState(), recipeId, heldFor, now})
     return {
@@ -808,7 +821,8 @@ const sessionHolding = records => {
             return retrieveDecision({output, pending, names: output.bands.map(({name}) => name), destination: 'GEE'}).status
         },
         choices: recipeId => retrieveRead(recipeId).output.bands.map(({name}) => name),
-        watch: recipeId => runtime.watchOutput$({recipeId, product: {name: 'IMAGE_OUTPUT'}}).subscribe(),
+        watch: recipeId => subscribe({recipeId, product: {name: 'IMAGE_OUTPUT'}}),
+        watchQuestion: subscribe,
         edit: record => store.dispatch({
             type: 'EDIT',
             reduce: state => ({

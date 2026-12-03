@@ -16,6 +16,7 @@ const auditModulePackages = async (module, {fix}) => {
         args: [
             `--user=${USER_UID}:${USER_GID}`,
             '--rm',
+            `--name=${module}-npm-audit`,
             module,
             'npm',
             'audit',

@@ -1,5 +1,6 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
 
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {activationAllowed as allowed, shouldDeactivate} from '~/widget/activation/activationPolicy'
 
 // What may open beside the input imagery list Classification, Regression and Unsupervised Classification share, by the
@@ -7,9 +8,7 @@ import {activationAllowed as allowed, shouldDeactivate} from '~/widget/activatio
 // it; another section opens over a list with nothing to apply, which closes; a set-up wizard keeps every other section
 // closed, and an image being edited keeps another section from opening over it.
 
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/user', () => ({}))
-vi.mock('~/apiRegistry', () => ({default: {}}))
+stubMessages(key => key)
 
 const {recipeFormPanelPolicy} = await import('~/app/home/body/process/recipeFormPanel')
 const {additionalPolicy} = await import('./inputImagery')

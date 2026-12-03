@@ -1,42 +1,43 @@
-import {act} from 'react'
-import {createRoot} from 'react-dom/client'
+import {act, cloneElement, isValidElement} from 'react'
+import {renderToStaticMarkup} from 'react-dom/server'
+import {NEVER} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-const {row, closeHidden} = vi.hoisted(() => ({row: {}, closeHidden: {}}))
+import {guiRoot} from '~/guiRoot.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import * as resizeDetector from '~/widget/elementResizeDetector'
+import * as scrolling from '~/widget/scrollable'
+import * as tooltip from '~/widget/tooltip'
 
-vi.mock('~/translate', () => ({msg: key => key}))
+import {stubPanelFunctions} from '../recipeSession/panelDependencies.test.fixtures'
+import {Breadcrumb, BreadcrumbLabel} from './breadcrumb'
+import {DropTargetContext} from './dropTargetContext'
+
+const row = {}, closeHidden = {}
+
+stubMessages(key => key)
 // The test lays the row out itself, so all the breadcrumb needs to hear is that its width changed.
-vi.mock('~/widget/elementResizeDetector', () => ({
+stubPanelFunctions(resizeDetector, {
     ElementResizeDetector: ({children, onResize}) => {
         if (onResize) {
             row.resize = onResize
         }
         return children
     }
-}))
+})
 // The real tooltip reads the store and opens in a portal. What a plain tooltip says, as text, is kept on the
 // element it is for. What the button behind the gathered folders shows on hover is the contract here, so that
 // tooltip is drawn in place, open, beside the button.
-vi.mock('~/widget/tooltip', async () => {
-    const {cloneElement, isValidElement} = await import('react')
-    const {renderToStaticMarkup} = await import('react-dom/server')
-    const textOf = msg => isValidElement(msg)
-        ? new DOMParser().parseFromString(renderToStaticMarkup(msg), 'text/html').body.textContent
-        : msg
-    return {
-        Tooltip: ({msg, children}) => typeof msg === 'function'
-            ? <span data-more>{children}{msg({close: closeHidden.close})}</span>
-            : msg ? cloneElement(children, {'data-tooltip': textOf(msg)}) : children
-    }
+const textOf = msg => isValidElement(msg)
+    ? new DOMParser().parseFromString(renderToStaticMarkup(msg), 'text/html').body.textContent
+    : msg
+stubPanelFunctions(tooltip, {
+    Tooltip: ({msg, children}) => typeof msg === 'function'
+        ? <span data-more>{children}{msg({close: closeHidden.close})}</span>
+        : msg ? cloneElement(children, {'data-tooltip': textOf(msg)}) : children
 })
-vi.mock('~/widget/scrollable', async () => {
-    const {NEVER} = await import('rxjs')
-    const scrollable = {clientHeight: 0, mouseAway$: NEVER, centerElement: () => {}, scrollElement: () => {}}
-    return {Scrollable: ({children}) => <div>{children(scrollable)}</div>}
-})
-
-import {Breadcrumb, BreadcrumbLabel} from './breadcrumb'
-import {DropTargetContext} from './dropTargetContext'
+const viewport = {clientHeight: 0, mouseAway$: NEVER, centerElement: () => {}, scrollElement: () => {}}
+stubPanelFunctions(scrolling, {Scrollable: ({children}) => <div>{children(viewport)}</div>})
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -291,38 +292,31 @@ let container
 
 // Returns a way to render again with changed props, as the list does once a navigation lands.
 const mount = (props, drag = null) => {
-    container = document.createElement('div')
-    document.body.appendChild(container)
-    const root = createRoot(container)
-    const render = changes => act(() => root.render(
+    const root = guiRoot()
+    container = root.container
+    const render = changes => root.render(
         <DropTargetContext.Provider value={drag}>
             <Breadcrumb {...props} {...changes}/>
         </DropTargetContext.Provider>
-    ))
+    )
     render()
-    mounted.push(() => {
-        act(() => root.unmount())
-        container.remove()
-    })
+    mounted.push(root.dispose)
     return render
 }
 
 const show = element => {
-    container = document.createElement('div')
-    document.body.appendChild(container)
-    const root = createRoot(container)
-    act(() => root.render(element))
-    mounted.push(() => {
-        act(() => root.unmount())
-        container.remove()
-    })
+    const root = guiRoot()
+    container = root.container
+    root.render(element)
+    mounted.push(root.dispose)
 }
 
 // Lays the path out in a row with room for so many characters of folder names: past that, the names shown
 // are cut.
+const measurements = []
 const rowWithRoomFor = characters =>
-    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
-        .mockImplementation(() => shownNames().length > characters ? 1 : 0)
+    measurements.push(vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
+        .mockImplementation(() => shownNames().length > characters ? 1 : 0))
 
 // The folders the button holds are in its tooltip, not in the row.
 const shownNames = () => {
@@ -364,6 +358,6 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-    mounted.forEach(unmount => unmount())
-    vi.restoreAllMocks()
+    mounted.reverse().forEach(unmount => unmount())
+    measurements.splice(0).forEach(spy => spy.mockRestore())
 })

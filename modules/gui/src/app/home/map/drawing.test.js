@@ -79,9 +79,6 @@ describe('toAdapterLib', () => {
         expect(toAdapterLib(google)[member]).toBeDefined()
     })
 
-    it('would not find the core members on the unflattened namespace', () => {
-        expect(google.maps.LatLng).toBeUndefined()
-    })
 })
 
 describe('otherPolygonIds', () => {

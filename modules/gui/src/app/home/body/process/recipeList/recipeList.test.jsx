@@ -1,93 +1,56 @@
 import {act} from 'react'
-import {createRoot} from 'react-dom/client'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-const {confirms, createFolder, crudItems, dispatched, folderForms, listItems, moveItems, removeItems, renameFolder, warnings} = vi.hoisted(() => ({
-    confirms: [], createFolder: vi.fn(), crudItems: [], dispatched: [], folderForms: [], listItems: [],
-    moveItems: vi.fn(), removeItems: vi.fn(), renameFolder: vi.fn(), warnings: []
-}))
+import {actionBuilder} from '~/action-builder'
+import {guiRoot} from '~/guiRoot.test.fixtures'
+import {select} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import confirmStyles from '~/widget/confirm.module.css'
+import * as crudItem from '~/widget/crudItem'
+import * as fastList from '~/widget/fastList'
+import * as listItem from '~/widget/listItem'
+import {published$} from '~/widget/notificationPublisher'
+import {stubTooltipTexts} from '~/widget/tooltipTexts.test.fixtures'
 
-vi.mock('~/connect', () => ({connect: () => Component => Component}))
-vi.mock('~/store', () => ({select: () => undefined}))
-vi.mock('~/translate', () => ({
-    msg: (key, values = {}) => [key, ...Object.entries(values).map(([name, value]) => `${name}=${value}`)].join(' ')
-}))
-vi.mock('~/widget/tooltip', () => ({Tooltip: ({msg, children}) => <span data-tooltip={msg}>{children}</span>}))
-vi.mock('~/widget/portal', () => ({Portal: ({children}) => children}))
-vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
-vi.mock('../createRecipe', () => ({
-    CreateRecipe: ({onCreateFolder}) => <button onClick={onCreateFolder}>process.folder.add</button>
-}))
-vi.mock('../recipeTypeRegistry', () => ({
-    getRecipeType: type => ({labels: {name: type}}),
-    listRecipeTypes: () => []
-}))
-// The folder form and the confirmation list pull in the whole form stack, which this test never uses.
-vi.mock('./folderForm', () => ({
-    FolderForm: props => {
-        folderForms.push(props)
-        return null
-    }
-}))
-vi.mock('./folderActions', () => ({createFolder, itemsToMove: items => items, moveItems, removeItems, renameFolder}))
-vi.mock('./recipeListConfirm', () => ({
-    RecipeListConfirm: props => {
-        confirms.push(props)
-        return null
-    }
-}))
-vi.mock('./historyButtons', () => ({HistoryButtons: () => <span data-history-buttons/>}))
-vi.mock('../recipe', async () => {
-    const {NEVER} = await import('rxjs')
-    return {loadFolders$: () => NEVER, loadRecipes$: () => NEVER}
-})
-vi.mock('~/widget/searchBox', () => ({
-    SearchBox: ({onSearchValue}) => <input data-search onChange={event => onSearchValue(event.target.value)}/>
-}))
-vi.mock('~/widget/fastList', () => ({
+import {registerPanelRecipeTypes, stubPanelFunctions} from '../recipeSession/panelDependencies.test.fixtures'
+import * as folderActions from './folderActions'
+import * as folderForm from './folderForm'
+import {RecipeList} from './recipeList'
+import * as confirmation from './recipeListConfirm'
+
+const confirms = [], crudItems = [], folderForms = [], listItems = [], warnings = []
+const createFolder = vi.fn(), moveItems = vi.fn(), removeItems = vi.fn(), renameFolder = vi.fn()
+
+stubMessages((key, values = {}) => [key, ...Object.entries(values).map(([name, value]) => `${name}=${value}`)].join(' '))
+stubTooltipTexts()
+
+registerPanelRecipeTypes(() => ['MOSAIC', 'CCDC', 'TIME_SERIES'].map(id => ({id, labels: {name: id}})))
+stubPanelFunctions(folderActions, {createFolder, moveItems, removeItems, renameFolder})
+stubPanelFunctions(folderForm, {FolderForm: props => {
+    folderForms.push(props)
+    return null
+}})
+stubPanelFunctions(confirmation, {RecipeListConfirm: props => {
+    confirms.push(props)
+    return null
+}})
+stubPanelFunctions(fastList, {
     FastList: ({items, itemKey, itemRenderer}) =>
         items.map(item => <div key={itemKey(item)}>{itemRenderer(item, false)}</div>)
-}))
-vi.mock('~/widget/listItem', () => ({
+})
+// Exercise row events at the list boundary, independent of pointer geometry.
+stubPanelFunctions(listItem, {
     ListItem: ({children, drag$, dragValue, hovered, onClick}) => {
         listItems.push({drag$, dragValue, hovered})
         return <div data-row onClick={onClick}>{children}</div>
     }
-}))
-vi.mock('~/widget/crudItem', () => ({
+})
+stubPanelFunctions(crudItem, {
     CrudItem: props => {
         crudItems.push(props)
         return <div data-name>{props.description}</div>
     }
-}))
-// The real dialog renders through a portal that this isolated test has no root for.
-vi.mock('~/widget/confirm', () => ({
-    Confirm: ({children, disabled, message, onConfirm}) =>
-        <div>
-            <span data-dialog-message>{message}</span>
-            {children}
-            <button data-confirm disabled={disabled} onClick={onConfirm}>confirm</button>
-        </div>
-}))
-vi.mock('~/widget/notifications', () => ({
-    Notifications: {
-        warning: message => warnings.push(message),
-        error: message => warnings.push(message)
-    }
-}))
-vi.mock('~/action-builder', () => ({
-    actionBuilder: type => {
-        const action = {type, changes: []}
-        const builder = {
-            set: (path, value) => (action.changes.push(['set', String(path), value]), builder),
-            del: path => (action.changes.push(['del', String(path)]), builder),
-            dispatch: () => dispatched.push(action)
-        }
-        return builder
-    }
-}))
-
-import {RecipeList} from './recipeList'
+})
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -104,31 +67,21 @@ const IN_2024 = {id: 'r2', name: 'nairobi_mosaic', type: 'TIME_SERIES', folderId
 const recipes = [AT_ROOT, ALSO_AT_ROOT, IN_2024]
 
 let container
-let mounted
+let mounted, notifications, hitTest
 
 // Returns a rerender, for a store change that reaches the list while it is on screen.
 const mount = (props = {}) => {
-    container = document.createElement('div')
-    document.body.appendChild(container)
-    const root = createRoot(container)
-    const render = renderedProps => act(() => root.render(
-        <RecipeList
-            folders={folders}
-            recipes={recipes}
-            folderId={null}
-            filterValue=''
-            filterValues={[]}
-            selectedIds={[]}
-            onClick={() => {}}
-            {...renderedProps}
-        />
-    ))
-    render(props)
-    mounted.push(() => {
-        act(() => root.unmount())
-        container.remove()
-    })
-    return changes => render({...props, ...changes})
+    const root = guiRoot({process: {
+        folders, recipes, folderId: null, filterValue: '', filterValues: [], selectedIds: [],
+        listHistory: {undo: [{kind: 'move', label: 'Move a recipe'}], redo: []},
+        ...props
+    }})
+    container = root.container
+    root.render(<RecipeList onClick={() => {}}/>)
+    mounted.push(root.dispose)
+    return changes => act(() => actionBuilder('UPDATE_RECIPE_LIST')
+        .assign('process', changes)
+        .dispatch())
 }
 
 // A folder row and a recipe row both carry their name in the description; only a recipe row has a title.
@@ -136,17 +89,25 @@ const rowNames = () => [...container.querySelectorAll('[data-name]')].map(row =>
 
 const rowFor = name => crudItems.find(props => props.description === name)
 
-// A dialog renders through a portal, outside the container this test mounted into.
-const confirm = () => act(() => document.querySelector('[data-confirm]').click())
+const confirm = () => act(() => button('widget.confirm.label').click())
 
 const button = label => [...document.querySelectorAll('button')].find(({textContent}) => textContent.includes(label))
 
-const editMode = () => act(() => button('process.recipeList.selecting.label').click())
+const editMode = (selectedIds = []) => {
+    act(() => button('process.recipeList.selecting.label').click())
+    if (selectedIds.length) {
+        act(() => actionBuilder('SELECT_RECIPE_ROWS').set('process.selectedIds', selectedIds).dispatch())
+    }
+}
 
-const dialogMessage = () => document.querySelector('[data-dialog-message]').textContent
+const dialogMessage = () => document.querySelector(`.${confirmStyles.message}`).textContent
 
-const navigations = () =>
-    dispatched.filter(({type}) => type === 'NAVIGATE_TO_FOLDER').map(({changes}) => changes[0])
+const openNewFolder = () => {
+    act(() => container.querySelector('[data-icon="chevron-down"]').closest('button').click())
+    const folderOption = [...document.querySelectorAll('[data-hook="option"]')]
+        .find(({textContent}) => textContent === 'process.folder.add')
+    act(() => folderOption.click())
+}
 
 // The rows the open dialog lists, and those of them it has ticked.
 const dialogRowIds = () => confirms.at(-1).items.map(({id}) => id)
@@ -171,9 +132,9 @@ beforeEach(() => {
     confirms.length = 0
     crudItems.length = 0
     folderForms.length = 0
-    dispatched.length = 0
     listItems.length = 0
     warnings.length = 0
+    notifications = published$.subscribe(notification => warnings.push(notification))
     moveItems.mockReset()
     removeItems.mockReset()
     createFolder.mockReset()
@@ -181,7 +142,10 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-    mounted.forEach(unmount => unmount())
+    mounted.reverse().forEach(unmount => unmount())
+    notifications.unsubscribe()
+    hitTest?.mockRestore()
+    hitTest = null
 })
 
 describe('RecipeList', () => {
@@ -198,13 +162,13 @@ describe('RecipeList', () => {
     })
 
     it('opens the folder that was clicked, and clears the search', () => {
-        mount()
+        mount({filterValue: 'kenya', filterValues: ['kenya']})
 
         act(() => container.querySelectorAll('[data-row]')[0].click())
 
-        const navigation = dispatched.find(({type}) => type === 'NAVIGATE_TO_FOLDER')
-        expect(navigation.changes).toContainEqual(['set', 'process.folderId', 'kenya'])
-        expect(navigation.changes).toContainEqual(['set', 'process.filterValue', ''])
+        expect(select('process.folderId')).toBe(KENYA.id)
+        expect(select('process.filterValue')).toBe('')
+        expect(select('process.filterValues')).toEqual([])
     })
 
     it('finds a recipe of a subfolder by its name, and names the folder holding it', () => {
@@ -224,7 +188,7 @@ describe('RecipeList', () => {
 
         rerender({folders: folders.filter(({id}) => ![Y2024.id, MOSAICS.id].includes(id))})
 
-        expect(navigations()).toEqual([['set', 'process.folderId', KENYA.id]])
+        expect(select('process.folderId')).toBe(KENYA.id)
     })
 
     it('a list stays in its folder when the folders change and still list it', () => {
@@ -232,13 +196,13 @@ describe('RecipeList', () => {
 
         rerender({folders: [...folders, {id: 'tanzania', name: 'Tanzania', parentId: null}]})
 
-        expect(navigations()).toEqual([])
+        expect(select('process.folderId')).toBe(Y2024.id)
     })
 
     it('a list opened in a folder that is no longer listed starts at the root', () => {
         mount({folderId: MOSAICS.id, folders: folders.filter(({id}) => ![Y2024.id, MOSAICS.id].includes(id))})
 
-        expect(navigations()).toEqual([['del', 'process.folderId']])
+        expect(select('process.folderId')).toBeUndefined()
     })
 
     it.each([
@@ -247,7 +211,7 @@ describe('RecipeList', () => {
     ])('a list opened %s stays there', (_place, folderId) => {
         mount({folderId})
 
-        expect(navigations()).toEqual([])
+        expect(select('process.folderId')).toBe(folderId)
     })
 })
 
@@ -280,8 +244,8 @@ describe('removing', () => {
         expect(dialogMessage()).toBe('process.recipeList.remove.confirm kind=folder recipes=0 folders=1')
 
         mounted.pop()()
-        mount({selectedIds: [MOZAMBIQUE.id, AT_ROOT.id]})
-        editMode()
+        mount()
+        editMode([MOZAMBIQUE.id, AT_ROOT.id])
         act(() => button('process.recipe.remove.label').click())
         expect(dialogMessage()).toBe('process.recipeList.remove.confirm kind=mixed recipes=1 folders=1')
     })
@@ -298,16 +262,7 @@ describe('removing', () => {
 })
 
 describe('selection mode', () => {
-    const selectedIds = () => {
-        const selection = dispatched.filter(({type}) => type === 'SET_SELECTED_IDS').pop()
-        return selection ? selection.changes[0][2] : []
-    }
-
-    const selectionsDuring = action => {
-        const before = dispatched.length
-        action()
-        return dispatched.slice(before).filter(({type}) => type === 'SET_SELECTED_IDS').map(({changes}) => changes[0][2])
-    }
+    const selectedIds = () => select('process.selectedIds')
 
     // The root shows its two folders and its two recipes.
     const SHOWN_IDS = [KENYA.id, MOZAMBIQUE.id, AT_ROOT.id, ALSO_AT_ROOT.id]
@@ -324,28 +279,28 @@ describe('selection mode', () => {
     })
 
     it('describes the toggle as selecting everything shown until all of it is selected, then as clearing it', () => {
-        const toggleTip = () => button('process.recipeList.selectAll.label').closest('[data-tooltip]').dataset.tooltip
+        const toggleTip = () => JSON.parse(button('process.recipeList.selectAll.label').closest('[data-tooltip]').dataset.tooltip)[0]
 
-        mount({selectedIds: [AT_ROOT.id]})
-        editMode()
+        mount()
+        editMode([AT_ROOT.id])
         expect(toggleTip()).toBe('process.recipeList.selectAll.tooltip.select')
 
         mounted.pop()()
-        mount({selectedIds: SHOWN_IDS})
-        editMode()
+        mount()
+        editMode(SHOWN_IDS)
         expect(toggleTip()).toBe('process.recipeList.selectAll.tooltip.deselect')
     })
 
     it('highlights the toggle only once everything shown is selected', () => {
         const highlighted = () => /_highlight_/.test(button('process.recipeList.selectAll.label').className)
 
-        mount({selectedIds: [AT_ROOT.id]})
-        editMode()
+        mount()
+        editMode([AT_ROOT.id])
         expect(highlighted()).toBe(false)
 
         mounted.pop()()
-        mount({selectedIds: SHOWN_IDS})
-        editMode()
+        mount()
+        editMode(SHOWN_IDS)
         expect(highlighted()).toBe(true)
     })
 
@@ -356,7 +311,7 @@ describe('selection mode', () => {
         act(() => container.querySelectorAll('[data-row]')[0].click())
 
         expect(selectedIds()).toEqual([KENYA.id])
-        expect(dispatched.some(({type}) => type === 'NAVIGATE_TO_FOLDER')).toBe(false)
+        expect(select('process.folderId')).toBeNull()
     })
 
     it('is open to folders when there are no recipes', () => {
@@ -369,11 +324,11 @@ describe('selection mode', () => {
 
     it('hides the history buttons in selection mode', () => {
         mount()
-        expect(document.querySelector('[data-history-buttons]')).not.toBeNull()
+        expect(document.querySelector('[data-icon="rotate-left"]')).not.toBeNull()
 
         editMode()
 
-        expect(document.querySelector('[data-history-buttons]')).toBeNull()
+        expect(document.querySelector('[data-icon="rotate-left"]')).toBeNull()
     })
 
     it('opens the folder again once selection mode is off', () => {
@@ -381,13 +336,13 @@ describe('selection mode', () => {
 
         act(() => container.querySelectorAll('[data-row]')[0].click())
 
-        expect(dispatched.some(({type}) => type === 'NAVIGATE_TO_FOLDER')).toBe(true)
+        expect(select('process.folderId')).toBe(KENYA.id)
     })
 
     it('ends selection mode once the selection has been removed', () => {
-        mount({selectedIds: [AT_ROOT.id]})
+        mount()
 
-        editMode()
+        editMode([AT_ROOT.id])
         act(() => button('process.recipe.remove.label').click())
         confirm()
 
@@ -397,9 +352,9 @@ describe('selection mode', () => {
 
     // A search reaches below the folder it finds, so all of it can be selected at once.
     it('select all with a folder and items below it lists only the folder', () => {
-        mount({filterValue: '2024', filterValues: ['2024'], selectedIds: [Y2024.id, MOSAICS.id, IN_2024.id]})
+        mount({filterValue: '2024', filterValues: ['2024']})
 
-        editMode()
+        editMode([Y2024.id, MOSAICS.id, IN_2024.id])
         act(() => button('process.recipe.remove.label').click())
 
         expect(dialogRowIds()).toEqual([Y2024.id])
@@ -408,9 +363,9 @@ describe('selection mode', () => {
 
     // One removal, so a single undo puts all of it back.
     it('removes the folders and recipes of a selection together', () => {
-        mount({selectedIds: [MOZAMBIQUE.id, AT_ROOT.id]})
+        mount()
 
-        editMode()
+        editMode([MOZAMBIQUE.id, AT_ROOT.id])
         act(() => button('process.recipe.remove.label').click())
         confirm()
 
@@ -429,21 +384,21 @@ describe('selection mode', () => {
     })
 
     it('selects the rest of what is shown when only part of it is selected', () => {
-        mount({selectedIds: [AT_ROOT.id]})
+        mount()
 
-        editMode()
+        editMode([AT_ROOT.id])
         act(() => button('process.recipeList.selectAll.label').click())
 
         expect(selectedIds().sort()).toEqual([...SHOWN_IDS].sort())
     })
 
     it('clears the selection when everything shown is selected', () => {
-        mount({selectedIds: SHOWN_IDS})
-        editMode()
+        mount()
+        editMode(SHOWN_IDS)
 
-        const selections = selectionsDuring(() => act(() => button('process.recipeList.selectAll.label').click()))
+        act(() => button('process.recipeList.selectAll.label').click())
 
-        expect(selections).toEqual([[]])
+        expect(selectedIds()).toEqual([])
     })
 })
 
@@ -451,7 +406,7 @@ describe('drag and drop', () => {
     // Holding the pointer over the target leaves the rows of that render in listItems, and nothing else.
     const dragOver = (draggedId, target) => {
         const row = listItems.find(({dragValue}) => dragValue?.id === draggedId)
-        vi.spyOn(document, 'elementFromPoint').mockReturnValue(target)
+        hitTest = vi.spyOn(document, 'elementFromPoint').mockReturnValue(target)
         act(() => row.drag$.next({dragging: true, value: row.dragValue, coords: {x: 1, y: 1}}))
         listItems.length = 0
         act(() => row.drag$.next({coords: {x: 2, y: 2}}))
@@ -552,7 +507,7 @@ describe('naming a folder', () => {
     it('takes a new folder\'s name as taken only by the folders beside it', () => {
         mount({folderId: KENYA.id})
 
-        act(() => button('process.folder.add').click())
+        openNewFolder()
 
         expect(takenNames()).toEqual(['empty', 'kenya_2024'])
     })
@@ -560,7 +515,7 @@ describe('naming a folder', () => {
     it('takes a name as taken whatever the spaces around it', () => {
         mount({folders: [...folders, {id: 'spaced', name: ' Spaced ', parentId: null}]})
 
-        act(() => button('process.folder.add').click())
+        openNewFolder()
 
         expect(takenNames()).toContain('spaced')
     })
@@ -577,7 +532,7 @@ describe('naming a folder', () => {
 describe('applying the folder form', () => {
     it('creates a folder named in the form for a new folder, and renames an existing one', () => {
         mount()
-        act(() => button('process.folder.add').click())
+        openNewFolder()
         const {folder: fresh, onApply: applyNew} = folderForms[folderForms.length - 1]
 
         act(() => applyNew({id: fresh.id, name: 'Tanzania'}))

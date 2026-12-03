@@ -1,4 +1,17 @@
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
+
+import {buildRecipeDependencyGraph} from '#sepal/recipe/source/dependencyGraph'
+import {ccdcMeasures, ccdcOutputBands, ccdcPhysicalBands} from '#sepal/recipe/type/ccdc'
+import {registerPanelRecipeTypes} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+import {readRecipeOutput} from '../outputs/recipeOutput'
+import {submitRetrieve} from '../retrieve/recipeTaskSubmitter'
+import {useRetrieveDelivery} from '../retrieve/retrieveDelivery.test.fixtures'
+import {retrieveDecision} from '../retrieve/retrieveOutput'
+import ccdcType from './ccdc'
+import {getAllVisualizations, submitRetrieveTask} from './ccdcRecipe'
+import {ccdcMeasureSelection} from './retrieveSelection'
 
 // Retrieving CCDC: a selection of measures, checked against CCDC's described output by the bands CCDC's own rule
 // exports for it - the measures chosen and the configured breakpoint bands, each with every band it produces - and
@@ -6,36 +19,9 @@ import {beforeEach, describe, expect, it, vi} from 'vitest'
 // keep by the bands it derives. The declaration, the common read, the decision and CCDC's submitter are the real
 // ones; the terminal the panel's acquisition would retain is built from the catalogue the declaration describes.
 
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/app/home/body/process/recipe/retrieve/recipeOutputPath', () => ({getTaskInfo: () => ({})}))
-vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({
-    getRecipeType: () => ({getDateRange: () => [], getPreSetVisualizations: () => []})
-}))
-
-const submitted = vi.hoisted(() => [])
-vi.mock('~/apiRegistry', () => ({
-    default: {
-        tasks: {
-            submit$: task => {
-                submitted.push(task)
-                return {subscribe: () => {}}
-            }
-        }
-    }
-}))
-
-const {ccdcMeasures, ccdcOutputBands, ccdcPhysicalBands} = await import('#sepal/recipe/type/ccdc')
-const {buildRecipeDependencyGraph} = await import('#sepal/recipe/source/dependencyGraph')
-const {readRecipeOutput} = await import('../outputs/recipeOutput')
-const {retrieveDecision, submitRetrieve} = await import('../retrieve/retrieveOutput')
-const {getAllVisualizations, submitRetrieveTask} = await import('./ccdcRecipe')
-const {ccdcMeasureSelection} = await import('./retrieveSelection')
-
-beforeEach(() => {
-    submitted.length = 0
-})
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
+registerPanelRecipeTypes(() => [ccdcType()])
+const delivery = useRetrieveDelivery()
 
 describe('the measures CCDC offers for retrieval', () => {
     it('are those its described output holds', () => {
@@ -54,16 +40,10 @@ describe('retrieving a measure CCDC does not break on', () => {
         expect(names).toEqual(expect.arrayContaining(['red_coefs', 'ndvi_coefs', 'ndvi_rmse', 'ndvi_magnitude', 'tStart']))
     })
 
-    it('asks CCDC for the measures chosen in the order it offers them, whatever order they were chosen in', () => {
+    it('asks CCDC for the measures chosen, in the order it offers them, not the bands it exports', () => {
         retrieve(ccdc, ['swir1', 'red'])
 
-        expect(submitted[0].params.image.bands).toEqual(['red', 'swir1'])
-    })
-
-    it('asks CCDC for the measure chosen, not the bands it exports', () => {
-        retrieve(ccdc, ['red'])
-
-        expect(submitted.map(({operation, params}) => [operation, params.image.bands])).toEqual([['ccdc.GEE', ['red']]])
+        expect(delivery.tasks.map(({operation, params}) => [operation, params.image.bands])).toEqual([['ccdc.GEE', ['red', 'swir1']]])
     })
 
     // The export keeps a template by the bands it derives - `red`, `red_intercept`, `red_phase_1` - which no filter
@@ -71,7 +51,7 @@ describe('retrieving a measure CCDC does not break on', () => {
     it('attaches every template CCDC offers, for its export to keep by the bands it derives', () => {
         retrieve(ccdc, ['red'])
 
-        expect(submitted[0].params.image.visualizations).toEqual(getAllVisualizations(ccdc))
+        expect(delivery.tasks[0].params.image.visualizations).toEqual(getAllVisualizations(ccdc))
     })
 })
 
@@ -90,7 +70,7 @@ describe('a breakpoint band the collection no longer carries', () => {
     it('blocks retrieval of the measures that are available', () => {
         retrieve(ccdc, ['red'])
 
-        expect(submitted).toEqual([])
+        expect(delivery.tasks).toEqual([])
     })
 })
 
@@ -134,4 +114,4 @@ const request = (ccdc, measures) =>
     ccdcMeasureSelection.request({recipe: ccdc, output: readOf(ccdc).output, retrieveOptions: options(measures)})
 
 const retrieve = (ccdc, measures) =>
-    submitRetrieve({...readOf(ccdc), request: request(ccdc, measures), submitTask: submitRetrieveTask})
+    submitRetrieve({read: () => readOf(ccdc), requestOf: () => request(ccdc, measures), submitTask: submitRetrieveTask})

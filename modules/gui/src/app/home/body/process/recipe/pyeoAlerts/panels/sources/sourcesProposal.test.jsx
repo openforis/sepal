@@ -5,12 +5,17 @@ import {legacy_createStore as createStore} from 'redux'
 import {of} from 'rxjs'
 import {afterEach, describe, expect, it, vi} from 'vitest'
 
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import format from '~/format'
+import * as formatter from '~/translate'
 import {EventShield} from '~/widget/eventShield'
+import * as assetView from '~/widget/form/assetCombo'
+import {Notifications} from '~/widget/notifications'
 import {PortalContainer, PortalContext} from '~/widget/portal'
+import * as tooltipView from '~/widget/tooltip'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
 
 // A classification selected in PyEO's Sources proposes data sets, dates and processing together, from what its input
@@ -22,34 +27,32 @@ import {tooltipText} from '~/widget/tooltip.test.fixtures'
 
 const assetMetadata$ = vi.fn()
 const loadRecipe$ = vi.fn()
-vi.mock('~/apiRegistry', () => ({default: {
+stubPanelApi(() => ({
     gee: {
         assetMetadata$: (...args) => assetMetadata$(...args),
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))}),
         bands$: ({asset}) => of(['red', 'nir', 'swir1'].map(name => ({name, arrayDimensions: 0, asset})))
     },
     recipe: {load$: (...args) => loadRecipe$(...args), save$: () => of()}
-}}))
-vi.mock('~/translate', () => ({msg: (key, values) => {
-    const text = [key].flat().join('.')
-    return values && Object.keys(values).length ? `${text} ${JSON.stringify(values)}` : text
-}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/widget/form/assetCombo', () => ({FormAssetCombo: () => null}))
+}))
+stubPanelFunctions(formatter, {
+    msg: (key, values) => {
+        const text = [key].flat().join('.')
+        return values && Object.keys(values).length ? `${text} ${JSON.stringify(values)}` : text
+    }
+})
+stubPanelFunctions(Notifications, {error: () => {}})
+stubPanelFunctions(assetView, {FormAssetCombo: () => null})
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltipView, {
     Tooltip: ({msg, disabled, children}) => !disabled && [msg].flat().map(tooltipText).some(line => typeof line === 'string')
         ? <span data-tooltip={JSON.stringify([msg].flat().map(tooltipText).filter(line => typeof line === 'string'))}>{children}</span>
         : children
-}))
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: () => Component => props => (
-        <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-    )
-}))
+})
+
 // Filled in once the declarations are imported: importing them from within the mock would never resolve.
-const registry = vi.hoisted(() => ({}))
-vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({getRecipeType: type => registry[type]}))
+const registry = {}
+registerPanelRecipeTypes(() => Object.values(registry))
 
 const {Sources} = await import('./sources')
 const {sourcesRequirements} = await import('../../sourcesRequirements')
@@ -70,7 +73,9 @@ const APPLIED_DATES = {baselineStart: '2023-01-01', baselineEnd: '2024-01-01', m
 
 let root, container, store, published
 
+let stopObserving
 afterEach(disposeInstalledSessions)
+afterEach(() => stopObserving?.())
 
 afterEach(async () => {
     await act(async () => root?.unmount())
@@ -267,7 +272,7 @@ async function open({imagery: {start, end, dataSets}, dataSets: chosenDataSets =
     store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)
     installStore(store)
     published = []
-    store.subscribe(() => store.getState().process.loadedRecipes[ID] && published.push(model()))
+    stopObserving = store.subscribe(() => store.getState().process.loadedRecipes[ID] && published.push(model()))
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -278,14 +283,15 @@ async function open({imagery: {start, end, dataSets}, dataSets: chosenDataSets =
                 <PortalContainer id='test-portal'/>
                 <PortalContext id='test-portal'>
                     <EventShield>
-                        <Recipe id={ID}>
+                        <PanelRecipe id={ID}>
                             <Sources/>
-                        </Recipe>
+                        </PanelRecipe>
                     </EventShield>
                 </PortalContext>
             </SourceRuntimeProvider>
         </Provider>
     ))
+    await openPanel(ID, 'sources')
     await settled()
 }
 

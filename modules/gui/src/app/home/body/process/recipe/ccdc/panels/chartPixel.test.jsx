@@ -3,32 +3,33 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {finalize, of, Subject} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import * as sources from '~/sources'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {PortalContainer, PortalContext} from '~/widget/portal'
 
+import * as graphView from '../ccdcGraph'
 import {ChartPixel} from './chartPixel'
 
-const {loadCCDCSegments$, loadTimeSeriesObservations$} = vi.hoisted(() => ({
+const {loadCCDCSegments$, loadTimeSeriesObservations$} = {
     loadCCDCSegments$: vi.fn(),
     loadTimeSeriesObservations$: vi.fn()
-}))
-vi.mock('~/apiRegistry', () => ({default: {gee: {loadCCDCSegments$, loadTimeSeriesObservations$}}}))
-vi.mock('~/translate', () => ({msg: key => key}))
+}
+stubPanelApi(() => ({gee: {loadCCDCSegments$, loadTimeSeriesObservations$}}))
+stubMessages(key => key)
 // The graph renderer is the output boundary; the chart, form, selection widget and Redux are real.
-const graph = vi.hoisted(() => ({chart: null}))
-vi.mock('../ccdcGraph', () => ({
+const graph = {chart: null}
+stubPanelFunctions(graphView, {
     CCDCGraph: ({chart}) => {
         graph.chart = chart
         return <output aria-label='chart'/>
     }
-}))
-
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
+})
 
 let root, container
 
@@ -38,13 +39,11 @@ beforeEach(() => {
     loadTimeSeriesObservations$.mockReset().mockReturnValue(of({features: []}))
 })
 
-afterEach(disposeInstalledSessions)
-
 afterEach(() => {
     act(() => root?.unmount())
     root = null
     container?.remove()
-    vi.restoreAllMocks()
+    disposeInstalledSessions()
 })
 
 // CCDC Slice's chart is held to its source's requirements, and covered with them (ccdcSlice/sourceRequirement.test.jsx).
@@ -89,7 +88,8 @@ it('replaces a TOA-only CCDC chart band when surface reflectance is enabled', ()
 })
 
 it('withholds both CCDC requests when its band provider reports no available bands', () => {
-    vi.spyOn(sources, 'getAvailableBands').mockReturnValue([])
+    const availableBands = vi.spyOn(sources, 'getAvailableBands').mockReturnValue([])
+    onTestFinished(() => availableBands.mockRestore())
 
     openChart(recipeWithBands([], 'unavailable'), 'ndvi')
 

@@ -3,58 +3,17 @@ import {createRoot} from 'react-dom/client'
 import {Subject} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-// Fake Hammer manager: fromEvent(hammer, '...') binds via on/off, so tests can
-// emit pan events deterministically instead of synthesizing pointer events.
-const {hammerInstances} = vi.hoisted(() => ({hammerInstances: []}))
-vi.mock('hammerjs', () => {
-    class FakeHammer {
-        constructor(element) {
-            this.element = element
-            this.handlers = {}
-            hammerInstances.push(this)
-        }
-
-        get() {
-            return {set: () => {}}
-        }
-
-        on(event, handler) {
-            (this.handlers[event] = this.handlers[event] || []).push(handler)
-        }
-
-        off(event, handler) {
-            this.handlers[event] = (this.handlers[event] || []).filter(h => h !== handler)
-        }
-
-        emit(event, data) {
-            (this.handlers[event] || []).forEach(handler => handler(data))
-        }
-    }
-    FakeHammer.DIRECTION_ALL = 30
-    return {default: FakeHammer}
-})
-
-// The drag clone renders through Portal/Keybinding, which need a portal container
-// and the store — passthroughs keep the test on the drag state machine itself.
-vi.mock('~/widget/portal', () => ({
-    Portal: ({children}) => children
-}))
-const {keymaps} = vi.hoisted(() => ({keymaps: []}))
-vi.mock('~/widget/keybinding', () => ({
-    Keybinding: ({keymap, children}) => {
-        keymaps.push(keymap)
-        return children
-    }
-}))
+import {watchHammer} from '~/hammer.test.fixtures'
 
 import {DraggableListItem} from './draggableListItem'
+import {PortalContainer} from './portal'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 describe('DraggableListItem', () => {
-    let mounted
+    let mounted, hammers
 
     const mount = (props = {}) => {
         const container = document.createElement('div')
@@ -65,14 +24,17 @@ describe('DraggableListItem', () => {
         drag$.subscribe(emission => emissions.push(emission))
         act(() => {
             root.render(
-                <DraggableListItem
-                    drag$={drag$}
-                    dragValue='me'
-                    itemRenderer={() => <div>item</div>}
-                    item={{}}
-                    index={0}
-                    {...props}
-                />
+                <>
+                    <PortalContainer/>
+                    <DraggableListItem
+                        drag$={drag$}
+                        dragValue='me'
+                        itemRenderer={() => <div>item</div>}
+                        item={{}}
+                        index={0}
+                        {...props}
+                    />
+                </>
             )
         })
         let unmounted = false
@@ -84,17 +46,18 @@ describe('DraggableListItem', () => {
             }
         }
         mounted.push(unmount)
-        const hammer = hammerInstances.at(-1)
+        const hammer = hammers.at(-1)
         return {container, drag$, emissions, hammer, unmount}
     }
 
     beforeEach(() => {
         mounted = []
-        hammerInstances.length = 0
+        hammers = watchHammer()
     })
 
     afterEach(() => {
         mounted.forEach(unmount => unmount())
+        vi.restoreAllMocks()
     })
 
     const panStart = hammer => act(() =>
@@ -141,7 +104,7 @@ describe('DraggableListItem', () => {
     it('swallows the eventual panend of an Escape-cancelled drag', () => {
         const {hammer, emissions} = mount()
         panStart(hammer)
-        act(() => keymaps.at(-1).Escape()) // the drag clone's Escape keybinding
+        act(() => document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'})))
         expect(emissions.some(({value, dragCancel}) => value === 'me' && dragCancel)).toBe(true)
         act(() => hammer.emit('panend', {}))
         expect(emissions.some(({dragEnd}) => dragEnd)).toBe(false)
@@ -150,8 +113,7 @@ describe('DraggableListItem', () => {
     // this item's rect is [0..100] x [0..20]; the other dragged item is the same size
     const mountAsTarget = (props = {}) => {
         const all = mount(props)
-        const draggable = all.container.querySelector('div')
-        vi.spyOn(draggable, 'getBoundingClientRect').mockReturnValue({x: 0, y: 0, width: 100, height: 20})
+        vi.spyOn(all.hammer.element, 'getBoundingClientRect').mockReturnValue({x: 0, y: 0, width: 100, height: 20})
         act(() => all.drag$.next({value: 'other', dragStart: {size: {width: 100, height: 20}}}))
         return all
     }

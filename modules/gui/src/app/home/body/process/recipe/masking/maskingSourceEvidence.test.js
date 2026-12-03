@@ -1,16 +1,18 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
+
+import {registerPanelRecipeTypes} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 // The presets Masking offers from the evidence it holds about its source, filtered against the bands its description
 // holds, as a consumer holding that description would filter them.
 //
 // `recipeVisualizations` reaches the presets through the registry, which only the running application populates.
-// It is mocked to Masking's own entry, so the filter's view is exercised without mounting the app.
+// Masking's own registration is added for each test, so the filter's view is exercised without mounting the app.
 
-vi.mock('../../recipeTypeRegistry', async () => {
-    const {getPreSetVisualizations} = await import('./visualizations')
-    return {getRecipeType: () => ({getPreSetVisualizations})}
-})
+stubMessages(key => key)
+registerPanelRecipeTypes(() => [masking()])
 
+const {default: masking} = await import('./masking')
 const {getPreSetVisualizations} = await import('./visualizations')
 const {recipeVisualizations} = await import('../outputs/visualizations')
 
@@ -69,11 +71,8 @@ describe('a source that has dropped a band since the recipe was saved', () => {
 describe('a local style naming a band the source has dropped', () => {
     const recipe = maskingRecipe({sourceEvidence: dropped, userDefined: [LOCAL_NDVI]})
 
-    it('is not offered as a candidate', () => {
+    it('is not offered as a candidate, and is still saved on the recipe, unchanged', () => {
         expect(offered(recipe, droppedBands).map(({id}) => id)).toEqual(['v-red'])
-    })
-
-    it('is still saved on the recipe, unchanged', () => {
         expect(recipe.layers.userDefinedVisualizations['this-recipe']).toEqual([LOCAL_NDVI])
     })
 
@@ -120,12 +119,8 @@ describe('a masked CCDC Segments asset', () => {
 
     const asArrays = SEGMENT_BANDS.map(name => ({name, dataType: {arrayDimensions: 1}}))
 
-    it('offers no direct visualization, because every band is an array', () => {
+    it('offers no direct visualization, the residual band included, because every band is an array', () => {
         expect(offered(maskedSegments(), asArrays)).toEqual([])
-    })
-
-    it('does not offer the residual band merely because its name is present', () => {
-        expect(offered(maskedSegments(), asArrays).map(({id}) => id)).not.toContain('v-rmse')
     })
 
     it('still reports both templates as the source\u2019s presets, which is what they are', () => {
@@ -134,7 +129,11 @@ describe('a masked CCDC Segments asset', () => {
     })
 
     it('keeps every template on the recipe rather than deleting it', () => {
-        expect(maskedSegments().model.imageToMask.visualizations).toEqual([HARMONIC, RMSE])
+        const recipe = maskedSegments()
+
+        offered(recipe, asArrays)
+
+        expect(recipe.model.imageToMask.visualizations).toEqual([HARMONIC, RMSE])
     })
 
     // A style the user saved over an array band is no more drawable than an inherited one. It is withheld

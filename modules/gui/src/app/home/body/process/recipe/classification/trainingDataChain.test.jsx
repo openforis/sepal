@@ -2,14 +2,39 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {Subject} from 'rxjs'
+import {NEVER, Observable, of, Subject, Subscription} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import {VisualizationSelector} from '~/app/home/map/imageLayerSource/visualizationSelector'
+import * as previewModule from '~/app/home/map/layer/earthEngineImageLayer'
+import {MapAreaContext} from '~/app/home/map/mapAreaContext'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {Notifications} from '~/widget/notifications'
+import {TabContext} from '~/widget/tabs/tabContext'
+import * as tooltip from '~/widget/tooltip'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
+
+import {assetEvidenceOfState} from '../../sourceRuntime/assetEvidence'
+import {recordStalenessOfState} from '../../sourceRuntime/recordCurrency'
+import classChange from '../classChange/classChange'
+import {RecipeImageLayer} from '../map/recipeImageLayer'
+import masking from '../masking/masking'
+import {buildMapDependencyGraph} from '../outputs/mapDependencyGraph'
+import {canPreview, readRecipeOutput} from '../outputs/recipeOutput'
+import remapping from '../remapping/remapping'
+import {retrieveAvailability} from '../requirements/operationAvailability'
+import {sourceProblemsOfState} from '../requirements/selectedSourceStatus'
+import {requestGate} from '../requirements/sourceRequirements'
+import {submitRetrieve} from '../retrieve/recipeTaskSubmitter'
+import {readRetrieveOutput} from '../retrieve/retrieveOutput'
+import stack from '../stack/stack'
+import {getPreSetVisualizations} from '../stack/visualizations'
+import classification from './classification'
 
 // A Classification whose classifier is trained, saved without training data, and the recipes whose running builds its
 // image: a Stack that a Class Change selects as both its images, a Remapping, and a Masking by it and of it. What the
@@ -21,32 +46,29 @@ import {tooltipText} from '~/widget/tooltip.test.fixtures'
 // nothing of a configuration. Over a real store, source runtime and recipe types;
 // Earth Engine is faked, answering an asset's bands when a test says so.
 
-const fake = vi.hoisted(() => ({observations: [], missing: new Set()}))
-vi.mock('~/apiRegistry', async () => {
-    const {NEVER, Observable, of} = await import('rxjs')
-    return {default: {
-        gee: {
-            bands$: request => new Observable(subscriber => {
-                fake.observations.push({request, subscriber})
-            }),
-            assetVersions$: ({ids}) => of({assets: ids.map(id => fake.missing.has(id)
-                ? {id, failure: {kind: 'DEFINITIVE', code: 'NOT_FOUND'}}
-                : {id, type: 'IMAGE', version: 'v1'})})
-        },
-        recipe: {save$: () => NEVER, load$: () => NEVER, loadAll$: () => of(LISTING)}
-    }}
-})
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
+const fake = {observations: [], missing: new Set()}
+stubPanelApi(() => ({
+    gee: {
+        bands$: request => new Observable(subscriber => {
+            fake.observations.push({request, subscriber})
+        }),
+        assetVersions$: ({ids}) => of({assets: ids.map(id => fake.missing.has(id)
+            ? {id, failure: {kind: 'DEFINITIVE', code: 'NOT_FOUND'}}
+            : {id, type: 'IMAGE', version: 'v1'})})
+    },
+    recipe: {save$: () => NEVER, load$: () => NEVER, loadAll$: () => of(LISTING)}
+}))
+stubMessages((key, values) => values ? `${key} ${JSON.stringify(values)}` : key)
+stubPanelFunctions(Notifications, {error: () => {}})
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltip, {
     Tooltip: ({msg, disabled, children}) => msg && !disabled && typeof msg !== 'function'
         ? <span data-tooltip={JSON.stringify([msg].flat().map(tooltipText).filter(Boolean))}>{children}</span>
         : children
-}))
+})
 // Constructing a preview layer is what requests a preview: the map mounts it and Earth Engine is asked for its tiles.
-const previews = vi.hoisted(() => ({constructed: [], shown: undefined}))
-vi.mock('~/app/home/map/layer/earthEngineImageLayer', () => ({
+const previews = {constructed: [], shown: undefined}
+stubPanelFunctions(previewModule, {
     EarthEngineImageLayer: class {
         constructor({watchedProps}) {
             previews.constructed.push(this)
@@ -54,62 +76,39 @@ vi.mock('~/app/home/map/layer/earthEngineImageLayer', () => ({
         }
         removeFromMap() {}
     }
-}))
+})
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
-const {default: classification} = await import('./classification')
-const {default: stack} = await import('../stack/stack')
-const {default: classChange} = await import('../classChange/classChange')
-const {default: remapping} = await import('../remapping/remapping')
-const {default: masking} = await import('../masking/masking')
-const {canPreview, readRecipeOutput} = await import('../outputs/recipeOutput')
-const {buildMapDependencyGraph} = await import('../outputs/mapDependencyGraph')
-const {assetEvidenceOfState} = await import('../../sourceRuntime/assetEvidence')
-const {recordStalenessOfState} = await import('../../sourceRuntime/recordCurrency')
-const {getPreSetVisualizations} = await import('../stack/visualizations')
-const {retrieveAvailability} = await import('../requirements/operationAvailability')
-const {physicalRequest, readRetrieveOutput, submitRetrieve} = await import('../retrieve/retrieveOutput')
-const {requestGate} = await import('../requirements/sourceRequirements')
-const {sourceProblemsOfState} = await import('../requirements/selectedSourceStatus')
-const {RecipeImageLayer} = await import('../map/recipeImageLayer')
-const {addRecipeImageLayer} = await import('../../recipeImageLayerRegistry')
-const {TabContext} = await import('~/widget/tabs/tabContext')
-const {VisualizationSelector} = await import('~/app/home/map/imageLayerSource/visualizationSelector')
-const {MapAreaContext} = await import('~/app/home/map/mapAreaContext')
-
-addRecipeType(classification())
-addRecipeType(stack())
-addRecipeType(classChange())
-addRecipeType(remapping())
-addRecipeType(masking())
+registerPanelRecipeTypes(() => [classification(), stack(), classChange(), remapping(), masking()])
 // Stack's own layer form is replaced by one that reports the layer it is given to draw, and shows the selector every
 // layer form shows, where a layer says what is known of its sources.
-addRecipeImageLayer('STACK', ({layer, source, recipe}) => {
+const StackRenderer = ({layer, source, recipe}) => {
     previews.shown = layer
     return (
         <MapAreaContext mapArea={{area: 'center', updateLayerConfig: () => {}}}>
             <VisualizationSelector source={source} recipe={recipe}/>
         </MapAreaContext>
     )
-})
+}
+const recipeRendererFor = type => type === 'STACK' ? StackRenderer : undefined
 
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
-
-let root, container, store, runtime
+let root, container, store, runtime, watches
 
 beforeEach(() => {
+    watches = new Subscription()
     previews.constructed = []
     previews.shown = undefined
     fake.observations = []
     fake.missing = new Set()
 })
 
-afterEach(disposeInstalledSessions)
-
 afterEach(async () => {
-    await act(async () => root?.unmount())
+    await act(async () => {
+        root?.unmount()
+        watches.unsubscribe()
+    })
     root = null
     container?.remove()
+    disposeInstalledSessions()
 })
 
 describe('a Classification without training data', () => {
@@ -147,9 +146,9 @@ describe('a Classification without training data', () => {
         const submitTask = vi.fn()
         const {recipe, output, pending} = retrieveRead(REMAPPING)
 
-        const submitted = submitRetrieve({recipe, output, pending, request: physicalRequest({output}), submitTask})
+        const submitted = submitRetrieve({read: () => ({recipe, output, pending}), submitTask})
 
-        expect(submitted).toBe(false)
+        expect(submitted.status).toBe('REFUSED')
         expect(submitTask).not.toHaveBeenCalled()
     })
 
@@ -414,6 +413,7 @@ async function onChangeMap(referenceData = []) {
                 <Recipe id={CHANGE}>
                     <TabContext id={CHANGE} busyIn$={new Subject()}>
                         <RecipeImageLayer
+                            recipeRendererFor={recipeRendererFor}
                             source={{id: 'stack-layer', sourceConfig: {recipeId: STACK}}}
                             layerConfig={{visParams: getPreSetVisualizations(stacked)[0]}}
                             map={{}}
@@ -430,7 +430,7 @@ async function onChangeMap(referenceData = []) {
 const question = (id, {explain} = {}) => ({recipeId: id, product: {name: 'IMAGE_OUTPUT'}, ...(explain && {explain})})
 
 const watched = async (id, options) => {
-    await act(async () => runtime.watchOutput$(question(id, options)).subscribe())
+    await act(async () => watches.add(runtime.watchOutput$(question(id, options)).subscribe()))
     await settled()
 }
 

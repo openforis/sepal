@@ -1,6 +1,18 @@
+import {legacy_createStore as createStore} from 'redux'
 import {defer, EMPTY, of, throwError} from 'rxjs'
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
+import {actionBuilder} from '~/action-builder'
+import {select} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {Notifications} from '~/widget/notifications'
+import * as tabActions from '~/widget/tabs/tabActions'
+
+import * as recipeActions from '../recipe'
+import {stubPanelApi, stubPanelFunctions} from '../recipeSession/panelDependencies.test.fixtures'
+import {disposeInstalledSessions, installStore} from '../recipeSession/recipeSession.test.fixtures'
+import {createFolder, moveItems, removeItems, renameFolder} from './folderActions'
+import {checkHistoryOnListChange, nextRedo, nextUndo, redo, undo} from './listHistory'
 import {isVisibleFolder, visibleLists} from './listServer.test.fixtures'
 
 // The server keeps the folders, trimming names as the real one does, and the recipes. A removal marks them instead
@@ -8,45 +20,23 @@ import {isVisibleFolder, visibleLists} from './listServer.test.fixtures'
 // a marked folder comes back with it. A removal names the recipes it took: none another tab removed first. Each
 // write answers at once, and the store shows each list as a write or a reload answers it, and tells its listeners.
 // Every request is remembered as it was sent, and one can be refused.
-const world = vi.hoisted(() => ({
-    server: {folders: [], recipes: []}, state: {}, listeners: [], requests: [], refusal: null, closedTabs: [],
+const world = {
+    server: {folders: [], recipes: []}, requests: [], refusal: null, closedTabs: [],
     warnings: [], errors: [], reloads: []
-}))
+}
 
-vi.mock('~/store', () => ({
-    select: path => world.state[path],
-    subscribe: (path, listener) => world.listeners.push(() => listener(world.state[path]))
-}))
-vi.mock('~/action-builder', () => ({
-    actionBuilder: () => {
-        const sets = {}
-        const builder = {
-            // The real store keeps a deep copy, so a value read back is never the object that was written.
-            set: (path, value) => {
-                sets[path] = structuredClone(value)
-                return builder
-            },
-            // The store holds no open recipe here, so a removal has none to take out.
-            del: () => builder,
-            dispatch: () => {
-                Object.assign(world.state, sets)
-                world.listeners.forEach(listener => listener())
-            }
-        }
-        return builder
-    }
-}))
-// A label is the translation it asks for, so a test can read what it says.
-vi.mock('~/translate', () => ({msg: (key, values) => values ? {key, ...values} : key}))
-vi.mock('~/widget/notifications', () => ({
-    Notifications: {
-        warning: ({message}) => world.warnings.push(message),
-        error: ({message}) => world.errors.push(message)
-    }
-}))
-vi.mock('~/widget/tabs/tabActions', () => ({closeTab: recipeId => world.closedTabs.push(recipeId)}))
-vi.mock('~/apiRegistry', () => ({
-    default: {folder: {
+stubMessages((key, values) => values ? {key, ...values} : key)
+stubPanelFunctions(Notifications, {
+    warning: ({message}) => world.warnings.push(message),
+    error: ({message}) => world.errors.push(message)
+})
+stubPanelFunctions(tabActions, {closeTab: id => world.closedTabs.push(id)})
+stubPanelFunctions(recipeActions, {
+    loadFolders$: () => reload('folders'),
+    loadRecipes$: () => reload('recipes')
+})
+stubPanelApi(() => ({
+    folder: {
         // A removed folder keeps its row, and with it its id.
         create$: folder => answer(['create', folder], () => {
             if (world.server.folders.some(({id}) => id === folder.id)) {
@@ -80,19 +70,15 @@ vi.mock('~/apiRegistry', () => ({
             world.server.recipes = marked(world.server.recipes, recipes, false)
             return visible()
         })
-    }}
-}))
-vi.mock('../recipe', () => ({
-    forgetRecipeSaveState: () => {},
-    startListingRequest: () => ({}),
-    mergeListing: (_request, recipes) => ({recipes, listingState: {}}),
-    loadFolders$: () => reload('folders'),
-    loadRecipes$: () => reload('recipes')
+    }
 }))
 
-const {actionBuilder} = await import('~/action-builder')
-const {createFolder, moveItems, removeItems, renameFolder} = await import('./folderActions')
-const {checkHistoryOnListChange, nextRedo, nextUndo, redo, undo} = await import('./listHistory')
+let stopWatching
+
+afterEach(() => {
+    stopWatching?.()
+    disposeInstalledSessions()
+})
 
 describe('undoing and redoing a move', () => {
     // A search reaches into the subfolders, so one move can take recipes out of several folders.
@@ -200,8 +186,9 @@ describe('undoing and redoing folder writes', () => {
     // Another tab's change reaches this one's store; an undo sent from the store would overwrite it.
     it('sends the entry\'s values even after the store changed', () => {
         renameFolder(KENYA, 'Kenia')
-        world.state['process.folders'] = world.state['process.folders']
-            .map(folder => folder.id === KENYA.id ? {...folder, name: 'Elsewhere'} : folder)
+        stopWatching()
+        show('process.folders', select('process.folders')
+            .map(folder => folder.id === KENYA.id ? {...folder, name: 'Elsewhere'} : folder))
 
         expect(sentBy(undo)).toEqual([['update', KENYA.id, {name: {from: 'Kenia', to: KENYA.name}}]])
     })
@@ -540,8 +527,10 @@ const TANZANIA = {id: 'tanzania', name: 'Tanzania', parentId: null}
 const TILES = {id: 'tiles', name: 'Tiles', parentId: MOSAICS.id}
 
 beforeEach(() => {
-    world.state = {}
-    world.listeners = []
+    installStore(createStore(
+        (state, action) => action.reduce ? action.reduce(state) : state,
+        {process: {folders: [], recipes: [], loadedRecipes: {}, saveStates: {}}}
+    ))
     world.requests = []
     world.refusal = null
     world.closedTabs = []
@@ -549,7 +538,7 @@ beforeEach(() => {
     world.errors = []
     world.reloads = []
     given({})
-    checkHistoryOnListChange()
+    stopWatching = checkHistoryOnListChange()
 })
 
 // The server and this tab's store start out agreeing, apart from recipes another tab already removed.
@@ -558,8 +547,8 @@ const given = ({folders = FOLDERS, recipes = [], removedElsewhere = []}) => {
         folders: structuredClone(folders),
         recipes: recipes.map(recipe => ({...recipe, removed: removedElsewhere.includes(recipe.id)}))
     }
-    world.state['process.folders'] = structuredClone(folders)
-    world.state['process.recipes'] = structuredClone(recipes)
+    show('process.folders', structuredClone(folders))
+    show('process.recipes', structuredClone(recipes))
 }
 
 // Another tab's write changes what the server holds, and the push that follows has this tab load both lists again.
@@ -599,12 +588,12 @@ const folderAdded = ({id, name, parentId}) => ({folders}) => {
 const folderRemoved = folderId => ({folders}) =>
     ({folders: marked(folders, [folderId], true)})
 
-const history = () => world.state['process.listHistory']
+const history = () => select('process.listHistory')
 
 const kinds = stack => stack.map(({kind}) => kind)
 
 // The lists this tab shows.
-const shown = () => ({folders: world.state['process.folders'], recipes: world.state['process.recipes']})
+const shown = () => ({folders: select('process.folders'), recipes: select('process.recipes')})
 
 // A recipe as the store lists it, and the items a list action takes: what each is, and the folder holding it.
 const listed = (id, folderId) => ({id, folderId})

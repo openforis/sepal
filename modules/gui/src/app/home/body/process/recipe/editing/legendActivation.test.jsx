@@ -3,12 +3,14 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {NEVER, of} from 'rxjs'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {ActivationContext} from '~/widget/activation/activationContext'
 import widgetStyles from '~/widget/widget.module.css'
 
@@ -17,8 +19,8 @@ import widgetStyles from '~/widget/widget.module.css'
 // over a real store: a saved legend opens unedited and gives way to another panel; an edited one keeps the others
 // closed until it is applied or cancelled, and an invalid one cannot be applied. Earth Engine never answers.
 
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', () => ({default: {
+const io = {storage: null}
+stubPanelApi(() => ({
     gee: {
         bands$: () => NEVER,
         assetMetadata$: () => NEVER,
@@ -26,11 +28,9 @@ vi.mock('~/apiRegistry', () => ({default: {
         datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}})
     },
     recipe: {save$: request => io.storage.save$(request), load$: () => NEVER, loadAll$: () => of([])}
-}}))
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
+}))
+stubMessages((key, values) => values ? `${key} ${JSON.stringify(values)}` : key)
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: classification} = await import('../classification/classification')
 const {getDefaultModel: classificationModel} = await import('../classification/classificationRecipe')
 const {ClassificationToolbar} = await import('../classification/panels/classificationToolbar')
@@ -43,9 +43,7 @@ const {ClassChangeToolbar} = await import('../classChange/panels/classChangeTool
 const {EventShield} = await import('~/widget/eventShield')
 const {PortalContainer, PortalContext} = await import('~/widget/portal')
 
-addRecipeType(classification())
-addRecipeType(indexChange())
-addRecipeType(classChange())
+registerPanelRecipeTypes(() => [classification(), indexChange(), classChange()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -81,12 +79,11 @@ const EDITORS = [
 
 let root, container
 
-afterEach(disposeInstalledSessions)
-
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    disposeInstalledSessions()
 })
 
 describe.each(EDITORS)('the legend of $type', editor => {

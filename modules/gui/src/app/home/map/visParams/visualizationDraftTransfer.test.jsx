@@ -1,64 +1,20 @@
-import React, {act} from 'react'
-import {createRoot} from 'react-dom/client'
-import {Provider} from 'react-redux'
-import {legacy_createStore as createStore} from 'redux'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {act} from 'react'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
+
+import {actionBuilder} from '~/action-builder'
+import {select} from '~/store'
+
+import {
+    button, chooseLoadMenuOption, click, earthEngine, field, mountVisParamsEditors, openEditor, panelOf, settled, SOURCE,
+    stubVisParamsEditorDependencies, unmountVisParamsEditors
+} from './visParamsEditor.test.fixtures'
 
 // Copying a visualization panel's draft and pasting it into another's: the real panel, form, palette, legend builder,
-// Combo and copy button, over a real store holding two recipes, each with a layer the editor was opened on. Only what
-// lies outside them is substituted: the activation that opens an editor with its selector's context, the map's
-// bounds, and Earth Engine, whose histogram and distinct-value answers a test gives when it says so.
+// Combo and copy button, over a real store holding three recipes, each with a layer the editor was opened on. Only what
+// lies outside them is substituted: the map's bounds, and Earth Engine, whose histogram and distinct-value answers a
+// test gives when it says so.
 
-const earthEngine = vi.hoisted(() => ({histograms: [], distinctValues: []}))
-const editors = vi.hoisted(() => ({open: {}, close: () => {}}))
-
-vi.mock('~/apiRegistry', async () => {
-    const {Subject, Observable} = await import('rxjs')
-    const requested = requests => args => {
-        const answer$ = new Subject()
-        requests.push({args, answer$})
-        return answer$
-    }
-    return {default: {
-        gee: {
-            histogram$: requested(earthEngine.histograms),
-            distinctBandValues$: requested(earthEngine.distinctValues)
-        },
-        recipe: {save$: () => new Observable(), load$: () => new Observable()}
-    }}
-})
-vi.mock('~/translate', () => ({msg: (key, values) => [[key].flat().join('.'), ...!values || !Object.keys(values).length ? [] : [JSON.stringify(values)]].join(' ')}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}, warning: () => {}}}))
-// Panels and option lists render where they are declared, so each editor's controls are found inside its own area.
-vi.mock('~/widget/portal', () => ({Portal: ({children}) => children, PortalContainer: () => null}))
-// A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
-    Tooltip: ({msg, disabled, children}) => msg && !disabled && typeof msg !== 'function'
-        ? <span data-tooltip={JSON.stringify([msg].flat().filter(text => typeof text === 'string'))}>{children}</span>
-        : children
-}))
-// An editor is open, with the context its selector captured, until it deactivates.
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: () => Component => props => editors.open[props.area]
-        ? <Component {...props} activatable={{...editors.open[props.area], deactivate: () => editors.close(props.area)}}/>
-        : null
-}))
-vi.mock('~/widget/activation/activator', () => ({
-    withActivators: () => Component => props => <Component {...props} activator={{activatables: {legendImport: {activate: () => {}}}}}/>
-}))
-vi.mock('~/app/home/map/mapContext', () => ({
-    withMap: () => Component => props => <Component {...props} map={{getBounds: () => [[0, 0], [1, 1]]}}/>
-}))
-
-const {Recipe} = await import('~/app/home/body/process/recipeContext')
-const {productArgs} = await import('~/app/home/body/process/recipe/outputs/layerProduct')
-const {VisParamsPanel} = await import('./visParamsPanel')
-const {actionBuilder} = await import('~/action-builder')
-const {select} = await import('~/store')
-const {disposeInstalledSessions, installStore} = await import('~/app/home/body/process/recipeSession/recipeSession.test.fixtures')
-const {EventShield} = await import('~/widget/eventShield')
-
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
+stubVisParamsEditorDependencies()
 
 describe('a visualization draft copied', () => {
     it('is the panel\'s unsaved edits, not the applied style, and survives the panel being cancelled', async () => {
@@ -405,7 +361,6 @@ describe('what was being read for a draft a paste replaces', () => {
     })
 })
 
-const SOURCE = 'this-recipe'
 const RECIPE_A = 'recipe-a'
 const RECIPE_B = 'recipe-b'
 const RECIPE_C = 'recipe-c'
@@ -457,77 +412,24 @@ const recipe = (id, visualizations, areas) => ({
     }
 })
 
-let root, container, store, rerender, applied
+let applied
 
 beforeEach(async () => {
-    earthEngine.histograms.length = 0
-    earthEngine.distinctValues.length = 0
     applied = []
-    editors.open = {}
-    editors.close = area => {
-        delete editors.open[area]
-        rerender()
-    }
-    const initialState = {
-        user: {currentUser: {googleTokens: {accessToken: 'token'}}},
-        process: {
-            loadedRecipes: {
-                [RECIPE_A]: recipe(RECIPE_A, [A_RGB, A_YEARS, A_CLASSES], [A]),
-                [RECIPE_B]: recipe(RECIPE_B, [B_NIR, B_YEARS], [B]),
-                [RECIPE_C]: recipe(RECIPE_C, [C_NIR], [C])
-            },
-            recipes: [], saveStates: {}, folders: [], tabs: [{id: RECIPE_A}, {id: RECIPE_B}, {id: RECIPE_C}]
-        },
-        dimensions: {width: 1024, height: 768}
-    }
-    store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)
-    installStore(store)
-    container = document.createElement('div')
-    document.body.appendChild(container)
-    root = createRoot(container)
-    await act(async () => root.render(<Provider store={store}><EventShield><Editors/></EventShield></Provider>))
+    await mountVisParamsEditors({
+        recipes: [
+            recipe(RECIPE_A, [A_RGB, A_YEARS, A_CLASSES], [A]),
+            recipe(RECIPE_B, [B_NIR, B_YEARS], [B]),
+            recipe(RECIPE_C, [C_NIR], [C])
+        ],
+        shown: AREAS,
+        applied
+    })
 })
 
-afterEach(disposeInstalledSessions)
-
-afterEach(async () => {
-    await act(async () => root.unmount())
-    container.remove()
-})
-
-const Editors = () => {
-    const [, update] = React.useReducer(count => count + 1, 0)
-    rerender = update
-    return Object.keys(editors.open).map(area =>
-        <div key={area} data-area={area}>
-            <Recipe id={AREAS[area].recipeId}>
-                <VisParamsPanel area={area} updateLayerConfig={config => applied.push({area, config})}/>
-            </Recipe>
-        </div>
-    )
-}
-
-// The editor of an area, opened as its selector opens it: adding a style, or editing the one given.
-async function openEditor(area, {visParams} = {}) {
-    if (editors.open[area]) {
-        await act(async () => editors.close(area))
-    }
-    const {recipeId, bands} = AREAS[area]
-    const shown = select(['process.loadedRecipes', recipeId])
-    const layerConfig = shown.layers.areas[area].imageLayer.layerConfig
-    editors.open[area] = {recipe: shown, imageLayerSourceId: SOURCE, bands, productArgs: productArgs(shown, layerConfig), visParams}
-    await act(async () => rerender())
-    await settled()
-}
+afterEach(unmountVisParamsEditors)
 
 const styles = recipeId => select(['process.loadedRecipes', recipeId, 'layers.userDefinedVisualizations', SOURCE])
-
-const panelOf = area => container.querySelector(`[data-area="${area}"]`)
-
-const field = (area, label, index = 0) => panelOf(area).querySelectorAll(`[data-label="${label}"]`)[index]
-
-const button = (area, label) => [...panelOf(area).querySelectorAll('button')]
-    .find(element => element.textContent === label || element.querySelector(`[data-icon="${label}"]`))
 
 const applyEnabled = area => button(area, 'button.apply').disabled === false
 
@@ -590,15 +492,6 @@ async function chooseBand(area, label, band) {
     await click(option)
 }
 
-// The option of the legend's Add menu labelled so.
-async function chooseLoadMenuOption(area, label) {
-    await click(button(area, 'button.add').parentElement.querySelectorAll('button')[1])
-    const option = [...panelOf(area).querySelectorAll('li')]
-        .map(item => item.firstElementChild)
-        .find(element => element?.textContent === label)
-    await click(option)
-}
-
 async function pressEnter() {
     await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})))
     await settled()
@@ -611,16 +504,4 @@ async function typeInto(input, text) {
         input.dispatchEvent(new Event('input', {bubbles: true}))
     })
     await settled()
-}
-
-async function click(element) {
-    expect(element).toBeDefined()
-    await act(async () => element.click())
-    await settled()
-}
-
-async function settled() {
-    for (let i = 0; i < 5; i++) {
-        await act(async () => {})
-    }
 }

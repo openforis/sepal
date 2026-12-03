@@ -1,54 +1,37 @@
+import {closeCompletion} from '@codemirror/autocomplete'
 import {EditorView} from '@codemirror/view'
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {NEVER} from 'rxjs'
+import {afterEach, describe, expect, it} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {selectFrom} from '~/stateUtils'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import lookStyles from '~/style/look.module.css'
 import errorIndicatorStyles from '~/widget/errorIndicator.module.css'
 import listItemStyles from '~/widget/listItem.module.css'
+import * as tooltip from '~/widget/tooltip'
 
 // Calculations as their list and panel show them, judged by what Band Math needs of its configuration as applied, with
 // the sync that keeps the rest of the recipe following them, as the Band Math editor composes them, over a real store.
 
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', async () => {
-    const {NEVER} = await import('rxjs')
-    return {default: {recipe: {save$: request => io.storage.save$(request), load$: () => NEVER}}}
-})
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
-// The panel is open for the calculation it was activated with, if any, and closes as it does when applied or cancelled.
-const activation = vi.hoisted(() => ({imageId: null}))
-vi.mock('~/widget/activation/activatable', async () => {
-    const {useState} = await import('react')
-    return {
-        withActivatable: ({id}) => Component => props => {
-            const [active, setActive] = useState(id !== 'calculation' || Boolean(activation.imageId))
-            return active
-                ? <Component {...props} activatable={{active, imageId: activation.imageId, activate: () => setActive(true), deactivate: () => setActive(false)}}/>
-                : null
-        }
-    }
-})
-// What the list's actions open is not what this exercises.
-vi.mock('~/widget/activation/activator', () => ({
-    withActivators: () => Component => props => <Component {...props} activator={{activatables: {}}}/>
-}))
+const io = {storage: null}
+stubPanelApi(() => ({recipe: {save$: request => io.storage.save$(request), load$: () => NEVER}}))
+stubMessages((key, values) => values ? `${key} ${JSON.stringify(values)}` : key)
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltip, {
     Tooltip: ({msg, disabled, children}) => !disabled && [msg].flat().some(line => typeof line === 'string')
         ? <span data-tooltip={JSON.stringify([msg].flat().filter(line => typeof line === 'string'))}>{children}</span>
         : children
-}))
+})
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: bandMath} = await import('../../bandMath')
 const {default: remapping} = await import('../../../remapping/remapping')
 const {readImageOutput} = await import('#sepal/recipe/output/readImageOutput')
@@ -63,8 +46,7 @@ const {sourceProblemsOfState} = await import('../../../requirements/selectedSour
 const {EventShield} = await import('~/widget/eventShield')
 const {PortalContainer, PortalContext} = await import('~/widget/portal')
 
-addRecipeType(bandMath())
-addRecipeType(remapping())
+registerPanelRecipeTypes(() => [bandMath(), remapping()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -72,12 +54,11 @@ const ID = 'band-math-1'
 
 let root, container, store
 
-afterEach(disposeInstalledSessions)
-
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    disposeInstalledSessions()
 })
 
 describe('the list of calculations', () => {
@@ -390,7 +371,6 @@ const sessionState = ({images, calculations}) => ({
 })
 
 async function open(imageId, {images = [INPUT], calculations = []}, panel = <Calculation/>) {
-    activation.imageId = imageId
     const initialState = sessionState({images, calculations})
     io.storage = recipeStorage()
     const opening = storedOpenRecipes(initialState, io.storage)
@@ -402,7 +382,7 @@ async function open(imageId, {images = [INPUT], calculations = []}, panel = <Cal
     root = createRoot(container)
     await act(async () => root.render(
         <Provider store={store}>
-            <Recipe id={ID}>
+            <PanelRecipe id={ID}>
                 <EventShield>
                     <PortalContainer/>
                     <PortalContainer id='panels'/>
@@ -410,9 +390,14 @@ async function open(imageId, {images = [INPUT], calculations = []}, panel = <Cal
                         {panel}
                     </PortalContext>
                 </EventShield>
-            </Recipe>
+            </PanelRecipe>
         </Provider>
     ))
+    if (imageId) {
+        await openPanel(ID, 'calculation', {imageId})
+    } else {
+        await openPanel(ID, 'calculations')
+    }
     await linted()
 }
 
@@ -428,6 +413,8 @@ async function typeExpression(text) {
     await act(async () => {
         const view = EditorView.findFromDOM(document.querySelector('.cm-editor'))
         view.dispatch({changes: {from: 0, to: view.state.doc.length, insert: text}, userEvent: 'input.type'})
+        // Dismiss the suggestions so their debounced query cannot outlive the editor.
+        closeCompletion(view)
     })
     await linted()
 }

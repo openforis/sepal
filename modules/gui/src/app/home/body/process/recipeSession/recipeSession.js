@@ -1,19 +1,15 @@
 import _ from 'lodash'
-import {firstValueFrom, Subject, switchMap, takeUntil} from 'rxjs'
+import {defer, firstValueFrom, Subject, switchMap, take, takeUntil} from 'rxjs'
 
 import {actionBuilder} from '~/action-builder'
-import api from '~/apiRegistry'
 import {publishEvent} from '~/eventPublisher'
-import {gzip$} from '~/gzip'
 import {getHash} from '~/hash'
 import {selectFrom} from '~/stateUtils'
 import {currentStore} from '~/store'
-import {msg} from '~/translate'
-import {Notifications} from '~/widget/notifications'
 
 import {initializeRecipe, saveStatePath} from './recipeCache'
 import {RecipeCacheClaimant, RecipeCacheClaims} from './recipeCacheClaims'
-import {createSaveCoordinator, SAVED} from './saveCoordinator'
+import {CONFLICTED, createSaveCoordinator, FAILED, SAVED, UNRESOLVED} from './saveCoordinator'
 
 // What a store's session does with the recipes the store holds (`process.loadedRecipes`): saves the open recipes it
 // edits (saveCoordinator.js), publishing what is persisted, and counts the claims that keep the others
@@ -38,6 +34,8 @@ const RECIPES = 'process.loadedRecipes'
 
 export class RecipeSession {
     #store
+    #persistence
+    #reportSaveProblem
     #claims = new RecipeCacheClaims()
     #coordinator
     #compared
@@ -54,11 +52,13 @@ export class RecipeSession {
         remove: recipeId => this.#dispatch(actionBuilder('REMOVE_CACHE_RECIPE', recipeId).del([RECIPES, recipeId]))
     }
 
-    constructor(store) {
+    constructor(store, persistence, reportSaveProblem) {
         this.#store = store
+        this.#persistence = persistence
+        this.#reportSaveProblem = reportSaveProblem
         this.#coordinator = createSaveCoordinator({
             save: request => this.#post(request),
-            loadRecipe: recipeId => firstValueFrom(api.recipe.load$(recipeId)),
+            loadRecipe: recipeId => firstValueFrom(defer(() => persistence.load$(recipeId))),
             onState: (recipeId, saveState) => this.#publishSaveState(recipeId, saveState),
             onOutcome: outcome => this.#settled(outcome)
         })
@@ -69,11 +69,15 @@ export class RecipeSession {
     // A claimant on this session's cache, through `cache` - another adapter of this store, such as the source runtime's,
     // shares its claims as the session's own does. Once the session is disposed, it writes and removes nothing.
     claimant(cache = this.cache) {
-        return new RecipeCacheClaimant({claims: this.#claims, cache: {
-            ...cache,
-            write: recipe => this.#disposed || cache.write(recipe),
-            remove: recipeId => this.#disposed || cache.remove(recipeId)
-        }})
+        return new RecipeCacheClaimant({
+            claims: this.#claims,
+            load$: recipeId => this.#persistence.load$(recipeId),
+            cache: {
+                ...cache,
+                write: recipe => this.#disposed || cache.write(recipe),
+                remove: recipeId => this.#disposed || cache.remove(recipeId)
+            }
+        })
     }
 
     // Seeds saving and freshness from the same authoritative load, whose model is what is persisted at its revision. The
@@ -114,29 +118,24 @@ export class RecipeSession {
         this.#coordinator.close()
     }
 
-    // A compression still running when the session is disposed starts no save; a save already sent is not withdrawn.
-    #post({recipe, expectedRevision}) {
-        return firstValueFrom(gzip$(recipe).pipe(
+    // Only preparation is cancellable because storage may have accepted a write once it is sent.
+    #post(request) {
+        return firstValueFrom(defer(() => this.#persistence.prepare$(request)).pipe(
             takeUntil(this.#disposal),
-            switchMap(gzippedContents => api.recipe.save$({
-                id: recipe.id,
-                folderId: recipe.folderId,
-                type: recipe.type,
-                name: recipe.title || recipe.placeholder,
-                gzippedContents,
-                expectedRevision
-            }))
+            take(1),
+            switchMap(prepared => this.#persistence.send$(prepared))
         ))
     }
 
     #settled({recipeId, status, revision, model, error}) {
+        if (this.#disposed) {
+            return
+        }
         if (status === SAVED) {
             this.#adoptRevision(recipeId, revision, model)
             this.#claims.releaseSettled(recipeId, this.cache)
-        } else if (status === 'CONFLICT') {
-            Notifications.error({timeout: 0, message: msg('process.saveRecipe.conflict'), error})
-        } else if (status === 'FAILED' || status === 'UNRESOLVED') {
-            Notifications.error({timeout: 0, message: msg('process.saveRecipe.error'), error})
+        } else if ([CONFLICTED, FAILED, UNRESOLVED].includes(status)) {
+            this.#reportSaveProblem(status, error)
         }
     }
 
@@ -226,15 +225,17 @@ export class RecipeSession {
     }
 
     #dispatch(action) {
-        this.#store.dispatch(action.build())
+        if (!this.#disposed) {
+            this.#store.dispatch(action.build())
+        }
     }
 }
 
 // Starts the session of a store where the store is installed (index.jsx), so that it sees every change the store goes
 // through. Starting it again gives the one started.
-export const startRecipeSession = store => {
+export const startRecipeSession = (store, persistence, reportSaveProblem) => {
     if (!SESSIONS.has(store)) {
-        SESSIONS.set(store, new RecipeSession(store))
+        SESSIONS.set(store, new RecipeSession(store, persistence, reportSaveProblem))
     }
     return SESSIONS.get(store)
 }

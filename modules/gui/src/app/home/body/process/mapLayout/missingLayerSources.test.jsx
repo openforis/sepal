@@ -1,62 +1,62 @@
-import {act} from 'react'
+import {act, useContext} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {NEVER, of, throwError} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
+import {MapLayerSourceContext} from '~/app/home/body/process/mapLayerSourceContext'
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {selectFrom} from '~/stateUtils'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {ActivationContext} from '~/widget/activation/activationContext'
 import errorIndicatorStyles from '~/widget/errorIndicator.module.css'
+import {EventShield} from '~/widget/eventShield'
 import listItemStyles from '~/widget/listItem.module.css'
+import {Notifications} from '~/widget/notifications'
+import {PortalContainer, PortalContext} from '~/widget/portal'
 import {Toolbar} from '~/widget/toolbar/toolbar'
 import toolbarButtonStyles from '~/widget/toolbar/toolbarButton.module.css'
+import * as tooltip from '~/widget/tooltip'
+
+import {createImageLayerSourceResolver} from '../imageLayerSources'
+import {withRecipe} from '../recipeContext'
+import {ImageLayerSources, removeImageLayerSource} from './imageLayerSources'
+import {MapLayout, MapLayoutButton} from './mapLayout'
 
 // A recipe's saved image layer sources, none shown by any map area, as the map mounts what reads each and Layers lists
 // them, over a real store: a source naming a recipe that no longer exists marks the Layers button and its own row,
 // naming the recipe, without a notification, until it is removed or names a recipe that loads. The server answers at
 // once.
 
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', async () => {
-    const {NEVER, of, throwError} = await import('rxjs')
-    return {default: {
-        recipe: {
-            save$: request => io.storage.save$(request),
-            loadAll$: () => NEVER,
-            load$: id => id === DELETED
-                ? throwError(() => ({name: 'AjaxError', status: 404}))
-                : id === PENDING ? NEVER : of({id, type: 'MOSAIC', title: `Recipe ${id}`, model: {}})
-        }
-    }}
-})
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-const notified = vi.hoisted(() => [])
-vi.mock('~/widget/notifications', () => ({Notifications: {error: notification => notified.push(notification)}}))
+const io = {storage: null}
+stubPanelApi(() => ({
+    recipe: {
+        save$: request => io.storage.save$(request),
+        loadAll$: () => NEVER,
+        load$: id => id === DELETED
+            ? throwError(() => ({name: 'AjaxError', status: 404}))
+            : id === PENDING ? NEVER : of({id, type: 'MOSAIC', title: `Recipe ${id}`, model: {}})
+    }
+}))
+stubMessages((key, values) => values ? `${key} ${JSON.stringify(values)}` : key)
+const notified = []
+stubPanelFunctions(Notifications, {error: notification => notified.push(notification)})
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltip, {
     Tooltip: ({msg, disabled, children}) => msg && !disabled && typeof msg !== 'function'
         ? <span data-tooltip={JSON.stringify([msg].flat().filter(line => typeof line === 'string'))}>{children}</span>
         : children
-}))
+})
 
 const DELETED = 'deleted-recipe'
 const PENDING = 'pending-recipe'
 
-const {getImageLayerSource} = await import('../imageLayerSourceRegistry')
-const {registerImageLayerSources} = await import('../imageLayerSources')
-const {withRecipe} = await import('../recipeContext')
-const {ImageLayerSources, removeImageLayerSource} = await import('./imageLayerSources')
-const {MapLayout, MapLayoutButton} = await import('./mapLayout')
-const {EventShield} = await import('~/widget/eventShield')
-const {PortalContainer, PortalContext} = await import('~/widget/portal')
-
-registerImageLayerSources()
-
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
+const resolveSource = createImageLayerSourceResolver(() => undefined)
 
 const ID = 'host-1'
 
@@ -66,12 +66,11 @@ beforeEach(() => {
     notified.length = 0
 })
 
-afterEach(disposeInstalledSessions)
-
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    disposeInstalledSessions()
 })
 
 describe('a saved layer source naming a recipe that no longer exists, shown by no map area', () => {
@@ -123,7 +122,10 @@ const SOURCES = [
 
 // What reads each image layer source, mounted for every source whether or not an area shows it, as the map mounts it.
 const SourceReaders = withRecipe(recipe => ({recipe, sources: selectFrom(recipe, 'layers.additionalImageLayerSources') || []}))(
-    ({recipe, sources}) => <>{sources.map(source => getImageLayerSource({recipe, source}).sourceComponent).filter(Boolean)}</>
+    ({recipe, sources}) => {
+        const resolveSource = useContext(MapLayerSourceContext)
+        return <>{sources.map(source => resolveSource({recipe, source}).sourceComponent).filter(Boolean)}</>
+    }
 )
 
 async function open() {
@@ -153,24 +155,26 @@ async function open() {
     document.body.appendChild(container)
     root = createRoot(container)
     await act(async () => root.render(
-        <Provider store={store}>
-            <ActivationContext id='root'>
-                <Recipe id={ID}>
-                    <EventShield>
-                        <PortalContainer/>
-                        <PortalContainer id='panels'/>
-                        <PortalContext id='panels'>
-                            <SourceReaders/>
-                            <MapLayout/>
-                            <Toolbar vertical placement='top-right'>
-                                <MapLayoutButton/>
-                            </Toolbar>
-                            <ImageLayerSources/>
-                        </PortalContext>
-                    </EventShield>
-                </Recipe>
-            </ActivationContext>
-        </Provider>
+        <MapLayerSourceContext.Provider value={resolveSource}>
+            <Provider store={store}>
+                <ActivationContext id='root'>
+                    <Recipe id={ID}>
+                        <EventShield>
+                            <PortalContainer/>
+                            <PortalContainer id='panels'/>
+                            <PortalContext id='panels'>
+                                <SourceReaders/>
+                                <MapLayout/>
+                                <Toolbar vertical placement='top-right'>
+                                    <MapLayoutButton/>
+                                </Toolbar>
+                                <ImageLayerSources/>
+                            </PortalContext>
+                        </EventShield>
+                    </Recipe>
+                </ActivationContext>
+            </Provider>
+        </MapLayerSourceContext.Provider>
     ))
     await settled()
 }

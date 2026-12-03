@@ -1,11 +1,11 @@
 import {legacy_createStore as createStore} from 'redux'
-import {describe, expect, it} from 'vitest'
+import {afterAll, afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {SUPPORTED, unsupported} from '#sepal/recipe/requirement/verdict'
 import {actionBuilder} from '~/action-builder'
 import {addRecipeType} from '~/app/home/body/process/recipeTypeRegistry'
 import {selectFrom} from '~/stateUtils'
-import {initStore} from '~/store'
+import {currentStore, initStore} from '~/store'
 
 import {commitRecipe} from './derivedResult'
 
@@ -77,9 +77,12 @@ describe('a commit for a type deriving from the recipe as a whole', () => {
 const ID = 'cells-1'
 const SUMS_ID = 'sums-1'
 
-let store
+let store, previousStore
 
-addRecipeType({
+beforeEach(() => previousStore = currentStore())
+afterEach(() => initStore(previousStore))
+
+afterAll(addRecipeType({
     id: 'CELLS',
     imageSource: false,
     derivedResults: [{
@@ -110,9 +113,9 @@ addRecipeType({
             ]
         }
     }]
-})
+}))
 
-addRecipeType({
+afterAll(addRecipeType({
     id: 'SUMS',
     imageSource: false,
     derivedResults: [{
@@ -123,7 +126,7 @@ addRecipeType({
             ]
         }
     }]
-})
+}))
 
 const cell = (name, properties) => ({id: `${name}-id`, name, reads: null, ...properties})
 

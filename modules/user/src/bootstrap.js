@@ -2,7 +2,7 @@ import {getLogger} from '#sepal/log'
 
 const log = getLogger('bootstrap')
 
-// The admin users seeded by Flyway V1_0 (stored lowercased), each mapped to the plaintext-secret
+// The admin users seeded by migrations/002.do.system-users.sql, each mapped to the plaintext-secret
 // env var the sibling modules template into /etc/*.passwd.
 export const SYSTEM_USERS = [
     {username: 'sepaladmin', secretEnv: 'SEPAL_ADMIN_PASSWORD'},

@@ -1,8 +1,8 @@
 import _ from 'lodash'
 
 import {renamedVisualizationBands} from '../outputs/visualizationRenames'
+import {calculationBands} from './calculationBands'
 import {CALCULATION_REFERENCES, calculationItem, chainFacts} from './chainRequirements'
-import {updateIncludedBands} from './panels/calculations/calculation'
 import {outputNameOf} from './panels/outputBands/outputImages'
 import {findChanges} from './sync/findChanges'
 import {updateCalculation} from './sync/updateCalculation'
@@ -48,7 +48,7 @@ function derivedBands(calculation, {facts: {analysis}}) {
     if (calculation.type !== 'EXPRESSION') {
         return calculation
     }
-    const includedBands = updateIncludedBands({...calculation, includedBands: analysis.includedBands})
+    const includedBands = calculationBands({...calculation, includedBands: analysis.includedBands})
     return isSame(includedBands, calculation.includedBands)
         ? calculation
         : {...calculation, includedBands}

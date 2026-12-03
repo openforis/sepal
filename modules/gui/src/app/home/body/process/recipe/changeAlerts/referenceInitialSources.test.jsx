@@ -3,18 +3,27 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {of, Subject} from 'rxjs'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {bandsAnswer} from '~/app/home/body/process/sourceRuntime/bandsAnswer.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as mapView from '~/app/home/map/map'
+import * as events from '~/eventPublisher'
 import {selectFrom} from '~/stateUtils'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {ActivationContext} from '~/widget/activation/activationContext'
 import {EventShield} from '~/widget/eventShield'
+import {Notifications} from '~/widget/notifications'
 import {PortalContainer, PortalContext} from '~/widget/portal'
 import {TabContext} from '~/widget/tabs/tabContext'
+import * as tooltip from '~/widget/tooltip'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
 
+import * as aoiLayer from '../map/aoi'
+import * as layerSources from '../map/recipeImageLayerSource'
 import {segmentsAssetMetadata} from './observedReference.test.fixtures'
 
 // A new Change Alerts recipe's Sources start from what the reference first applied to it prefers, captured as that
@@ -25,40 +34,35 @@ import {segmentsAssetMetadata} from './observedReference.test.fixtures'
 // they hold. The root, toolbar, wizard, activation, Reference asset picker, Date and Sources panels, store and source
 // runtime are real; Earth Engine answers with fixed asset metadata, and the map is not drawn.
 
-const fake = vi.hoisted(() => ({assets: {}}))
-vi.mock('~/apiRegistry', async () => {
-    const {bandsAnswer} = await import('../../sourceRuntime/bandsAnswer.test.fixtures')
-    return {default: {
-        gee: {
-            assetMetadata$: ({asset}) => of(fake.assets[asset]),
-            assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))}),
-            bands$: request => of(bandsAnswer({
-                bands: fake.assets[request.asset]?.bandNames || [], properties: fake.assets[request.asset]?.properties
-            })(request)),
-            datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}})
-        },
-        recipe: {load$: () => of(null), loadAll$: () => of([]), save$: () => of()}
-    }}
-})
-vi.mock('~/translate', () => ({msg: (key, values) => {
+const fake = {assets: {}}
+stubPanelApi(() => ({
+    gee: {
+        assetMetadata$: ({asset}) => of(fake.assets[asset]),
+        assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))}),
+        bands$: request => of(bandsAnswer({
+            bands: fake.assets[request.asset]?.bandNames || [], properties: fake.assets[request.asset]?.properties
+        })(request)),
+        datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}})
+    },
+    recipe: {load$: () => of(null), loadAll$: () => of([]), save$: () => of()}
+}))
+stubMessages((key, values) => {
     const text = [key].flat().join('.')
     return values && Object.keys(values).length ? `${text} ${JSON.stringify(values)}` : text
-}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/tooltip', () => ({
+})
+stubPanelFunctions(Notifications, {error: () => {}})
+stubPanelFunctions(events, {publishEvent: () => {}})
+stubPanelFunctions(tooltip, {
     Tooltip: ({msg, disabled, children}) => !disabled && [msg].flat().map(tooltipText).some(line => typeof line === 'string')
         ? <span data-tooltip={JSON.stringify([msg].flat().map(tooltipText).filter(line => typeof line === 'string'))}>{children}</span>
         : children
-}))
-vi.mock('~/app/home/map/map', async importOriginal => ({...await importOriginal(), Map: ({children}) => children}))
-vi.mock('~/app/home/body/process/recipe/map/aoi', async importOriginal => ({...await importOriginal(), Aoi: () => null}))
-vi.mock('~/app/home/body/process/recipe/map/recipeImageLayerSource', async importOriginal => ({...await importOriginal(), initializeLayers: () => {}}))
-vi.mock('~/app/home/body/process/recipe/ccdc/ccdcRecipe', () => ({getAllVisualizations: () => []}))
+})
+stubPanelFunctions(mapView, {Map: ({children}) => children})
+stubPanelFunctions(aoiLayer, {Aoi: () => null})
+stubPanelFunctions(layerSources, {initializeLayers: () => {}})
+registerPanelRecipeTypes(() => [changeAlerts()])
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: changeAlerts} = await import('./changeAlerts')
-addRecipeType(changeAlerts())
 const ChangeAlerts = changeAlerts().components.recipe
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true

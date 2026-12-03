@@ -6,8 +6,9 @@ import {compose} from '~/compose'
 import {connect} from '~/connect'
 import {selectFrom} from '~/stateUtils'
 
-import {getImageLayerSource} from './imageLayerSourceRegistry'
+import {MapLayerSourceContext} from './mapLayerSourceContext'
 import {assembleImageLayerSources} from './mapLayout/dependencyLayerSources'
+import {layerSourceDescription} from './mapLayout/layerSourceNames'
 import {withRecipe} from './recipeContext'
 
 const mapRecipeToProps = recipe => ({
@@ -26,6 +27,8 @@ export const withLayers = () =>
     WrappedComponent =>
         compose(
             class WithLayersHOC extends React.Component {
+                static contextType = MapLayerSourceContext
+
                 // Assembled again only when the recipe or the listing changes, not on every render.
                 assembleImageLayerSources = memoizeOne(assembleImageLayerSources)
 
@@ -48,7 +51,8 @@ export const withLayers = () =>
 
                     const imageLayerSources = [...standardImageLayerSources, ...dependencyImageLayerSources, ...additionalImageLayerSources]
                     const source = imageLayerSources.find(({id}) => id === sourceId)
-                    const {getFeatureLayerSources} = getImageLayerSource({recipe, source, layerConfig})
+                    const resolveSource = this.context
+                    const {getFeatureLayerSources} = source ? resolveSource({recipe, source, layerConfig}) : {}
                     const featureLayerSources = [
                         ...recipeFeatureLayerSources,
                         ...additionalFeatureLayerSources,
@@ -57,6 +61,8 @@ export const withLayers = () =>
                     ]
 
                     const layerProps = {
+                        resolveSource,
+                        describeSource: source => layerSourceDescription({recipe, source, resolveSource}),
                         standardImageLayerSources,
                         dependencyImageLayerSources,
                         additionalImageLayerSources,

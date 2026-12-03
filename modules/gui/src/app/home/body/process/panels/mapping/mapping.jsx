@@ -2,7 +2,7 @@ import _ from 'lodash'
 import PropTypes from 'prop-types'
 import React from 'react'
 
-import {reconcileConstraintInputs} from '~/app/home/body/process/inputImages'
+import {reconcileInputReferences} from '~/app/home/body/process/recipe/editing/inputIdentity'
 import {OutputCandidate} from '~/app/home/body/process/recipe/editing/outputCandidate'
 import {constraintSourceErrors, constraintSourceRequirement} from '~/app/home/body/process/recipe/remapping/remappingRequirements'
 import {withItemProblems} from '~/app/home/body/process/recipe/requirements/selectedSource'
@@ -155,7 +155,7 @@ class _Mapping extends React.Component {
     updateConstraints(id, constraints, booleanOperator) {
         const {recipeActionBuilder, inputImagery} = this.props
         recipeActionBuilder('UPDATE_LEGEND_ENTRY_CONSTRAINTS', {constraints, booleanOperator})
-            .assign(['model.legend.entries', {id}], {constraints: reconcileConstraintInputs(constraints, inputImagery), booleanOperator})
+            .assign(['model.legend.entries', {id}], {constraints: reconcileInputReferences(constraints, inputImagery), booleanOperator})
             .dispatch()
     }
 

@@ -39,7 +39,7 @@ let container
 // then answers to the key first.
 const mount = ({value, dialogCancel}) => {
     const store = createStore((state = {dimensions: {width: 1200, height: 900}}) => state)
-    initStore(store)
+    const restoreStore = initStore(store)
     container = document.createElement('div')
     document.body.appendChild(container)
     const root = createRoot(container)
@@ -52,6 +52,7 @@ const mount = ({value, dialogCancel}) => {
     mounted.push(() => {
         act(() => root.unmount())
         container.remove()
+        restoreStore()
     })
 }
 
@@ -63,5 +64,5 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-    mounted.forEach(unmount => unmount())
+    mounted.reverse().forEach(unmount => unmount())
 })

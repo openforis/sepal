@@ -1,18 +1,15 @@
 import {legacy_createStore as createStore} from 'redux'
 import {NEVER, Subject} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {stratumFrameQuestion} from '#sepal/recipe/samplingDesign/stratumFrame'
-import {initStore} from '~/store'
+
+import {createReduxSourceEnvironment} from './reduxSourceEnvironment'
+import {createSourceRuntime} from './sourceRuntime'
 
 // What the source runtime's calculations and frame evidence reads teach the session, and what the session's own
 // knowledge withdraws from them, through the runtime as the app composes it over a real store and its Redux adapter.
 // Earth Engine's evidence, calculation and asset reads, the recipe listing's own reads and the clock are substituted.
-
-vi.mock('~/apiRegistry', () => ({default: {}}))
-
-const {createReduxSourceEnvironment} = await import('./reduxSourceEnvironment')
-const {createSourceRuntime} = await import('./sourceRuntime')
 
 const FRAME = 'SAMPLING_STRATUM_FRAME'
 const ASSET = 'users/x/strata'
@@ -105,7 +102,6 @@ const open = (design, recipes = [{id: 'classification-1', revision: 1}]) => {
         process: {loadedRecipes: {design}, recipes, tabs: [{id: 'design'}], saveStates: {}}
     }
     store = createStore((state = initial, action) => action.reduce ? action.reduce(state) : state)
-    initStore(store)
     environment = createReduxSourceEnvironment({store})
     runtime = createSourceRuntime({
         environment$: environment.environment$,

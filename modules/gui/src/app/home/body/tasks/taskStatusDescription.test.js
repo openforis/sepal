@@ -1,11 +1,11 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
+
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 // msg() relies on a lazily-initialized react-intl instance; mock it to a deterministic formatter that
 // interpolates the defaultMessage template (or echoes the key when no defaultMessage is given).
-vi.mock('~/translate', () => ({
-    msg: (id, values = {}, defaultMessage) =>
-        (defaultMessage || id).replace(/\{(\w+)}/g, (_match, key) => values?.[key] ?? '')
-}))
+stubMessages((id, values = {}, defaultMessage) =>
+    (defaultMessage || id).replace(/\{(\w+)}/g, (_match, key) => values?.[key] ?? ''))
 
 const {taskStatusDescription} = await import('./taskStatusDescription')
 

@@ -3,14 +3,18 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {NEVER, of, throwError} from 'rxjs'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {EventShield} from '~/widget/eventShield'
+import {Notifications} from '~/widget/notifications'
 import {PortalContainer, PortalContext} from '~/widget/portal'
+import * as tooltip from '~/widget/tooltip'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
 
 // A Classification or Regression trained on another recipe's training data, which that recipe cannot produce - it has
@@ -23,9 +27,9 @@ import {tooltipText} from '~/widget/tooltip.test.fixtures'
 // Engine answers an asset's bands at once - red and nir, unless `evidence` says otherwise.
 
 // The records the recipe service holds, and those it is still reading, or cannot.
-const stored = vi.hoisted(() => ({records: {}, reading: {}}))
-const evidence = vi.hoisted(() => ({'users/x/red': ['red'], 'users/x/case': ['red', 'Red', 'nir'], 'users/x/again': ['red']}))
-vi.mock('~/apiRegistry', () => ({default: {
+const stored = {records: {}, reading: {}}
+const evidence = {'users/x/red': ['red'], 'users/x/case': ['red', 'Red', 'nir'], 'users/x/again': ['red']}
+stubPanelApi(() => ({
     gee: {
         bands$: ({asset}) => of((evidence[asset] || ['red', 'nir']).map(name => ({name, arrayDimensions: 0}))),
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
@@ -34,26 +38,16 @@ vi.mock('~/apiRegistry', () => ({default: {
         load$: id => ({pending: NEVER, unreadable: throwError(() => new Error('unreadable'))})[stored.reading[id]] || of(stored.records[id]),
         loadAll$: () => of(LISTING)
     }
-}}))
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
+}))
+stubMessages((key, values) => values ? `${key} ${JSON.stringify(values)}` : key)
+stubPanelFunctions(Notifications, {error: () => {}})
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltip, {
     Tooltip: ({msg, disabled, children}) => msg && !disabled && typeof msg !== 'function'
         ? <span data-tooltip={JSON.stringify([msg].flat().map(tooltipText).filter(Boolean))}>{children}</span>
         : children
-}))
-// The Training data panel is open; the data set editor it opens is not.
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: ({id} = {}) => Component => props => id === 'trainingData'
-        ? <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-        : null
-}))
-vi.mock('~/widget/activation/activator', () => ({
-    withActivators: () => Component => props => <Component {...props} activator={{activatables: {}}}/>
-}))
+})
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: classification} = await import('./classification')
 const {default: regression} = await import('../regression/regression')
 const {TrainingData: ClassificationTrainingData} = await import('./panels/trainingData/trainingData')
@@ -61,19 +55,17 @@ const {TrainingData: RegressionTrainingData} = await import('../regression/panel
 const {sectionProblemsOfState, sourceProblemsOfState} = await import('../requirements/selectedSourceStatus')
 const {retrieveAvailability} = await import('../requirements/operationAvailability')
 
-addRecipeType(classification())
-addRecipeType(regression())
+registerPanelRecipeTypes(() => [classification(), regression()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 let root, container, store, runtime
 
-afterEach(disposeInstalledSessions)
-
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    disposeInstalledSessions()
 })
 
 describe.each([
@@ -414,14 +406,15 @@ async function open(type, TrainingData, {images, consumerImages, points, reuse, 
                 <PortalContainer id='test-portal'/>
                 <PortalContext id='test-portal'>
                     <EventShield>
-                        <Recipe id={CONSUMER}>
+                        <PanelRecipe id={CONSUMER}>
                             <TrainingData dataCollectionManager={{updateAll: () => {}}}/>
-                        </Recipe>
+                        </PanelRecipe>
                     </EventShield>
                 </PortalContext>
             </SourceRuntimeProvider>
         </Provider>
     ))
+    await openPanel(CONSUMER, 'trainingData')
     await settled()
 }
 

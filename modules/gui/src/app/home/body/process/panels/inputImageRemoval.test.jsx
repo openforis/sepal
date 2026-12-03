@@ -2,32 +2,25 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {selectFrom} from '~/stateUtils'
+import * as formatter from '~/translate'
 
 // An input removed from the input imagery a recipe lists, as each of its panels removes it, over a real store. A saved
 // recipe can hold two inputs of one source - an asset or a recipe - each its own entry.
 
 // Storage saves as the recipe module does (recipeStorage.test.fixtures.js); nothing here reads it.
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', async () => {
+const io = {storage: null}
+stubPanelApi(async () => {
     const {NEVER} = await import('rxjs')
-    return {default: {recipe: {save$: request => io.storage.save$(request), load$: () => NEVER}}}
+    return {recipe: {save$: request => io.storage.save$(request), load$: () => NEVER}}
 })
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-// The list is open; the panel editing one input is not.
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: ({id}) => Component => props => id === 'inputImagery'
-        ? <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-        : null
-}))
-vi.mock('~/widget/activation/activator', () => ({
-    withActivators: () => Component => props => <Component {...props} activator={{activatables: {inputImage: {activate: () => {}}}}}/>
-}))
+stubPanelFunctions(formatter, {msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key})
 
 const {InputImagery: SharedInputImagery} = await import('./inputImagery/inputImagery')
 const {InputImagery: DerivedInputImagery} = await import('./inputImageryWithDerived/inputImagery')
@@ -132,7 +125,7 @@ const openInputImagery = async (InputImagery, images, layers = {}) => {
     root = createRoot(container)
     await act(async () => root.render(
         <Provider store={store}>
-            <Recipe id={ID}>
+            <PanelRecipe id={ID}>
                 <EventShield>
                     <PortalContainer/>
                     <PortalContainer id='panels'/>
@@ -140,9 +133,10 @@ const openInputImagery = async (InputImagery, images, layers = {}) => {
                         <InputImagery/>
                     </PortalContext>
                 </EventShield>
-            </Recipe>
+            </PanelRecipe>
         </Provider>
     ))
+    await openPanel(ID, 'inputImagery')
     await settled()
 }
 

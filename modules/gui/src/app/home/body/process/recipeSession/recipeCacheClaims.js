@@ -1,7 +1,5 @@
 import {map, of} from 'rxjs'
 
-import api from '~/apiRegistry'
-
 import {isDraft} from './draftAgreement'
 import {cacheAcceptance, DRAFT, initializeRecipe, KEEP} from './recipeCache'
 
@@ -54,11 +52,13 @@ export class RecipeCacheClaims {
 export class RecipeCacheClaimant {
     #claims
     #cache
+    #load$
     #released = false
 
-    constructor({claims, cache}) {
+    constructor({claims, cache, load$}) {
         this.#claims = claims
         this.#cache = cache
+        this.#load$ = load$
     }
 
     use(recipeId) {
@@ -90,7 +90,7 @@ export class RecipeCacheClaimant {
     }
 
     #read$(recipeId) {
-        return api.recipe.load$(recipeId).pipe(
+        return this.#load$(recipeId).pipe(
             map(recipe => this.#accepted(initializeRecipe(recipe)))
         )
     }

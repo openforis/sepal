@@ -2,33 +2,40 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {Subject} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {NEVER, of, Subject} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as previewModule from '~/app/home/map/layer/earthEngineImageLayer'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {Notifications} from '~/widget/notifications'
+import {TabContext} from '~/widget/tabs/tabContext'
+
+import {removeInputImage} from '../../inputImages'
+import {RecipeImageLayer} from '../map/recipeImageLayer'
+import remapping from './remapping'
+import {getPreSetVisualizations} from './visualizations'
 
 // A Remapping recipe drawn on another recipe's map, its editor closed: whether its constraints read inputs and bands its
 // configuration still has decides whether its image is requested, over a real store and source runtime. Earth Engine is
 // faked; its input assets store every band the constraints read, so Earth Engine would build each image.
 
-vi.mock('~/apiRegistry', async () => {
-    const {NEVER, of} = await import('rxjs')
-    return {default: {
-        gee: {
-            bands$: ({asset}) => of((ASSET_BANDS[asset] || []).map(name => ({name, arrayDimensions: 0}))),
-            assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
-        },
-        recipe: {save$: () => NEVER, load$: () => NEVER, loadAll$: () => of(LISTING)}
-    }}
-})
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
+stubPanelApi(() => ({
+    gee: {
+        bands$: ({asset}) => of((ASSET_BANDS[asset] || []).map(name => ({name, arrayDimensions: 0}))),
+        assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
+    },
+    recipe: {save$: () => NEVER, load$: () => NEVER, loadAll$: () => of(LISTING)}
+}))
+stubMessages((key, values) => values ? `${key} ${JSON.stringify(values)}` : key)
+stubPanelFunctions(Notifications, {error: () => {}})
 // Constructing a preview layer is what requests a preview: the map mounts it and Earth Engine is asked for its tiles.
-const previews = vi.hoisted(() => ({constructed: [], shown: undefined}))
-vi.mock('~/app/home/map/layer/earthEngineImageLayer', () => ({
+const previews = {constructed: [], shown: undefined}
+stubPanelFunctions(previewModule, {
     EarthEngineImageLayer: class {
         constructor({previewRequest, watchedProps}) {
             previews.constructed.push(this)
@@ -37,24 +44,15 @@ vi.mock('~/app/home/map/layer/earthEngineImageLayer', () => ({
         }
         removeFromMap() {}
     }
-}))
-
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
-const {default: remapping} = await import('./remapping')
-const {RecipeImageLayer} = await import('../map/recipeImageLayer')
-const {addRecipeImageLayer} = await import('../../recipeImageLayerRegistry')
-const {removeInputImage} = await import('../../inputImages')
-const {TabContext} = await import('~/widget/tabs/tabContext')
-const {getPreSetVisualizations} = await import('./visualizations')
-
-addRecipeType(remapping())
-// Remapping's own layer form is replaced by one that reports the layer it is given to draw.
-addRecipeImageLayer('REMAPPING', ({layer}) => {
-    previews.shown = layer
-    return null
 })
 
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
+registerPanelRecipeTypes(() => [remapping()])
+// Remapping's own layer form is replaced by one that reports the layer it is given to draw.
+const RemappingRenderer = ({layer}) => {
+    previews.shown = layer
+    return null
+}
+const recipeRendererFor = type => type === 'REMAPPING' ? RemappingRenderer : undefined
 
 const REMAPPING = 'remapping-1'
 const HOST = 'host-1'
@@ -67,11 +65,10 @@ beforeEach(() => {
     ASSET_BANDS['users/x/dem'] = ['elevation']
 })
 
-afterEach(disposeInstalledSessions)
-
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
+    disposeInstalledSessions()
 })
 
 describe('a Remapping layer on another map', () => {
@@ -176,6 +173,7 @@ async function onAnotherMap(constraint, downstream = false) {
                 <Recipe id={HOST}>
                     <TabContext id={HOST} busyIn$={new Subject()}>
                         <RecipeImageLayer
+                            recipeRendererFor={recipeRendererFor}
                             source={{id: 'remapping-layer', sourceConfig: {recipeId: downstream ? dependent.id : REMAPPING}}}
                             layerConfig={{visParams: getPreSetVisualizations(downstream ? dependent : remapping)[0]}}
                             map={{}}

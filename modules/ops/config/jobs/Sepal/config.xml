@@ -20,8 +20,8 @@
       <parameterDefinitions>
         <hudson.model.BooleanParameterDefinition>
           <name>SKIP_TESTS</name>
-          <description>Tests are temporarily skipped by default while their runtime and reliability are improved. Clear this checkbox to run tests. Skipped builds leave the job's test record unchanged.</description>
-          <defaultValue>true</defaultValue>
+          <description>Check this only to push untested images. Skipped builds leave the job's test record unchanged.</description>
+          <defaultValue>false</defaultValue>
         </hudson.model.BooleanParameterDefinition>
       </parameterDefinitions>
     </hudson.model.ParametersDefinitionProperty>

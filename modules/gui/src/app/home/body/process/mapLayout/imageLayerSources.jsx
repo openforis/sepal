@@ -22,7 +22,7 @@ import {imageLayerSourcesForAreas} from './dependencyLayerSources'
 import styles from './imageLayerSources.module.css'
 import {removeArea} from './layerAreas'
 import {isEditableLayerSource} from './layerSourceEdit'
-import {layerSourceDescription, layerSourceName, layerSourceNamePath} from './layerSourceNames'
+import {layerSourceName, layerSourceNamePath} from './layerSourceNames'
 import {missingImageLayerSources, missingSourceMessage} from './missingLayerSources'
 
 // Every row's actions are offered by one menu, at the same place on every row; a row offering none keeps the place
@@ -80,8 +80,8 @@ export class _ImageLayerSources extends React.Component {
     // saved source of an image the recipe no longer reads, kept because an area shows it, says so. A source the layout
     // added is edited in the form that added it; one derived from the recipe's inputs, or kept from them, is renamed.
     renderSource({source, missingIds, userAdded, renamable}) {
-        const {drag$, recipe, legacyImageLayerSourceIds = [], onEdit, onRename} = this.props
-        const description = layerSourceDescription({recipe, source})
+        const {drag$, describeSource, legacyImageLayerSourceIds = [], onEdit, onRename} = this.props
+        const description = describeSource(source)
         const missing = missingIds.includes(source?.id)
         const legacy = legacyImageLayerSourceIds.includes(source?.id)
         const editable = userAdded && isEditableLayerSource(source)

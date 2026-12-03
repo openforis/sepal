@@ -1,76 +1,71 @@
 import _ from 'lodash'
-import {act} from 'react'
+import {act, useEffect} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {Subject} from 'rxjs'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {NEVER, of, Subject} from 'rxjs'
+import {afterEach, describe, expect, it} from 'vitest'
 
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {MapLayerSourceContext} from '~/app/home/body/process/mapLayerSourceContext'
+import * as recipeInput from '~/app/home/body/process/recipe/sources/recipeInput'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import crudItemStyles from '~/widget/crudItem.module.css'
 import {EventShield} from '~/widget/eventShield'
 import {PortalContainer, PortalContext} from '~/widget/portal'
+import * as tooltip from '~/widget/tooltip'
 
+import {createImageLayerSourceResolver} from '../imageLayerSources'
+import {initializeLayers} from '../recipe/map/recipeImageLayerSource'
+import masking from '../recipe/masking/masking'
+import {ImageToMask} from '../recipe/masking/panels/inputImage/imageToMask'
+import {Areas} from './areas'
 import areaStyles from './areas.module.css'
+import {ImageLayerSources} from './imageLayerSources'
 import layerStyles from './imageLayerSources.module.css'
 
 // A Masking recipe's layout, its Layers list and map areas over a real store, beside its real image-to-mask panel: an
 // image the recipe reads is listed as derived from its input, dragged onto the map, and kept there once the panel
 // applies another image, and once the recipe is saved and reopened. The recipe picker is replaced by one choosing a
-// listed recipe and reporting its bands; panel activation by an always-active panel.
+// listed recipe and reporting its bands.
 
-vi.mock('~/translate', () => ({msg: key => Array.isArray(key) ? key.join('.') : key}))
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: () => Component => props => (
-        <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-    )
+stubMessages(key => Array.isArray(key) ? key.join('.') : key)
+stubPanelApi(() => ({
+    recipe: {load$: () => NEVER, loadAll$: () => of(LISTING), save$: () => NEVER}
 }))
-vi.mock('~/app/home/body/process/recipe/sources/recipeInput', async () => {
-    const {useEffect} = await import('react')
-    return {
-        RecipeInput: ({input, onBandsLoaded}) => {
-            useEffect(() => {
-                input.value && onBandsLoaded({recipe: {id: input.value, type: 'MOSAIC', model: {}}, bandNames: ['red']})
-            }, [input.value])
-            return <button onClick={() => input.set(REPLACEMENT)}>choose {REPLACEMENT}</button>
-        }
+stubPanelFunctions(recipeInput, {
+    RecipeInput: ({input, onBandsLoaded}) => {
+        useEffect(() => {
+            input.value && onBandsLoaded({recipe: {id: input.value, type: 'MOSAIC', model: {}}, bandNames: ['red']})
+        }, [input.value])
+        return <button type='button' onClick={() => input.set(REPLACEMENT)}>choose {REPLACEMENT}</button>
     }
 })
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltip, {
     Tooltip: ({msg, children}) => typeof msg === 'string'
         ? <span data-tooltip={msg}>{children}</span>
         : children
-}))
+})
 
 const OPTICAL = 'optical-1'
 const MASK = 'mask-1'
 const REPLACEMENT = 'optical-2'
 const LISTING = [{id: OPTICAL, name: 'optical'}, {id: MASK, name: 'mask'}, {id: REPLACEMENT, name: 'optical 2'}]
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
-const {default: masking} = await import('../recipe/masking/masking')
-const {ImageToMask} = await import('../recipe/masking/panels/inputImage/imageToMask')
-const {initializeLayers} = await import('../recipe/map/recipeImageLayerSource')
-const {registerImageLayerSources} = await import('../imageLayerSources')
-const {Areas} = await import('./areas')
-const {ImageLayerSources} = await import('./imageLayerSources')
+registerPanelRecipeTypes(() => [masking()])
+const resolveSource = createImageLayerSourceResolver(() => undefined)
 
-addRecipeType(masking())
-registerImageLayerSources()
-
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
-
-let root, store
-
-afterEach(disposeInstalledSessions)
+let root, container, store
 
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
-    document.body.innerHTML = ''
+    container?.remove()
+    disposeInstalledSessions()
 })
 
 describe('an image a Masking recipe reads, given a map area', () => {
@@ -82,6 +77,7 @@ describe('an image a Masking recipe reads, given a map area', () => {
         await style(OPTICAL)
         const layers = recipe().layers
 
+        await openPanel(MASKING.id, 'imageToMask')
         await click(`choose ${REPLACEMENT}`)
         await click('button.apply')
 
@@ -121,25 +117,28 @@ const open = async model => {
     )
     installStore(store)
     initializeLayers({recipeId: model.id, savedLayers: model.layers})
-    const container = document.createElement('div')
+    container?.remove()
+    container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
     await act(async () => root.render(
-        <Provider store={store}>
-            <PortalContainer/>
-            <PortalContainer id='test-portal'/>
-            <PortalContext id='test-portal'>
-                <EventShield>
-                    <SourceRuntimeProvider>
-                        <Recipe id={model.id}>
-                            <ImageLayerSources/>
-                            <Areas sourceDrag$={sourceDrag$}/>
-                            <ImageToMask/>
-                        </Recipe>
-                    </SourceRuntimeProvider>
-                </EventShield>
-            </PortalContext>
-        </Provider>
+        <MapLayerSourceContext.Provider value={resolveSource}>
+            <Provider store={store}>
+                <PortalContainer/>
+                <PortalContainer id='test-portal'/>
+                <PortalContext id='test-portal'>
+                    <EventShield>
+                        <SourceRuntimeProvider>
+                            <PanelRecipe id={model.id}>
+                                <ImageLayerSources/>
+                                <Areas sourceDrag$={sourceDrag$}/>
+                                <ImageToMask/>
+                            </PanelRecipe>
+                        </SourceRuntimeProvider>
+                    </EventShield>
+                </PortalContext>
+            </Provider>
+        </MapLayerSourceContext.Provider>
     ))
     return sourceDrag$
 }

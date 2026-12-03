@@ -3,95 +3,75 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {Observable, of, Subject, throwError} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
-import {Recipe, withRecipe} from '~/app/home/body/process/recipeContext'
+import {Recipe, recipeActivationPath, withRecipe} from '~/app/home/body/process/recipeContext'
+import {stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, openStoredRecipe} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as previewModule from '~/app/home/map/layer/earthEngineImageLayer'
 import {compose} from '~/compose'
 import translations from '~/locale/en/translations.json'
 import {selectFrom} from '~/stateUtils'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {withActivatable} from '~/widget/activation/activatable'
+import {ActivationContext} from '~/widget/activation/activationContext'
+import {activateIn} from '~/widget/activation/activator'
+import {Notifications} from '~/widget/notifications'
+import {PanelWizard} from '~/widget/panelWizard'
+import * as tooltipView from '~/widget/tooltip'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
 
 // Whether BAYTS Alerts' reference suits what reads it, composed as its editor composes it - the evidence lifecycle, the
 // REF panel and Retrieve - and as another map shows its layers, over a real store and source runtime. Earth Engine and
 // storage are faked.
 
-const fake = vi.hoisted(() => ({
-    assets: {}, failing: new Set(), heldMetadata: null, cancelledMetadata: [], versions: {}, calls: [], storage: null
-}))
-vi.mock('~/apiRegistry', async () => {
-    const {Observable, of, throwError} = await import('rxjs')
-    // The evidence's read of an asset; the asset picker's names the types it allows, and is never held or failed.
-    const evidenceRead$ = asset => {
-        fake.calls.push(['assetMetadata', asset])
-        if (fake.heldMetadata) {
-            return new Observable(subscriber => {
-                let answered = false
-                const answer = fake.assets[asset]
-                fake.heldMetadata.push(() => {
-                    answered = true
-                    subscriber.next(answer)
-                    subscriber.complete()
-                })
-                return () => answered || fake.cancelledMetadata.push(asset)
+const fake = {assets: {}, failing: new Set(), heldMetadata: null, cancelledMetadata: [], versions: {}, calls: [], storage: null}
+// The evidence's read of an asset; the asset picker's names the types it allows, and is never held or failed.
+const evidenceRead$ = asset => {
+    fake.calls.push(['assetMetadata', asset])
+    if (fake.heldMetadata) {
+        return new Observable(subscriber => {
+            let answered = false
+            const answer = fake.assets[asset]
+            fake.heldMetadata.push(() => {
+                answered = true
+                subscriber.next(answer)
+                subscriber.complete()
             })
-        }
-        return fake.failing.has(asset)
-            ? throwError(() => new Error('Earth Engine unreachable'))
-            : of(fake.assets[asset])
+            return () => answered || fake.cancelledMetadata.push(asset)
+        })
     }
-    return {default: {
-        gee: {
-            assetMetadata$: ({asset, allowedTypes}) => allowedTypes ? of(fake.assets[asset]) : evidenceRead$(asset),
-            datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}}),
-            assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: fake.versions[id] ?? 'v1'}))})
-        },
-        // Storage holds the recipes the session does, and saves them as the recipe module does.
-        recipe: {
-            load$: id => fake.storage.load$(id),
-            save$: request => fake.storage.save$(request),
-            loadAll$: () => of(LISTING)
-        }
-    }}
-})
-vi.mock('~/translate', () => ({msg: (key, values) => [[key].flat().join('.'), ...values ? [JSON.stringify(values)] : []].join(' ')}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-// The REF panel opens with the editor, and closes as it does when cancelled or applied.
-vi.mock('~/widget/activation/activatable', async () => {
-    const {useState} = await import('react')
-    return {
-        withActivatable: () => Component => props => {
-            const [active, setActive] = useState(true)
-            return active
-                ? <Component {...props} activatable={{active, activate: () => setActive(true), deactivate: () => setActive(false)}}/>
-                : null
-        }
-    }
-})
-// A toolbar action's activator opens its panel: what it opens is recorded.
-const opened = vi.hoisted(() => [])
-vi.mock('~/widget/activation/activator', () => ({
-    withActivators: (...ids) => Component => props => {
-        const activatables = Object.fromEntries(ids
-            .filter(id => id && typeof id === 'object' && !Array.isArray(id))
-            .flatMap(Object.entries)
-            .map(([key, idOf]) => [key, {active: false, canActivate: true, toggle: () => opened.push(idOf(props))}]))
-        return <Component {...props} activator={{activatables}}/>
+    return fake.failing.has(asset)
+        ? throwError(() => new Error('Earth Engine unreachable'))
+        : of(fake.assets[asset])
+}
+stubPanelApi(() => ({
+    gee: {
+        assetMetadata$: ({asset, allowedTypes}) => allowedTypes ? of(fake.assets[asset]) : evidenceRead$(asset),
+        datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}}),
+        assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: fake.versions[id] ?? 'v1'}))})
+    },
+    // Storage holds the recipes the session does, and saves them as the recipe module does.
+    recipe: {
+        load$: id => fake.storage.load$(id),
+        save$: request => fake.storage.save$(request),
+        loadAll$: () => of(listing())
     }
 }))
-const registry = vi.hoisted(() => ({}))
-vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({getRecipeType: type => registry[type]}))
+stubMessages((key, values) => [[key].flat().join('.'), ...values ? [JSON.stringify(values)] : []].join(' '))
+stubPanelFunctions(Notifications, {error: () => {}})
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltipView, {
     Tooltip: ({msg, disabled, children}) => msg && !disabled && typeof msg !== 'function'
         ? <span data-tooltip={JSON.stringify([msg].flat().map(tooltipText).filter(Boolean))}>{children}</span>
         : children
-}))
+})
 // Constructing a preview layer is what requests a preview: the map mounts it and Earth Engine is asked for its tiles.
-const previews = vi.hoisted(() => ({constructed: []}))
-vi.mock('~/app/home/map/layer/earthEngineImageLayer', () => ({
+const previews = {constructed: []}
+stubPanelFunctions(previewModule, {
     EarthEngineImageLayer: class {
         constructor({previewRequest, watchedProps}) {
             previews.constructed.push(this)
@@ -100,12 +80,11 @@ vi.mock('~/app/home/map/layer/earthEngineImageLayer', () => ({
         }
         removeFromMap() {}
     }
-}))
+})
 
+const {registerRecipeTypes} = await import('../../recipeTypes')
 const {SourceEvidenceSync} = await import('../sources/sourceEvidenceSync')
 const {baytsAlertsObservation} = await import('./referenceObservation')
-const {baytsAlertsRequirements} = await import('./sourceRequirement')
-const {mapProducts} = await import('./bands')
 const {Reference} = await import('./panels/reference/reference')
 const {Preprocess} = await import('./panels/preprocess/preprocess')
 const {Options: HistoricalOptions} = await import('../baytsHistorical/panels/options/options')
@@ -113,14 +92,12 @@ const {RetrieveButton} = await import('../retrieve/retrieveButton')
 const {withRetrieveOutput} = await import('../retrieve/withRetrieveOutput')
 const {retrieveDecision} = await import('../retrieve/retrieveOutput')
 const {RecipeImageLayer} = await import('../map/recipeImageLayer')
-const {addRecipeImageLayer} = await import('../../recipeImageLayerRegistry')
 const {recipeAccess} = await import('../../recipeAccess')
 const {Toolbar} = await import('~/widget/toolbar/toolbar')
 const {TabContext} = await import('~/widget/tabs/tabContext')
 const {EventShield} = await import('~/widget/eventShield')
 const {PortalContainer, PortalContext} = await import('~/widget/portal')
 const {actionBuilder} = await import('~/action-builder')
-const {Subject} = await import('rxjs')
 const {IMAGE_OUTPUT} = await import('../outputs/recipeOutput')
 const {RADAR_OBSERVATION} = await import('#sepal/recipe/type/baytsAlerts')
 const {
@@ -129,13 +106,8 @@ const {
 const {requestGate} = await import('../requirements/sourceRequirements')
 
 // BAYTS Alerts' own layer form is replaced by nothing: what a layer requests is what is observed.
-addRecipeImageLayer('BAYTS_ALERTS', () => null)
-
-registry.BAYTS_ALERTS = {sourceRequirements: baytsAlertsRequirements, sourceObservation: baytsAlertsObservation, mapProducts}
-registry.BAYTS_HISTORICAL = {id: 'BAYTS_HISTORICAL'}
-registry.MASKING = {id: 'MASKING'}
-registry.RADAR_MOSAIC = {id: 'RADAR_MOSAIC'}
-registry.ASSET_MOSAIC = {id: 'ASSET_MOSAIC'}
+const BaytsAlertsRenderer = () => null
+const recipeRendererFor = type => type === 'BAYTS_ALERTS' ? BaytsAlertsRenderer : undefined
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -144,9 +116,10 @@ const HOST = 'host-1'
 const STATS_ASSET = 'users/x/historical'
 const OTHER_ASSET = 'users/x/other-historical'
 
-let root, container, store, runtime, retrieve
+let root, container, store, runtime, retrieve, withdrawTypes
 
 beforeEach(() => {
+    withdrawTypes = registerRecipeTypes()
     fake.assets = {[STATS_ASSET]: statsAsset(ASCENDING), [OTHER_ASSET]: statsAsset(ASCENDING)}
     fake.failing = new Set()
     fake.heldMetadata = null
@@ -154,6 +127,7 @@ beforeEach(() => {
     fake.versions = {}
     fake.calls = []
     fake.storage = recipeStorage({records: RECORDS})
+    fake.alertsListed = false
     previews.constructed = []
 })
 
@@ -163,6 +137,7 @@ afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    withdrawTypes()
 })
 
 describe('a reference BAYTS Alerts can monitor against', () => {
@@ -175,7 +150,7 @@ describe('a reference BAYTS Alerts can monitor against', () => {
         await editor({selection, actions: true})
 
         expect(referenceStatus()).toBe(null)
-        expect(await opens('retrieve')).toBe(true)
+        expect(retrieveOffered()).toBe(true)
         expect(decision()).toBe('RETRIEVABLE')
     })
 
@@ -411,6 +386,7 @@ describe('the processing PRC shows', () => {
 
         await editor({selection: ASSET, panel: 'options'})
         await toggle('button.more')
+        await openSpeckleDialog()
 
         const recorded = field(STRONG_SCATTERER_VALUE_1).querySelector('input')
         expect([recorded.value, recorded.disabled || recorded.readOnly]).toEqual(['4', true])
@@ -421,6 +397,7 @@ describe('the processing PRC shows', () => {
     it('shows, where the alerts saved none, the speckle filter and strong scatterer values monitoring runs with', async () => {
         await editor({selection: ASSET, panel: 'options', options: {...HISTORICAL_OPTIONS, strongScatterers: 'RETAIN'}})
         await toggle('button.more')
+        await openSpeckleDialog()
 
         expect(chosen(LEE_FILTER)).toBe(true)
         expect(field(STRONG_SCATTERER_VALUE_1).querySelector('input').value).toBe('0')
@@ -518,7 +495,7 @@ describe('a new recipe\'s first reference, applied in REF', () => {
         await apply()
         const seeded = alertsRecipe().model.options
 
-        await editor({selection: {}, panel: 'reference', initialized: false, options: seeded, reference: {type: 'ASSET', id: OTHER_ASSET}})
+        await reopenReferencePanel()
         await selectAsset(STATS_ASSET)
         await apply()
 
@@ -533,7 +510,7 @@ describe('a reference it cannot monitor against', () => {
 
         expect(referenceStatus()).toMatchObject({state: UNSUITABLE_SOURCE})
         expect(alertsRecipe().model.reference).toEqual(ref('masked-radar'))
-        expect(await opens('retrieve')).toBe(false)
+        expect(retrieveOffered()).toBe(false)
         expect(decision()).toBe('BLOCKED')
     })
 })
@@ -722,11 +699,11 @@ describe('Retrieve', () => {
         await editor({selection: ASSET, actions: true})
 
         expect(referenceStatus()).toMatchObject({state: CHECKING_SOURCE})
-        expect(await opens('retrieve')).toBe(false)
+        expect(retrieveOffered()).toBe(false)
 
         await answerHeldReads()
 
-        expect(await opens('retrieve')).toBe(true)
+        expect(retrieveOffered()).toBe(true)
     })
 })
 
@@ -770,10 +747,12 @@ const RECORDS = [
     {id: 'stats-mosaic', name: 'Statistics mosaic', type: 'ASSET_MOSAIC', model: {assetDetails: {assetId: OTHER_ASSET}}}
 ].map(record => ({...record, revision: 1}))
 
-const LISTING = [
-    {id: ALERTS, name: 'Alerts', type: 'BAYTS_ALERTS', revision: 1},
-    ...RECORDS.map(({id, name, type}) => ({id, name, type, revision: 1}))
-]
+const LISTING = RECORDS.map(({id, name, type}) => ({id, name, type, revision: 1}))
+
+// Alerts being created are not saved, so no listing has them.
+const listing = () => fake.alertsListed
+    ? [{id: ALERTS, name: 'Alerts', type: 'BAYTS_ALERTS', revision: 1}, ...LISTING]
+    : LISTING
 
 // An image asset as /assetMetadata answers for it: each band's array rank on its type.
 function statsAsset(bands, properties = {}) {
@@ -813,7 +792,7 @@ const sessionState = ({alerts, tabs}) => ({
             [HOST]: {id: HOST, type: 'MOSAIC', revision: 1, model: {}, ui: {initialized: true}},
             ...Object.fromEntries(RECORDS.map(record => [record.id, record]))
         },
-        recipes: LISTING,
+        recipes: listing(),
         recipeListing: {checkedAt: Date.now()},
         saveStates: {},
         folders: [],
@@ -822,6 +801,9 @@ const sessionState = ({alerts, tabs}) => ({
     assets: {user: [STATS_ASSET, OTHER_ASSET].map(id => ({id, updateTime: 'T1'})), other: []},
     dimensions: {width: 1024, height: 768}
 })
+
+// The Retrieve panel the toolbar's button opens, present for the button to be offered; what it holds is not the subject.
+const RetrievePanel = compose(() => null, withActivatable({id: 'retrieve', policy: () => ({_: 'allow'})}))
 
 const RuntimeProbe = compose(props => {
     runtime = props.sourceRuntime
@@ -848,6 +830,7 @@ const editor = async ({selection, panel = false, actions = false, options = HIST
     if (root) {
         await act(async () => root.unmount())
         container.remove()
+        disposeInstalledSessions()
     }
     await mount({selection: reference || selection, options, initialized, tabs: [{id: ALERTS}], shown: {owner: true, panel, actions, layers: []}})
 }
@@ -860,6 +843,7 @@ const onAnotherMap = async ({selection, layers}) => {
 // session alone.
 const mount = async ({selection, options, initialized = true, tabs, shown}) => {
     const alerts = alertsRecord({selection, options, initialized})
+    fake.alertsListed = initialized
     if (initialized) {
         fake.storage.store(alerts)
     }
@@ -875,7 +859,23 @@ const mount = async ({selection, options, initialized = true, tabs, shown}) => {
     root = createRoot(container)
     mounted = shown
     await render()
+    await openRequestedPanel()
 }
+
+const ROOT = ['activation', 'contexts', 'root']
+
+const openRequestedPanel = () => act(async () => {
+    const {panel} = mounted
+    if (panel) {
+        const alerts = recipeActivationPath(ROOT, ALERTS)
+        const path = panel === 'historical' ? recipeActivationPath(alerts, 'historical-1') : alerts
+        expect(activateIn(path, panel === 'reference' ? 'reference' : 'options')).toBe(true)
+    }
+})
+
+const reopenReferencePanel = () => act(async () => {
+    expect(activateIn(recipeActivationPath(ROOT, ALERTS), 'reference')).toBe(true)
+})
 
 const showEditor = async () => {
     // Its tab alone: opened as navigation opens it, from storage, the evidence held for the alerts would be read again.
@@ -895,59 +895,60 @@ const render = async () => {
             <SourceRuntimeProvider>
                 <RuntimeProbe/>
                 {mounted.layers.length ? <LayerSources/> : null}
-                <Recipe id={HOST}>
-                    <TabContext id={HOST} busyIn$={new Subject()}>
-                        {mounted.layers.map((layerConfig, index) => (
-                            <RecipeImageLayer
-                                key={index}
-                                source={{id: `alerts-layer-${index}`, sourceConfig: {recipeId: ALERTS}}}
-                                layerConfig={layerConfig}
-                                map={{}}
-                            />
-                        ))}
-                    </TabContext>
-                </Recipe>
-                <Recipe id={ALERTS}>
-                    {mounted.owner ? <SourceEvidenceSync observation={baytsAlertsObservation}/> : null}
-                    {mounted.owner ? <RetrieveProbe/> : null}
-                    {mounted.panel
-                        ? (
-                            <EventShield>
-                                <PortalContainer/>
-                                <PortalContainer id='panels'/>
-                                <PortalContext id='panels'>
-                                    {mounted.panel === 'reference' ? <Reference/> : null}
-                                    {mounted.panel === 'options' ? <Preprocess/> : null}
-                                    {mounted.panel === 'historical' ? <Recipe id='historical-1'><HistoricalOptions/></Recipe> : null}
-                                </PortalContext>
-                            </EventShield>
-                        )
-                        : null}
-                    {mounted.actions
-                        ? (
-                            <>
-                                <PortalContainer id='toolbar'/>
-                                <PortalContext id='toolbar'>
-                                    <Toolbar vertical>
-                                        <span data-action='retrieve'><RetrieveButton/></span>
-                                    </Toolbar>
-                                </PortalContext>
-                            </>
-                        )
-                        : null}
-                </Recipe>
+                <ActivationContext id='root'>
+                    <Recipe id={HOST}>
+                        <TabContext id={HOST} busyIn$={new Subject()}>
+                            {mounted.layers.map((layerConfig, index) => (
+                                <RecipeImageLayer
+                                    key={index}
+                                    recipeRendererFor={recipeRendererFor}
+                                    source={{id: `alerts-layer-${index}`, sourceConfig: {recipeId: ALERTS}}}
+                                    layerConfig={layerConfig}
+                                    map={{}}
+                                />
+                            ))}
+                        </TabContext>
+                    </Recipe>
+                    <Recipe id={ALERTS}>
+                        <PanelWizard initialized panels={[]}>
+                            {mounted.owner ? <SourceEvidenceSync observation={baytsAlertsObservation}/> : null}
+                            {mounted.owner ? <RetrieveProbe/> : null}
+                            {mounted.panel
+                                ? (
+                                    <EventShield>
+                                        <PortalContainer/>
+                                        <PortalContainer id='panels'/>
+                                        <PortalContext id='panels'>
+                                            {mounted.panel === 'reference' ? <Reference/> : null}
+                                            {mounted.panel === 'options' ? <Preprocess/> : null}
+                                            {mounted.panel === 'historical' ? <Recipe id='historical-1'><HistoricalOptions/></Recipe> : null}
+                                        </PortalContext>
+                                    </EventShield>
+                                )
+                                : null}
+                            {mounted.actions
+                                ? (
+                                    <>
+                                        <PortalContainer id='toolbar'/>
+                                        <PortalContext id='toolbar'>
+                                            <Toolbar vertical>
+                                                <span data-action='retrieve'><RetrieveButton/></span>
+                                                <RetrievePanel/>
+                                            </Toolbar>
+                                        </PortalContext>
+                                    </>
+                                )
+                                : null}
+                        </PanelWizard>
+                    </Recipe>
+                </ActivationContext>
             </SourceRuntimeProvider>
         </Provider>
     ))
     await settled()
 }
 
-// Whether clicking a toolbar action opens it, as the user would.
-const opens = async action => {
-    opened.length = 0
-    await act(async () => container.querySelector(`[data-action="${action}"] button`).click())
-    return opened.includes(action)
-}
+const retrieveOffered = () => !container.querySelector('[data-action="retrieve"] button').disabled
 
 const PRC_SECTION = 'process.baytsAlerts.panel.preprocess.button'
 const ASCENDING_PASS = 'process.baytsHistorical.panel.options.form.orbits.ascending.label'
@@ -1073,6 +1074,9 @@ const submit = () => act(async () => {
     const form = panelButton('button.apply').closest('form')
     form.requestSubmit ? form.requestSubmit() : form.dispatchEvent(new Event('submit', {cancelable: true}))
 })
+
+// The speckle filter's parameters dialog, opened as its summary opens it.
+const openSpeckleDialog = () => act(async () => document.querySelector('[class*="_details_"]').click())
 
 // Whether a choice of several is selected, as its button shows it.
 const chosen = label => panelButton(label).className.includes('highlight')

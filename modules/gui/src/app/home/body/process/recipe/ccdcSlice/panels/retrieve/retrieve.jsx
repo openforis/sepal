@@ -1,13 +1,13 @@
 import React from 'react'
 
 import {AssetDestination} from '~/app/home/body/process/recipe/retrieve/assetDestination'
+import {DISPATCH_STARTED} from '~/app/home/body/process/recipe/retrieve/recipeTaskSubmitter'
 import {
     isUnresolved,
     reconciledChoices,
     RESOLVING,
     RETRIEVABLE,
-    retrieveDecision,
-    submitRetrieve
+    retrieveDecision
 } from '~/app/home/body/process/recipe/retrieve/retrieveOutput'
 import {withRetrieveOutput} from '~/app/home/body/process/recipe/retrieve/withRetrieveOutput'
 import {WorkspaceDestination} from '~/app/home/body/process/recipe/retrieve/workspaceDestination'
@@ -105,6 +105,7 @@ class _Retrieve extends React.Component {
         const {inputs: {scale}} = this.props
         if (!scale.value)
             scale.set(30)
+        this.accepts = this.accepts.bind(this)
         this.onDestinationChange = this.onDestinationChange.bind(this)
         this.onDestinationValidityCheckChange = this.onDestinationValidityCheckChange.bind(this)
     }
@@ -118,6 +119,7 @@ class _Retrieve extends React.Component {
                 className={styles.panel}
                 placement='top-right'
                 isActionForm
+                accepts={this.accepts}
                 onApply={values => {
                     const {fileDimensionsMultiple, shardSize} = values
                     return this.retrieve({...values, fileDimensions: fileDimensionsMultiple * shardSize})
@@ -599,16 +601,17 @@ class _Retrieve extends React.Component {
         }
     }
 
-    // Decided again by the submission, from the session as it stands now: a panel can be open while the source
-    // changes under it, and what it submits must be bands this recipe still produces.
-    retrieve(values) {
-        const read = this.props.readRetrieveOutput()
-        if (!read) {
-            return
+    accepts(values) {
+        if (this.state.destinationValidationPending) {
+            return false
         }
-        const {recipe, output, pending} = read
-        const request = sliceRequest({output, retrieveOptions: values})
-        if (submitRetrieve({recipe, output, pending, request, task: retrieveTask})) {
+        const read = this.props.readRetrieveOutput()
+        return Boolean(read) && this.decision(read, values).status === RETRIEVABLE
+    }
+
+    retrieve(values) {
+        const outcome = this.props.submitRetrieveOutput({retrieveOptions: values, requestOf: sliceRequest, task: retrieveTask})
+        if (outcome.status === DISPATCH_STARTED) {
             const {assetId, workspacePath} = values
             const folder = this.findFolder()
             if (folder) {
@@ -620,16 +623,16 @@ class _Retrieve extends React.Component {
         }
     }
 
-    decision() {
-        const {retrieveOutput: {output, pending}, inputs} = this.props
-        const {names, unrecognized} = sliceRequest({output, retrieveOptions: {
-            baseBands: inputs.baseBands.value || [],
-            bandTypes: inputs.bandTypes.value || [],
-            segmentBands: inputs.segmentBands.value || []
-        }})
+    decision({output, pending} = this.props.retrieveOutput, retrieveOptions = this.formSelection()) {
+        const {names, unrecognized} = sliceRequest({output, retrieveOptions})
         return retrieveDecision({
-            output, pending, names, unrecognized, destination: inputs.destination.value, task: retrieveTask
+            output, pending, names, unrecognized, destination: retrieveOptions.destination, task: retrieveTask
         })
+    }
+
+    formSelection() {
+        const {inputs: {baseBands, bandTypes, segmentBands, destination}} = this.props
+        return {baseBands: baseBands.value, bandTypes: bandTypes.value, segmentBands: segmentBands.value, destination: destination.value}
     }
 
     // Once the output has answered, a saved base band, measure or segment band it no longer offers goes from the

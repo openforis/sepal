@@ -3,23 +3,26 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {NEVER, of} from 'rxjs'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import {selectFrom} from '~/stateUtils'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {ActivationContext} from '~/widget/activation/activationContext'
 import toolbarButtonStyles from '~/widget/toolbar/toolbarButton.module.css'
+import * as tooltip from '~/widget/tooltip'
 
 // A Masking without a mask, as its real toolbar, set-up wizard and mask editor show it over a real store and source
 // runtime: its section marked and its image held, as its shared definition finds it, and the editor's selector saying
 // so for whatever draft chooses no mask, of either kind - opening it edits nothing. A draft choosing one says nothing,
 // changing what is applied only once applied. Earth Engine answers for the two assets alone.
 
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', () => ({default: {
+const io = {storage: null}
+stubPanelApi(() => ({
     gee: {
         assetMetadata$: ({asset}) => BANDS[asset]
             ? of({type: 'Image', bandNames: BANDS[asset], bands: BANDS[asset].map(id => ({id, data_type: {type: 'PixelType', precision: 'int'}})), properties: {}})
@@ -29,35 +32,32 @@ vi.mock('~/apiRegistry', () => ({default: {
         datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}})
     },
     recipe: {save$: request => io.storage.save$(request), load$: () => NEVER, loadAll$: () => of([])}
-}}))
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
+}))
+stubMessages((key, values) => values ? `${key} ${JSON.stringify(values)}` : key)
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltip, {
     Tooltip: ({msg, disabled, children}) => !disabled && [msg].flat().some(line => typeof line === 'string')
         ? <span data-tooltip={JSON.stringify([msg].flat().filter(line => typeof line === 'string'))}>{children}</span>
         : children
-}))
+})
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: masking} = await import('./masking')
 const {MaskingToolbar} = await import('./panels/maskingToolbar')
 const {EventShield} = await import('~/widget/eventShield')
 const {PortalContainer, PortalContext} = await import('~/widget/portal')
 const {requestGate} = await import('../requirements/sourceRequirements')
 
-addRecipeType(masking())
+registerPanelRecipeTypes(() => [masking()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 let root, container, store, runtime
 
-afterEach(disposeInstalledSessions)
-
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    disposeInstalledSessions()
 })
 
 describe('a Masking without a mask, set up', () => {

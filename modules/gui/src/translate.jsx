@@ -7,6 +7,7 @@ import PropTypes from 'prop-types'
 import React from 'react'
 import {IntlProvider, useIntl} from 'react-intl'
 
+import {formatRichMessage} from '~/formatRichMessage'
 import en from '~/locale/en/translations.json'
 import es from '~/locale/es/translations.json'
 import fr from '~/locale/fr/translations.json'
@@ -61,11 +62,8 @@ export const msg = (id, values = {}, defaultMessage) => {
 const languageKey = 'sepal:language'
 
 // Rich presentation uses the same catalogues and fallback, while leaving msg()'s string-only contract unchanged.
-export const richMsg = (id, values = {}) => {
-    const key = String(flattenDeep(id).join('.'))
-    const formatter = Object.hasOwn(intl.messages, key) ? intl : intlEn
-    return formatter.formatMessage({id: key, defaultMessage: key}, values)
-}
+export const richMsg = (id, values = {}) =>
+    formatRichMessage(intl, intlEn, String(flattenDeep(id).join('.')), values)
 
 export const getLanguage = () => {
     let language = localStorage.getItem(languageKey)

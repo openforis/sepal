@@ -1,20 +1,27 @@
 import {selectFrom} from '~/stateUtils'
 
-let storeInstance = null
+let storeInstallation = {store: null}
 const storeInitListeners = []
 
 export const initStore = store => {
-    storeInstance = store
+    const previous = storeInstallation
+    const installation = {store}
+    storeInstallation = installation
     storeInitListeners.forEach(listener => listener(store))
+    return () => {
+        if (storeInstallation === installation) {
+            storeInstallation = previous
+        }
+    }
 }
 
 // returns an unsubscribe function (no-op until the deferred subscribe runs)
 export const subscribe = (path, listener) => {
     let unsubscribe = () => {}
     const doSubscribe = () => {
-        unsubscribe = storeInstance.subscribe(() => listener(select(path)))
+        unsubscribe = currentStore().subscribe(() => listener(select(path)))
     }
-    if (storeInstance) {
+    if (currentStore()) {
         doSubscribe()
     } else {
         storeInitListeners.push(doSubscribe)
@@ -24,15 +31,15 @@ export const subscribe = (path, listener) => {
 
 // The store installed, whose session (recipeSession.js) code acting on it as the user does uses.
 export const currentStore = () =>
-    storeInstance
+    storeInstallation.store
 
 // only used by route.js
 export const state = () =>
-    storeInstance.getState() || {}
+    currentStore().getState() || {}
 
 // only used by action-builder.js, and recipe commits (derivedResult.js)
 export const dispatch = action =>
-    storeInstance.dispatch(action)
+    currentStore().dispatch(action)
 
 export const select = (...path) =>
     selectFrom(state(), path)

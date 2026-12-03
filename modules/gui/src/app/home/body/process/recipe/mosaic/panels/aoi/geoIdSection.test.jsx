@@ -6,19 +6,23 @@ import {Observable, Subject} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {Form} from '~/widget/form'
 import {withForm} from '~/widget/form/form'
+
+import {geoIdFields, GeoIdSection} from './geoIdSection'
+import * as previewMapModule from './previewMap'
 
 // The panel's form and the GeoID check, wired as the area of interest panel wires them. The check's own rules
 // are specified in geoIdCheck.test.js; this establishes that the form follows them.
 
-const {aoiGeoId$} = vi.hoisted(() => ({aoiGeoId$: vi.fn()}))
-vi.mock('~/apiRegistry', () => ({default: {gee: {aoiGeoId$}}}))
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('./previewMap', () => ({PreviewMap: () => null}))
+const aoiGeoId$ = vi.fn()
 
-const {geoIdFields, GeoIdSection} = await import('./geoIdSection')
+stubPanelApi(() => ({gee: {aoiGeoId$: (...args) => aoiGeoId$(...args)}}))
+stubMessages(key => key)
+stubPanelFunctions(previewMapModule, {PreviewMap: () => null})
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 

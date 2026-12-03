@@ -1,38 +1,36 @@
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {Subject} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
-// The watch against the real store, action builder and recipe session, so a new list arrives as the tab gets it and
-// an opened recipe is listed as the session lists it. Storage answers each request when the test does.
-const server = vi.hoisted(() => ({requests: [], closedTabs: []}))
+import {actionBuilder} from '~/action-builder'
+import * as events from '~/eventPublisher'
+import {select, state} from '~/store'
+import * as tabActions from '~/widget/tabs/tabActions'
 
-vi.mock('~/apiRegistry', async () => {
-    const {Subject} = await import('rxjs')
-    const request = (kind, ...args) => {
-        const response = new Subject()
-        server.requests.push({kind, args, response})
-        return response
+import {hasUnsavedWork, loadFolders$, loadRecipes$, openRecipeById$} from '../recipe'
+import {stubPanelApi, stubPanelFunctions} from '../recipeSession/panelDependencies.test.fixtures'
+import {disposeInstalledSessions, installStore} from '../recipeSession/recipeSession.test.fixtures'
+import {FAILED, SAVED, SAVING} from '../recipeSession/saveCoordinator'
+import {recipesInLeftFolders, recipesThatLeftTheList, watchHiddenRecipeTabs} from './hiddenRecipeTabs'
+import {removeItems$} from './listWrites'
+
+const server = {requests: [], closedTabs: []}
+const request = (kind, ...args) => {
+    const response = new Subject()
+    server.requests.push({kind, args, response})
+    return response
+}
+
+stubPanelFunctions(events, {publishEvent: () => {}})
+stubPanelApi(() => ({
+    folder: {loadAll$: () => request('loadFolders')},
+    recipe: {
+        load$: recipeId => request('loadRecipe', recipeId),
+        loadAll$: () => request('loadRecipes'),
+        removeItems$: items => request('removeItems', items)
     }
-    return {default: {
-        folder: {loadAll$: () => request('loadFolders')},
-        recipe: {
-            load$: recipeId => request('loadRecipe', recipeId),
-            loadAll$: () => request('loadRecipes'),
-            removeItems$: items => request('removeItems', items)
-        }
-    }}
-})
-
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-
-vi.mock('~/widget/tabs/tabActions', () => ({closeTab: (id, statePath) => server.closedTabs.push([statePath, id])}))
-
-const {actionBuilder} = await import('~/action-builder')
-const {initStore, select, state} = await import('~/store')
-const {FAILED, SAVED, SAVING} = await import('../recipeSession/saveCoordinator')
-const {recipeSessionOf, startRecipeSession} = await import('../recipeSession/recipeSession')
-const {hasUnsavedWork, loadFolders$, loadRecipes$, openRecipeById$} = await import('../recipe')
-const {removeItems$} = await import('./listWrites')
-const {recipesInLeftFolders, recipesThatLeftTheList, watchHiddenRecipeTabs} = await import('./hiddenRecipeTabs')
+}))
+stubPanelFunctions(tabActions, {closeTab: (id, statePath) => server.closedTabs.push([statePath, id])})
 
 // The server hides a folder's whole branch, so every folder below a removed one leaves the list with it.
 describe('recipesInLeftFolders', () => {
@@ -264,14 +262,13 @@ beforeEach(() => {
         (state, action) => action.reduce ? action.reduce(state) : state,
         {process: {recipes: [], tabs: [], loadedRecipes: {}, saveStates: {}}}
     )
-    initStore(store)
-    startRecipeSession(store)
+    installStore(store)
     stopWatch = watchHiddenRecipeTabs()
 })
 
 afterEach(() => {
     stopWatch()
-    recipeSessionOf(store).dispose()
+    disposeInstalledSessions()
 })
 
 const storeHolds = lists =>

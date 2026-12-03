@@ -317,7 +317,7 @@ check "a configuration without suites fails" \
     '[[ $status != 0 ]] && grep -q "Cannot find the test suites" "$WORK/out"' "status $status: $(tail -3 "$WORK/out")"
 
 # The build script, as Jenkins runs it, with the suites and services of the real test configuration
-export SKIP_TESTS=false
+unset SKIP_TESTS
 JENKINS=(JENKINS_HOME="$WORK/jenkins" JOB_NAME=Sepal-test JOB_URL=https://jenkins.example/job/Sepal-test/ REGISTRY_API_URL=http://localhost:5000
     DOCKER_REGISTRY_USERNAME=user DOCKER_REGISTRY_PASSWORD=password GIT_COMMIT=0123abc)
 # In a process group of its own, as Jenkins runs a build; $build is its ID
@@ -396,16 +396,17 @@ function on_host { docker run --rm --volume /data:/data "$BASE" sh -c "$1"; }
 
 # R package caches with nested and hidden files, and files beside them
 function seed_data {
-    on_host 'mkdir -p /data/r-proxy/repo/src/contrib /data/r-proxy/repo/.partial /data/r-proxy/site-library/pkg/R \
+    on_host 'set -e
+        mkdir -p /data/r-proxy/repo/cranroot/bin/contrib /data/r-proxy/site-library/pkg/R \
             /data/r-proxy-redis /data/r-proxy-redis-old
-        echo index > /data/r-proxy/repo/src/contrib/PACKAGES; touch /data/r-proxy/repo/.partial/pkg.tar.gz
-        touch /data/r-proxy/site-library/pkg/DESCRIPTION /data/r-proxy/site-library/pkg/R/pkg /data/r-proxy/site-library/.lock
+        echo binary > /data/r-proxy/repo/cranroot/bin/contrib/pkg_1.0.tar.gz
+        echo installed > /data/r-proxy/site-library/pkg/DESCRIPTION; touch /data/r-proxy/site-library/pkg/R/pkg
         echo queue > /data/r-proxy-redis/dump.rdb; touch /data/r-proxy-redis/.hidden
         for kept in /data/kept /data/r-proxy/kept /data/r-proxy-redis-old/kept; do echo kept > "$kept"; done
         chmod 2775 /data/r-proxy/repo; chown 999:999 /data/r-proxy-redis; chmod 750 /data/r-proxy-redis'
 }
 
-function data_files { on_host 'find /data | sort'; }
+function data_files { on_host 'find /data -type f -exec sha256sum {} +' | sort; }
 
 function cache_dirs { on_host 'stat -c "%n %u:%g %a" /data/r-proxy/repo /data/r-proxy/site-library /data/r-proxy-redis'; }
 
@@ -435,8 +436,9 @@ check "a build with wrong arguments changes nothing" \
 
 seed_data
 SEEDED=$(data_files)
+[[ -n $SEEDED ]] || { echo "R cache fixture is empty" >&2; exit 1; }
 status=0; PATH=$WORK/spy:$PATH jenkins_build 1-test || status=$?
-check "a build tests every suite once, then pushes and verifies every image" \
+check "a build tests every suite once by default, then pushes and verifies every image" \
     '[[ -n $SUITES && $status == 0 && $(ran) == "$SUITES" && $(pushed 1-test | wc -l) == "$PUSH_COUNT" ]]' \
     "status $status, ran: $(ran), pushed $(pushed 1-test | wc -l) of $PUSH_COUNT: $(tail -5 "$WORK/out")"
 check "a build records every suite once" '[[ $(recorded "$RECORD") == "$SUITES" ]]' "recorded: $(recorded "$RECORD")"
@@ -480,12 +482,13 @@ check "a failed suite shows the end of its log, after the sections, and where it
         && grep -qx "Full log: https://jenkins.example/job/Sepal-test/ws/build-logs/1/email.tests.log" "$WORK/out" && sections_closed' "$(grep -A3 -B1 "email: tests" "$WORK/out")"
 
 echo changed >> "$WORKSPACE/modules/gateway/content"
-status=0; (unset SKIP_TESTS; jenkins_build 4-test) || status=$?
+status=0; SKIP_TESTS=true jenkins_build 4-test || status=$?
 check "a build reports the images whose sources changed since the previous build" \
     'grep -qx "Changed: gateway" "$WORK/out"' "$(grep -E "^(Identical|Changed)" "$WORK/out")"
-check "a build skips tests by default and pushes every image" \
-    '[[ $status == 0 && -z $(ran) && $(pushed 4-test | wc -l) == "$PUSH_COUNT" ]]' "status $status, ran: $(ran)"
-check "skipping tests by default leaves the record alone" 'cmp -s "$RECORD" "$WORK/record-before"'
+check "a build with SKIP_TESTS=true warns, skips tests and pushes every image" \
+    '[[ $status == 0 && -z $(ran) && $(pushed 4-test | wc -l) == "$PUSH_COUNT" ]] && grep -q "^WARNING: SKIP_TESTS" "$WORK/out"' \
+    "status $status, ran: $(ran)"
+check "skipping tests explicitly leaves the record alone" 'cmp -s "$RECORD" "$WORK/record-before"'
 
 suite email 'exit 0'
 docker run --detach --publish 127.0.0.1:5001:5000 registry:3 > /dev/null
@@ -532,7 +535,6 @@ suite budget 'exit 0'
 cp "$RECORD" "$WORK/record-before"
 # shellcheck disable=SC2034  # read by the conditions check evaluates
 DIRS=$(cache_dirs)
-EMPTIED=$(grep -vE '^/data/(r-proxy/repo|r-proxy/site-library|r-proxy-redis)/' <<< "$SEEDED")
 rm -f "$WORK/builds"
 status=0; PATH=$WORK/spy:$PATH jenkins_build 8-weekly --clean || status=$?
 check "a clean build runs every suite, then pushes every image and records every suite" \
@@ -543,25 +545,16 @@ check "a clean build builds images without cache, on the latest base images but 
 BUILT=$(docker run --rm localhost:5000/openforis/email:8-weekly cat /built)
 check "a clean build tests the layers it pushes" 'grep -qxF "$BUILT" "$LOGS/email.tests.log"' \
     "pushed: $BUILT, tested: $(head -5 "$LOGS/email.tests.log" | xargs)"
-check "a clean build empties the R package caches, also of what r-proxy and Redis save as they stop, and nothing else" \
-    '[[ $(data_files) == "$EMPTIED" && $(cache_dirs) == "$DIRS" ]]' "$(diff <(echo "$EMPTIED") <(data_files)) $(cache_dirs)"
+check "a clean build preserves the R binaries, installed packages and queue" \
+    '[[ -z $(comm -23 <(echo "$SEEDED") <(data_files)) && $(cache_dirs) == "$DIRS" ]]' \
+    "lost or changed: $(comm -23 <(echo "$SEEDED") <(data_files))"
 check "a clean build leaves r-proxy and r-proxy-redis running, ready" \
     '[[ $(docker inspect --format "{{.State.Health.Status}}" r-proxy r-proxy-redis | xargs) == "healthy healthy" ]]'
 
 cp "$RECORD" "$WORK/record-before"
-seed_data
-SEEDED=$(data_files)
-sed -i 's|"${SEPAL_DATA_DIR}/r-proxy/repo:/R"|"${SEPAL_DATA_DIR}:/R"|' "$WORKSPACE/modules/r-proxy/docker-compose.yml"
-status=0; jenkins_build 9-weekly --clean || status=$?
-check "a clean build whose r-proxy mounts more than its caches deletes nothing and pushes nothing" \
-    '[[ $status != 0 && -z $(pushed 9-weekly) && -z $(comm -23 <(echo "$SEEDED") <(data_files)) ]] \
-        && grep -q "^Not emptying the R package caches" "$WORK/out" && cmp -s "$RECORD" "$WORK/record-before"' \
-    "status $status, pushed: $(pushed 9-weekly | xargs), lost: $(comm -23 <(echo "$SEEDED") <(data_files) | xargs)"
-sed -i 's|"${SEPAL_DATA_DIR}:/R"|"${SEPAL_DATA_DIR}/r-proxy/repo:/R"|' "$WORKSPACE/modules/r-proxy/docker-compose.yml"
-
 status=0; FIXTURE_R_PROXY_HEALTH=false jenkins_build 10-weekly --clean || status=$?
 check "a clean build whose r-proxy does not get ready stops and pushes nothing" \
-    '[[ $status != 0 && -z $(pushed 10-weekly) ]] && grep -q "^r-proxy: cache reset FAILED" "$WORK/out" \
+    '[[ $status != 0 && -z $(pushed 10-weekly) ]] && grep -q "^r-proxy: restart FAILED" "$WORK/out" \
         && cmp -s "$RECORD" "$WORK/record-before"' "status $status, pushed: $(pushed 10-weekly | xargs): $(tail -3 "$WORK/out")"
 
 # Cancelled while r-proxy gets ready
@@ -579,9 +572,9 @@ status=0; SKIP_TESTS=true jenkins_build 12-weekly --clean || status=$?
 check "after a cancelled clean build, a clean build that skips tests warns, pushes every image and keeps the record" \
     '[[ $status == 0 && -z $(ran) && $(pushed 12-weekly | wc -l) == "$PUSH_COUNT" ]] && grep -q "^WARNING: SKIP_TESTS" "$WORK/out" \
         && cmp -s "$RECORD" "$WORK/record-before"' "status $status, ran: $(ran): $(tail -3 "$WORK/out")"
-check "after a cancelled clean build, a clean build leaves r-proxy and r-proxy-redis running, ready, with empty caches" \
+check "after a failed and cancelled clean build, both cache services are healthy and the cached data is intact" \
     '[[ $(docker inspect --format "{{.State.Health.Status}}" r-proxy r-proxy-redis | xargs) == "healthy healthy" \
-        && $(data_files) == "$EMPTIED" ]]' "$(diff <(echo "$EMPTIED") <(data_files))"
+        && -z $(comm -23 <(echo "$SEEDED") <(data_files)) ]]' "lost or changed: $(comm -23 <(echo "$SEEDED") <(data_files))"
 
 echo "$pass passed, $fail failed"
 (( fail == 0 ))

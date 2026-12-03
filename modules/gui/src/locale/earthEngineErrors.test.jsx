@@ -8,36 +8,39 @@ import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import {taskStatusDescription} from '~/app/home/body/tasks/taskStatusDescription'
 import {Layer} from '~/app/home/map/layer/layer'
 import {handleError$} from '~/app/home/map/tileProvider/earthEngineError'
+import * as events from '~/eventPublisher'
+import {useEnglishCatalog} from '~/scopedCatalog.test.fixtures'
 import {initStore} from '~/store'
-import {TranslationProvider} from '~/translate'
 import {EventShield} from '~/widget/eventShield'
 import {Notifications} from '~/widget/notifications'
 
-vi.mock('~/eventPublisher', () => ({publishError: () => {}}))
-vi.mock('~/log', () => ({getLogger: () => ({debug: () => {}, info: () => {}, warn: () => {}})}))
+useEnglishCatalog()
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-let root, container, language
+let root, container, language, restoreStore, publishError, warn
 
 beforeEach(async () => {
     language = localStorage.getItem('sepal:language')
     localStorage.setItem('sepal:language', 'en')
     const store = createStore((state = {dimensions: {width: 1024, height: 768}}) => state)
-    initStore(store)
+    restoreStore = initStore(store)
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    publishError = vi.spyOn(events, 'publishError').mockImplementation(() => {})
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
     await act(async () => root.render(<Provider store={store}>
-        <TranslationProvider>
-            <EventShield><Notifications/></EventShield>
-        </TranslationProvider>
+        <EventShield><Notifications/></EventShield>
     </Provider>))
 })
 
 afterEach(async () => {
     await act(async () => root.unmount())
     container.remove()
+    restoreStore()
+    publishError.mockRestore()
+    warn.mockRestore()
     if (language === null) localStorage.removeItem('sepal:language')
     else localStorage.setItem('sepal:language', language)
 })

@@ -7,9 +7,8 @@ import {groupedBandOptions, toDataSetIds} from '~/sources'
 import {selectFrom} from '~/stateUtils'
 
 import {withRecipe} from '../../../../recipeContext'
-import {withSourceRuntime} from '../../../../sourceRuntime/sourceRuntimeContext'
+import {withRecipeReads} from '../../../../sourceRuntime/sourceRuntimeContext'
 import {selectedClassificationOfState} from '../../../collections/selectedClassification'
-import {retrievedRecordOf} from '../../../retrieve/retrieveOutput'
 import {MosaicRetrievePanel} from '../../../retrieve/retrievePanel'
 import {submitRetrieveTask} from '../../ccdcRecipe'
 import {ccdcMeasureSelection} from '../../retrieveSelection'
@@ -22,8 +21,10 @@ const mapRecipeToProps = recipe =>
     })
 
 // The Classification its Sources select, as the session holds it or as the output read of what is retrieved resolved it.
-const mapStateToProps = (state, {recipeId, sourceRuntime}) =>
-    selectedClassificationOfState(state, selectFrom(state, ['process.loadedRecipes', recipeId]), retrievedRecordOf(state, recipeId, sourceRuntime))
+const mapStateToProps = (state, {recipeId, sourceRuntime, recipeRetrieve}) =>
+    selectedClassificationOfState(
+        state, selectFrom(state, ['process.loadedRecipes', recipeId]), recipeRetrieve.retrievedRecordOf(state, recipeId, sourceRuntime)
+    )
 
 // Retrieve exports the recipe's image output, which the panel holds the export to, as it stands at submission
 // (retrieveOutput.js): the Classification its Sources select trainable among it, whatever measures are selected
@@ -57,7 +58,7 @@ class _Retrieve extends React.Component {
 export const Retrieve = compose(
     _Retrieve,
     connect(mapStateToProps),
-    withSourceRuntime(),
+    withRecipeReads(),
     withRecipe(mapRecipeToProps)
 )
 

@@ -2,38 +2,40 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+
+import {initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {ActivationContext} from '~/widget/activation/activationContext'
+import {activateIn} from '~/widget/activation/activator'
+import {EventShield} from '~/widget/eventShield'
+import * as legendView from '~/widget/legend/legend'
+import {PortalContainer, PortalContext} from '~/widget/portal'
+
+import {ImageConstraints} from './imageConstraints'
+
+stubMessages((key, values) => values ? `${key} ${JSON.stringify(values)}` : key)
 
 // A saved constraint whose image is switched in the real constraint panel and form: the band or property the new image
 // offers alone is taken, a categorical band is compared by class and a continuous one by value, several choices are left
-// to be made, and a cancelled switch is not applied. The panel is always active; its closing is observed.
-
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
-// The class legend, which reads its recipe, is not rendered: the classes chosen are the saved ones.
-vi.mock('~/widget/legend/legend', () => ({Legend: () => null}))
-const deactivate = vi.hoisted(() => ({calls: 0}))
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: () => Component => props => (
-        <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => deactivate.calls++}}/>
-    )
-}))
-
-const {initStore} = await import('~/store')
-const {ActivationContext} = await import('~/widget/activation/activationContext')
-const {ImageConstraints} = await import('./imageConstraints')
-const {EventShield} = await import('~/widget/eventShield')
-const {PortalContainer, PortalContext} = await import('~/widget/portal')
+// to be made, and a cancelled switch is not applied. The panel is activated through the activation store; its closing is observed.
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-let root, container, applied
+let root, container, applied, restoreStore, legend
+
+// The class legend, which reads its recipe, is not rendered: the classes chosen are the saved ones.
+beforeEach(() => {
+    legend = vi.spyOn(legendView, 'Legend').mockImplementation(() => null)
+})
 
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
-    deactivate.calls = 0
+    restoreStore?.()
+    restoreStore = null
+    legend.mockRestore()
 })
 
 describe('a band constraint switched to another image', () => {
@@ -71,7 +73,7 @@ describe('a band constraint switched to another image', () => {
         await press('button.cancel')
 
         expect(applied()).toBeUndefined()
-        expect(deactivate.calls).toBe(1)
+        expect(button('button.cancel')).toBeUndefined()
     })
 })
 
@@ -108,7 +110,7 @@ const open = async ({images, constraint, applyOn}) => {
     const changes = []
     applied = () => changes.at(-1)?.constraints[0]
     const store = createStore((state = {dimensions: {width: 1024, height: 768}}, action) => action.reduce ? action.reduce(state) : state)
-    initStore(store)
+    restoreStore = initStore(store)
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -132,6 +134,8 @@ const open = async ({images, constraint, applyOn}) => {
             </ActivationContext>
         </Provider>
     ))
+    await settled()
+    await act(async () => activateIn(['activation', 'contexts', 'root'], 'constraints'))
     await settled()
     await click(constraintRow())
 }

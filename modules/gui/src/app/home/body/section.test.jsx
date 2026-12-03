@@ -13,7 +13,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 describe('application section navigation', () => {
     it('makes the outgoing section inert immediately and retains its draft for return', async () => {
-        initStore(createStore(() => ({dimensions: {width: 1280, height: 800}})))
+        const restoreStore = initStore(createStore(() => ({dimensions: {width: 1280, height: 800}})))
         const container = document.createElement('div')
         document.body.appendChild(container)
         const root = createRoot(container)
@@ -40,6 +40,7 @@ describe('application section navigation', () => {
         } finally {
             await act(async () => root.unmount())
             container.remove()
+            restoreStore()
         }
     })
 })

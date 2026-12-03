@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import {randomBytes} from 'node:crypto'
+import {cp, mkdtemp, readdir, rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {after, afterEach, before, describe, test} from 'node:test'
 
-import {createConnection, initDb, isUniqueViolation} from '#sepal/db/postgres'
+import {createConnection, initDb, isUniqueViolation, migrateDb} from '#sepal/db/postgres'
 import {configureNoLogging} from '#sepal/log'
 import {dirName} from '#sepal/path'
 
@@ -29,12 +31,23 @@ describe('user database migrations', () => {
         assert.ok(new Set(['sepal_user', 'ssh_key']).isSubsetOf(new Set(tables)))
     })
 
-    test('creates the tables empty', async () => {
+    test('seeds the system administrators, active and without credentials, from identity 10000', async () => {
         const dbName = await reserveDatabase()
 
         await initDb(dbName, SCHEMA_PATH)
 
-        const {rows} = await query(dbName, 'SELECT username FROM sepal_user')
+        assert.deepEqual(await seededUsers(dbName), [
+            {id: 10000, username: 'sepaladmin', admin: true, system_user: true, status: 'ACTIVE', password_hash: null},
+            {id: 10001, username: 'admin', admin: true, system_user: false, status: 'ACTIVE', password_hash: null}
+        ])
+    })
+
+    test('creates no ssh keys', async () => {
+        const dbName = await reserveDatabase()
+
+        await initDb(dbName, SCHEMA_PATH)
+
+        const {rows} = await query(dbName, 'SELECT id FROM ssh_key')
         assert.deepEqual(rows, [])
     })
 
@@ -89,14 +102,40 @@ describe('user database migrations', () => {
         assert.deepEqual(rows, [{email: stored.email}])
     })
 
-    test('starts identities from one and starts every row at revision 1', async () => {
+    test('numbers a new user after the administrators and starts every row at revision 1', async () => {
         const dbName = await reserveDatabase()
         await initDb(dbName, SCHEMA_PATH)
 
         const stored = await insertUser(dbName, aUser())
 
         const {rows} = await query(dbName, 'SELECT id, revision FROM sepal_user WHERE username = $1', [stored.username])
-        assert.deepEqual(rows, [{id: 1, revision: 1}])
+        assert.deepEqual(rows, [{id: 10002, revision: 1}])
+    })
+
+    describe('002.do.system-users.sql', () => {
+        test('leaves imported administrators as they are', async () => {
+            const dbName = await aDatabaseAtSchemaVersion(1)
+            await insertImportedUser(dbName, {id: 1, username: 'sepalAdmin', uid: 10000, passwordHash: '{SCRYPT}imported'})
+            await insertImportedUser(dbName, {id: 2, username: 'admin', uid: 10001, passwordHash: '{SCRYPT}imported'})
+            const before = await seededUsers(dbName)
+
+            await migrateDb(dbName, SCHEMA_PATH)
+
+            assert.deepEqual(await seededUsers(dbName), before)
+        })
+
+        test('keeps numbering an imported database after its identities', async () => {
+            const dbName = await aDatabaseAtSchemaVersion(1)
+            await insertImportedUser(dbName, {id: 1, username: 'sepalAdmin', uid: 10000})
+            await insertImportedUser(dbName, {id: 2, username: 'admin', uid: 10001})
+            await query(dbName, 'SELECT setval(pg_get_serial_sequence(\'sepal_user\', \'id\'), 20000, false)')
+
+            await migrateDb(dbName, SCHEMA_PATH)
+            const stored = await insertUser(dbName, aUser())
+
+            const {rows} = await query(dbName, 'SELECT id FROM sepal_user WHERE username = $1', [stored.username])
+            assert.deepEqual(rows, [{id: 20000}])
+        })
     })
 
     // Deliberately not IF NOT EXISTS: a name collision must fail rather than take over a database
@@ -105,6 +144,23 @@ describe('user database migrations', () => {
         const dbName = `user_migrations_test_${randomBytes(6).toString('hex')}`
         await admin.query(`CREATE DATABASE ${admin.escapeIdentifier(dbName)} OWNER ${admin.escapeIdentifier(process.env.POSTGRES_USER)}`)
         reserved.push(dbName)
+        return dbName
+    }
+
+    // Copies the real migrations unchanged, so the full stream validates them before applying the rest.
+    const aDatabaseAtSchemaVersion = async version => {
+        const dbName = await reserveDatabase()
+        const earlierVersions = await mkdtemp(join(tmpdir(), 'user-schema-'))
+        try {
+            const files = (await readdir(SCHEMA_PATH))
+                .filter(name => /^\d{3}\.do\..*\.sql$/.test(name) && Number(name.slice(0, 3)) <= version)
+            for (const file of files) {
+                await cp(join(SCHEMA_PATH, file), join(earlierVersions, file))
+            }
+            await initDb(dbName, earlierVersions)
+        } finally {
+            await rm(earlierVersions, {recursive: true, force: true})
+        }
         return dbName
     }
 
@@ -131,6 +187,23 @@ describe('user database migrations', () => {
             [user.username, user.name, user.email]
         )
         return user
+    }
+
+    const insertImportedUser = (dbName, {id, username, uid, passwordHash = null}) =>
+        query(
+            dbName,
+            `INSERT INTO sepal_user (id, username, admin, "system_user", status, uid, gid, password_hash)
+             VALUES ($1, $2, true, false, 'ACTIVE', $3, $3, $4)`,
+            [id, username, uid, passwordHash]
+        )
+
+    const seededUsers = async dbName => {
+        const {rows} = await query(
+            dbName,
+            `SELECT id, username::text, admin, "system_user", status, password_hash FROM sepal_user
+             WHERE username IN ('sepaladmin', 'admin') ORDER BY id`
+        )
+        return rows
     }
 
     const insertSshKey = (dbName, username) =>

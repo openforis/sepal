@@ -5,8 +5,6 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {FloatingButton} from './floatingButton'
 import {DEFAULT_PORTAL_CONTAINER_ID, PortalContainer, PortalContext} from './portal'
 
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
-
 const CONTEXT_PORTAL_CONTAINER_ID = 'sectionPortalContainer'
 
 describe('FloatingButton', () => {

@@ -13,6 +13,7 @@ import {initializeLayers} from '../map/recipeImageLayerSource'
 import {getDefaultModel} from './bandMathRecipe'
 import {bandMathRequirements} from './bandMathRequirements'
 import {bandMathDerivations} from './derivations'
+import {bandMathInputReferences} from './inputReferences'
 import {BandMathToolbar} from './panels/bandMathToolbar'
 import {getPreSetVisualizations} from './visualizations'
 
@@ -63,6 +64,7 @@ export default () => ({
     // A band an input includes is refused where it is included: at the input itself.
     sourceRequirements: [...bandMathRequirements, ...inputImageryRequirements(({path}) => path[3])],
     derivedResults: bandMathDerivations,
+    inputReferences: bandMathInputReferences,
     getDateRange(_recipe) {
         return null
     },

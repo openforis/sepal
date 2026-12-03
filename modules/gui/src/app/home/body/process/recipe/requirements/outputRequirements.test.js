@@ -1,459 +1,297 @@
-import {describe, expect, it, vi} from 'vitest'
+import {NEVER, Subject} from 'rxjs'
+import {afterEach, describe, expect, it} from 'vitest'
 
-// A requirement a recipe's output read judges (sourceRequirements.js), through the real registrations of the types
-// declaring one and the shared declarations refusing their output: one refusal marks the item and the section it is
-// about, holds Retrieve and withdraws previews, wherever the recipe is shown - and once repaired, none of them does.
-// What the output read has not established marks and holds nothing of its own. A Classification whose classifier is
-// trained is refused, too, while it holds no training data, and that is said of its Training data section. The output
-// of each recipe here is described from the session alone: its input is an optical mosaic, described from its
-// configuration.
+import {SUPPORTED, unsupported} from '#sepal/recipe/requirement/verdict'
+import {inputImageryRequirement} from '#sepal/recipe/source/inputImagery'
 
-vi.mock('~/translate', () => ({msg: (key, values) => {
-    const name = Array.isArray(key) ? key.join('.') : key
-    return values ? `${name} ${JSON.stringify(values)}` : name
-}}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-// How often the session's output is resolved, counted.
-const resolutions = vi.hoisted(() => ({count: 0}))
-vi.mock('#sepal/recipe/output/readImageOutput', async importOriginal => {
-    const original = await importOriginal()
-    return {...original, readImageOutput: (...args) => {
-        resolutions.count++
-        return original.readImageOutput(...args)
-    }}
-})
+import {inputImageryRequirements as plainInputs, MISSING_INPUT_IMAGERY} from '../../panels/inputImagery/inputImageryRequirements'
+import {inputImageryRequirements as derivedInputs} from '../../panels/inputImageryWithDerived/inputImageryRequirements'
+import {OutputRegistry} from '../../sourceRuntime/outputRegistry'
+import {bandMathRequirements} from '../bandMath/bandMathRequirements'
+import {classificationTrainingDataRequirements, regressionTrainingDataRequirements} from '../classification/trainingDataRequirements'
+import {classificationReferenceFeedback, collectionClassifierRequirements} from '../collections/collectionClassifierRequirements'
+import {compatibleBasis, IMAGE_OUTPUT, outputLoading} from '../outputs/recipeOutput'
+import {remappingInputRequirements, remappingRequirements} from '../remapping/remappingRequirements'
+import {readRetrieveOutput} from '../retrieve/retrieveOutput'
+import {retrieveAvailability} from './operationAvailability'
+import {readLocalRequirements, readOutputRequirements, readOutputRequirementsOfState, readSourceRequirements, requestGate, requestGateOf} from './sourceRequirements'
 
-const {addRecipeType, getRecipeType} = await import('../../recipeTypeRegistry')
-const {default: classification} = await import('../classification/classification')
-const {default: regression} = await import('../regression/regression')
-const {default: unsupervisedClassification} = await import('../unsupervisedClassification/unsupervisedClassification')
-const {default: stack} = await import('../stack/stack')
-const {default: bandMath} = await import('../bandMath/bandMath')
-const {default: remapping} = await import('../remapping/remapping')
-const {default: timeSeries} = await import('../timeSeries/timeSeries')
-const {inputImageryRequirements} = await import('../../panels/inputImageryWithDerived/inputImageryRequirements')
-const {retrieveAvailability} = await import('./operationAvailability')
-const {readRetrieveOutput} = await import('../retrieve/retrieveOutput')
-const {OutputRegistry} = await import('../../sourceRuntime/outputRegistry')
-const {compatibleBasis, outputLoading} = await import('../outputs/recipeOutput')
-const {NEVER, Subject} = await import('rxjs')
-const {heldSourceStatusOfState, itemStatusesOf, itemStatusesOfState, sectionProblemsOfState, sourceProblemsOfState} = await import('./selectedSourceStatus')
-const {readLocalRequirements, readOutputRequirements, readOutputRequirementsOfState, requestGate, requestGateOf} = await import('./sourceRequirements')
-const {SUPPORTED, unsupported} = await import('#sepal/recipe/requirement/verdict')
-const {IMAGE_OUTPUT} = await import('../outputs/recipeOutput')
-const {inputImageryRequirement} = await import('#sepal/recipe/source/inputImagery')
-const {MISSING_INPUT_IMAGERY} = await import('../../panels/inputImagery/inputImageryRequirements')
+// These metadata entries select the real rules exercised here. Production registration is checked separately.
+const types = {
+    CLASSIFICATION: {sourceRequirements: [...derivedInputs, ...classificationTrainingDataRequirements]},
+    REGRESSION: {sourceRequirements: [...derivedInputs, ...regressionTrainingDataRequirements]},
+    UNSUPERVISED_CLASSIFICATION: {sourceRequirements: derivedInputs},
+    STACK: {sourceRequirements: plainInputs(({path}) => path[3])},
+    BAND_MATH: {sourceRequirements: [...bandMathRequirements, ...plainInputs(({path}) => path[3])]},
+    REMAPPING: {sourceRequirements: [...remappingInputRequirements, ...remappingRequirements]},
+    TIME_SERIES: {sourceRequirements: [
+        ...collectionClassifierRequirements({id: 'sources', label: 'process.timeSeries.panel.sources.button'}),
+        classificationReferenceFeedback({id: 'sources', label: 'process.timeSeries.panel.sources.button'})
+    ]}
+}
+const recipeTypeOf = type => types[type]
+const runtimes = []
+afterEach(() => runtimes.splice(0).forEach(runtime => runtime.close()))
 
-addRecipeType(classification())
-addRecipeType(regression())
-addRecipeType(unsupervisedClassification())
-addRecipeType(stack())
-addRecipeType(bandMath())
-addRecipeType(remapping())
-addRecipeType(timeSeries())
-
-describe('the requirement on input band sets', () => {
-    it.each(['CLASSIFICATION', 'REGRESSION', 'UNSUPERVISED_CLASSIFICATION'])('is registered by %s', type => {
-        expect(getRecipeType(type).sourceRequirements).toEqual(expect.arrayContaining(inputImageryRequirements))
-    })
-})
-
-describe('shared recipe-input feedback', () => {
+describe('confirmed refusal attribution through recipe references', () => {
     it.each(['STACK', 'BAND_MATH', 'REMAPPING', 'CLASSIFICATION', 'REGRESSION', 'UNSUPERVISED_CLASSIFICATION'])(
-        'locates the affected reference for %s using its declared input edge', type => {
+        'locates the affected reference of %s using its declared input edge', type => {
             const recipe = {id: 'dependent', type, model: {inputImagery: {images: [
                 {imageId: 'healthy-row', type: 'RECIPE_REF', id: 'healthy'},
                 {imageId: 'broken-row', type: 'RECIPE_REF', id: 'broken'}
             ]}}}
-            const output = {status: 'READY', diagnostics: [], readiness: {status: 'NOT_READY', findings: [
-                {code: 'INVALID_CALCULATION', recipePath: ['dependent', 'broken'], path: ['model', 'calculations', 'calculations', 0]}
-            ]}}
-            const reads = readOutputRequirements({recipe, output, recipeNames: {broken: 'Broken calculation'}})
-            expect(itemStatusesOf(reads, 'inputImagery')).toEqual({
-                'broken-row': expect.objectContaining({message: 'process.source.status.recipeNeedsAttention {"recipe":"Broken calculation"}'})
-            })
+            const output = refusing({code: 'INVALID_CALCULATION', recipePath: ['dependent', 'broken'], path: INPUT_IMAGES})
+
+            const reads = readOutputRequirements({recipeTypeOf, recipe, output, recipeNames: NAMES})
+
+            expect(at(reads, 'broken-row').item.referenceFeedback).toMatchObject({reference: {id: 'broken'}, causes: [{id: 'broken'}]})
+            expect(reads.filter(read => read.item?.id === 'healthy-row')).toEqual([])
             expect(requestGateOf(reads, IMAGE_OUTPUT)).toMatchObject({read: {outputState: true, refusedBy: 'broken'}})
         }
     )
-})
 
-// A Classification of several input images is valid by itself, but its classifier cannot be applied to a collection's
-// images (MULTIPLE_CLASSIFIER_INPUTS, found only for CLASSIFIER): the recipe asking that of it is what to repair.
-describe('a reference valid by itself but unsuitable for what the recipe reading it asks of it', () => {
-    it('is explained at the selection asking it, as that recipe\'s requirement, naming no recipe further up to review', () => {
-        const series = {id: 'series', type: 'TIME_SERIES', model: {sources: {classification: 'classification'}}}
-        const output = refusing({code: MULTIPLE_CLASSIFIER_INPUTS, recipePath: ['series', 'classification'], path: INPUT_IMAGES, count: 2})
+    it('attributes a restricted classifier to the selection asking for it, without blaming its own configuration', () => {
+        const recipe = {id: 'series', type: 'TIME_SERIES', model: {sources: {classification: 'classification'}}}
+        const finding = {code: MULTIPLE_CLASSIFIER_INPUTS, recipePath: ['series', 'classification'], path: INPUT_IMAGES, count: 2}
 
-        const reads = readOutputRequirements({recipe: series, output, recipeNames: NAMES})
+        const reads = readOutputRequirements({recipeTypeOf, recipe, output: refusing(finding), recipeNames: NAMES})
 
-        expect(itemStatusesOf(reads, 'sources')).toEqual({
-            'sources.classification': expect.objectContaining({
-                message: 'process.source.status.multipleClassifierInputs {"recipe":"Classification","count":2}'
-            })
+        expect(at(reads, 'sources.classification').item.referenceFeedback).toMatchObject({
+            reference: {id: 'classification', name: 'Classification'}, causes: [],
+            unsuitable: [{finding, consumer: {id: 'series'}, recipe: {id: 'classification'}}]
         })
         expect(requestGateOf(reads, IMAGE_OUTPUT).read.refusedBy).toBeUndefined()
     })
 
     it.each([
-        ['reads it', ['dependent', 'series', 'classification']],
-        ['reads a recipe reading it', ['dependent', 'over', 'series', 'classification']]
-    ])('is explained at an input that %s as the requirement of the recipe asking it, which is the one to review', (_case, recipePath) => {
+        ['directly', ['dependent', 'series', 'classification']],
+        ['through another recipe', ['dependent', 'over', 'series', 'classification']]
+    ])('attributes a restricted upstream use %s to the recipe asking for it', (_case, recipePath) => {
         const recipe = stackOver(recipePath[1])
-        const output = refusing({code: MULTIPLE_CLASSIFIER_INPUTS, recipePath, path: INPUT_IMAGES, count: 2})
+        const finding = {code: MULTIPLE_CLASSIFIER_INPUTS, recipePath, path: INPUT_IMAGES, count: 2}
 
-        const reads = readOutputRequirements({recipe, output, recipeNames: NAMES})
+        const reads = readOutputRequirements({recipeTypeOf, recipe, output: refusing(finding), recipeNames: NAMES})
 
-        expect(itemStatusesOf(reads, 'inputImagery')).toEqual({
-            row: expect.objectContaining({
-                message: 'process.source.status.multipleClassifierInputsUpstream {"consumer":"Series","recipe":"Classification","count":2}'
-            })
+        expect(at(reads, 'row').item.referenceFeedback).toMatchObject({
+            causes: [], unsuitable: [{finding, consumer: {id: 'series'}, recipe: {id: 'classification'}}]
         })
         expect(requestGateOf(reads, IMAGE_OUTPUT)).toMatchObject({read: {refusedBy: 'series'}})
     })
 
-    it('is explained, with its repair, in the editor of a data set reusing a recipe over it', () => {
+    it('locates a restricted use at the training data set that reuses its consumer', () => {
         const recipe = reusing('provider')
-        const output = refusing({code: MULTIPLE_CLASSIFIER_INPUTS, recipePath: ['dependent', 'provider', 'series', 'classification'], path: INPUT_IMAGES, count: 2})
+        const finding = {code: MULTIPLE_CLASSIFIER_INPUTS, recipePath: ['dependent', 'provider', 'series', 'classification'], path: INPUT_IMAGES, count: 2}
 
-        const reads = readOutputRequirements({recipe, output, recipeNames: NAMES})
-        const {declaration, ownVerdict: {diagnostic: {item}}} = reads.find(read => read.item?.id === 'reused')
+        const reads = readOutputRequirements({recipeTypeOf, recipe, output: refusing(finding), recipeNames: NAMES})
+        const read = reads.find(read => read.item?.id === 'reused')
 
-        expect(declaration.editor.message(declaration.requirement.describe({item}))).toBe(
-            'process.source.status.multipleClassifierInputsUpstream {"consumer":"Series","recipe":"Classification","count":2}'
-        )
+        expect(read).toMatchObject({declaration: {section: {id: 'trainingData'}}, item: {path: ['model', 'trainingData', 'dataSets', 0]}})
+        expect(read.ownVerdict.diagnostic.item.referenceFeedback).toMatchObject({
+            reference: {id: 'provider'}, causes: [],
+            unsuitable: [{finding, consumer: {id: 'series'}, recipe: {id: 'classification'}}]
+        })
     })
 
-    it('is explained beside what else the recipe it is read through needs, each said once', () => {
+    it('deduplicates a restricted use while retaining a separate confirmed cause', () => {
         const recipe = stackOver('series')
         const unsuitable = {code: MULTIPLE_CLASSIFIER_INPUTS, recipePath: ['dependent', 'series', 'classification'], path: INPUT_IMAGES, count: 2}
         const output = {status: 'READY', diagnostics: [], readiness: {status: 'NOT_READY', findings: [
-            unsuitable,
-            unsuitable,
-            {code: 'INVALID_CALCULATION', recipePath: ['dependent', 'series', 'over'], path: INPUT_IMAGES}
+            unsuitable, unsuitable, {code: 'INVALID_CALCULATION', recipePath: ['dependent', 'series', 'over'], path: INPUT_IMAGES}
         ]}}
 
-        const reads = readOutputRequirements({recipe, output, recipeNames: NAMES})
+        const reads = readOutputRequirements({recipeTypeOf, recipe, output, recipeNames: NAMES})
 
-        expect(itemStatusesOf(reads, 'inputImagery')).toEqual({
-            row: expect.objectContaining({message: [
-                'process.source.status.multipleClassifierInputsUpstream {"consumer":"Series","recipe":"Classification","count":2}',
-                'process.source.status.recipeBlockedBy {"recipe":"Series","origins":"Over"}'
-            ].join(' ')})
+        expect(at(reads, 'row').item.referenceFeedback).toMatchObject({
+            unsuitable: [{finding: unsuitable}], causes: [{id: 'over', name: 'Over'}]
         })
     })
 
-    it('leaves a recipe further up that is unsound by itself the one to review', () => {
+    it('keeps the unsound upstream recipe as the one to repair', () => {
         const recipe = stackOver('series')
         const output = refusing({code: 'INVALID_CALCULATION', recipePath: ['dependent', 'series', 'classification'], path: INPUT_IMAGES})
 
-        const reads = readOutputRequirements({recipe, output, recipeNames: NAMES})
+        const reads = readOutputRequirements({recipeTypeOf, recipe, output, recipeNames: NAMES})
 
-        expect(itemStatusesOf(reads, 'inputImagery')).toEqual({
-            row: expect.objectContaining({message: 'process.source.status.recipeBlockedBy {"recipe":"Series","origins":"Classification"}'})
-        })
+        expect(at(reads, 'row').item.referenceFeedback.causes).toEqual([{id: 'classification', name: 'Classification'}])
         expect(requestGateOf(reads, IMAGE_OUTPUT)).toMatchObject({read: {refusedBy: 'classification'}})
     })
-})
 
-// A recipe asked for an operation its type does not provide (UNDECLARED_OPERATION) is valid by itself: its image runs.
-describe('a reference asked for what its type does not provide', () => {
-    it('is explained at the data set reusing it, and in its editor, as what that data set needs, naming no recipe to fix', () => {
-        const recipe = reusing('mosaic')
-        const output = refusing({code: 'UNDECLARED_OPERATION', operation: 'TRAINING_DATA', path: [], recipePath: ['dependent', 'mosaic']})
+    it.each([
+        ['TRAINING_DATA', 'UNDECLARED_OPERATION', reusing('mosaic'), ['dependent', 'mosaic'], 'reused', undefined],
+        ['IMAGE_OUTPUT', 'NON_IMAGE_OUTPUT', stackOver('design'), ['dependent', 'design'], 'row', undefined],
+        ['CLASSIFIER', 'UNDECLARED_OPERATION', stackOver('series'), ['dependent', 'series', 'mosaic'], 'row', 'series'],
+        ['TRAINING_DATA', 'UNKNOWN_REASON', reusing('mosaic'), ['dependent', 'mosaic'], 'reused', undefined],
+        ['CLASSIFIER', 'UNKNOWN_REASON', stackOver('series'), ['dependent', 'series', 'classification'], 'row', 'series']
+    ])('keeps %s/%s a refused use rather than an intrinsic defect', (operation, code, recipe, recipePath, item, refusedBy) => {
+        const finding = {operation, code, path: [], recipePath}
 
-        const reads = readOutputRequirements({recipe, output, recipeNames: NAMES})
-        const {declaration, ownVerdict: {diagnostic: {item}}} = reads.find(read => read.item?.id === 'reused')
+        const reads = readOutputRequirements({recipeTypeOf, recipe, output: refusing(finding), recipeNames: NAMES})
 
-        const said = 'process.source.status.providesNoTrainingData {"recipe":"Working mosaic"}'
-        expect(itemStatusesOf(reads, 'trainingData')).toEqual({reused: expect.objectContaining({message: said})})
-        expect(declaration.editor.message(declaration.requirement.describe({item}))).toBe(said)
-        expect(requestGateOf(reads, IMAGE_OUTPUT).read.refusedBy).toBeUndefined()
-    })
-
-    it('is explained at an input selecting a recipe that makes no image, as what that input needs', () => {
-        const output = refusing({code: 'NON_IMAGE_OUTPUT', path: [], recipePath: ['dependent', 'design']})
-
-        const reads = readOutputRequirements({recipe: stackOver('design'), output, recipeNames: NAMES})
-
-        expect(itemStatusesOf(reads, 'inputImagery')).toEqual({
-            row: expect.objectContaining({message: 'process.source.status.providesNoImage {"recipe":"Design"}'})
-        })
-        expect(requestGateOf(reads, IMAGE_OUTPUT).read.refusedBy).toBeUndefined()
-    })
-
-    it('is explained at an input reading the recipe asking it, which is the one to review', () => {
-        const recipe = stackOver('series')
-        const output = refusing({code: 'UNDECLARED_OPERATION', operation: 'CLASSIFIER', path: [], recipePath: ['dependent', 'series', 'mosaic']})
-
-        const reads = readOutputRequirements({recipe, output, recipeNames: NAMES})
-
-        expect(itemStatusesOf(reads, 'inputImagery')).toEqual({
-            row: expect.objectContaining({message: 'process.source.status.providesNoClassifierUpstream {"consumer":"Series","recipe":"Working mosaic"}'})
-        })
-        expect(requestGateOf(reads, IMAGE_OUTPUT)).toMatchObject({read: {refusedBy: 'series'}})
+        expect(at(reads, item).item.referenceFeedback).toMatchObject({causes: [], unsuitable: [{finding}]})
+        expect(requestGateOf(reads, IMAGE_OUTPUT).read.refusedBy).toBe(refusedBy)
     })
 })
 
-// A finding refusing only the use asked (it names the `operation`), for a reason feedback has no explanation of, is said
-// without blaming either recipe.
-describe('a reference refused for that use alone, for a reason feedback does not know', () => {
-    it('is said to be unusable here, not to need attention, where it is selected', () => {
-        const recipe = reusing('mosaic')
-        const output = refusing({code: 'UNKNOWN_REASON', operation: 'TRAINING_DATA', path: [], recipePath: ['dependent', 'mosaic']})
+describe('requirements read against the session output', () => {
+    it.each([
+        ['a missing band', [image('image-1', MOSAIC, ['red', 'elevation']), image('image-2', MOSAIC, ['nir'])], {'image-1': ['MISSING_INPUT_BAND']}],
+        ['an incomplete combination', [image('image-1', MOSAIC, ['red'], [ratio('nir')])], {'image-1': ['INSUFFICIENT_INPUT_BANDS']}],
+        ['both', [image('image-1', MOSAIC, ['red'], [ratio('nir')]), image('image-2', MOSAIC, ['elevation'])],
+            {'image-1': ['INSUFFICIENT_INPUT_BANDS'], 'image-2': ['MISSING_INPUT_BAND']}]
+    ])('locates %s and holds Retrieve and previews at Input imagery', (_case, images, expected) => {
+        const state = sessionWith(modelOf(images))
 
-        const reads = readOutputRequirements({recipe, output, recipeNames: NAMES})
-        const {declaration, ownVerdict: {diagnostic: {item}}} = reads.find(read => read.item?.id === 'reused')
+        const reads = readSourceRequirements(optionsOf(state))
 
-        const said = 'process.source.status.recipeUnusable {"recipe":"Working mosaic"}'
-        expect(itemStatusesOf(reads, 'trainingData')).toEqual({reused: expect.objectContaining({message: said})})
-        expect(declaration.editor.message(declaration.requirement.describe({item}))).toBe(said)
-        expect(requestGateOf(reads, IMAGE_OUTPUT).read.refusedBy).toBeUndefined()
+        expect(itemCodes(reads)).toEqual(expected)
+        expect(retrieveAvailability(optionsOf(state))).toMatchObject({available: false, gate: {code: 'CONFIGURATION_UNMET', section: SECTION}})
+        expect(requestGate({...optionsOf(state), operation: IMAGE_OUTPUT})).toMatchObject({withdraw: true, code: 'CONFIGURATION_UNMET', section: SECTION})
+        expect(readRetrieveOutput(optionsOf(state)).output.diagnostics).toEqual([{code: 'CONFIGURATION_UNMET', section: SECTION}])
     })
 
-    it('names the recipe further up that cannot use it, as the one to review', () => {
-        const output = refusing({code: 'UNKNOWN_REASON', operation: 'CLASSIFIER', path: [], recipePath: ['dependent', 'series', 'classification']})
-
-        const reads = readOutputRequirements({recipe: stackOver('series'), output, recipeNames: NAMES})
-
-        expect(itemStatusesOf(reads, 'inputImagery')).toEqual({
-            row: expect.objectContaining({message: 'process.source.status.recipeUnusableUpstream {"consumer":"Series","recipe":"Classification"}'})
-        })
-        expect(requestGateOf(reads, IMAGE_OUTPUT)).toMatchObject({read: {refusedBy: 'series'}})
-    })
-})
-
-describe('a recipe whose output read refuses an input\'s band set', () => {
-    it('is marked on that input and its section, and Retrieve and its previews are held, saying which section', () => {
-        const state = sessionWith(modelOf([image('image-1', MOSAIC, ['red', 'elevation']), image('image-2', MOSAIC, ['nir'])]))
-
-        expect(itemProblems(state)).toEqual({'image-1': MISSING})
-        expect(sourceProblems(state).inputImagery).toBe(UNAVAILABLE_SUMMARY)
-        expect(retrieve(state)).toMatchObject({available: false, gate: {code: 'CONFIGURATION_UNMET', section: SECTION}})
-        expect(previewGate(state)).toMatchObject({withdraw: true, code: 'CONFIGURATION_UNMET', section: SECTION})
-        expect(heldSourceStatusOfState(state, recipeOf(state), previewGate(state))).toMatchObject({section: SECTION})
-        expect(retrieveRead(state).output.diagnostics).toEqual([{code: 'CONFIGURATION_UNMET', section: SECTION}])
-    })
-
-    it('is said to need another band where a band combination is all that is wrong, and is marked so', () => {
-        const state = sessionWith(modelOf([image('image-1', MOSAIC, ['red'], [ratio('nir')])]))
-
-        expect(itemProblems(state)).toEqual({'image-1': INCOMPLETE})
-        expect(sourceProblems(state).inputImagery).toBe(INCOMPLETE)
-        expect(retrieve(state).available).toBe(false)
-    })
-
-    it('is said to have unavailable bands where one is, beside an incomplete band combination', () => {
-        const state = sessionWith(modelOf([image('image-1', MOSAIC, ['red'], [ratio('nir')]), image('image-2', MOSAIC, ['elevation'])]))
-
-        expect(itemProblems(state)).toEqual({'image-1': INCOMPLETE, 'image-2': MISSING})
-        expect(sourceProblems(state).inputImagery).toBe(UNAVAILABLE_SUMMARY)
-    })
-
-    it('is held by a refusal established beside an input not yet described', () => {
-        const state = sessionWith(modelOf([image('image-1', MOSAIC, ['elevation']), image('image-2', ASSET, ['red'])]))
-
-        expect(itemProblems(state)).toEqual({'image-1': MISSING})
-        expect(retrieve(state).available).toBe(false)
-        expect(previewGate(state)).toMatchObject({withdraw: true})
-    })
-
-    it('stays marked and held once another input\'s asset is found missing', () => {
+    it.each([false, true])('keeps a confirmed refusal beside an undescribed input (asset missing: %s)', missing => {
         const state = sessionWith(modelOf([image('image-1', MOSAIC, ['elevation']), image('image-2', ASSET, ['red'])]), {
-            assets: {[ASSET.id]: {version: null, checkedAt: Date.now(), changedAt: null, failure: {kind: 'DEFINITIVE', code: 'NOT_FOUND'}}}
+            assets: missing ? {[ASSET.id]: {version: null, checkedAt: Date.now(), failure: {kind: 'DEFINITIVE', code: 'NOT_FOUND'}}} : {}
         })
 
-        expect(itemProblems(state)).toEqual({'image-1': MISSING})
-        expect(sourceProblems(state).inputImagery).toBeDefined()
-        expect(retrieve(state)).toMatchObject({available: false, gate: {code: 'CONFIGURATION_UNMET'}})
-        expect(previewGate(state)).toMatchObject({withdraw: true, code: 'CONFIGURATION_UNMET'})
+        const reads = readSourceRequirements(optionsOf(state))
+
+        expect(itemCodes(reads)).toEqual({'image-1': ['MISSING_INPUT_BAND']})
+        expect(retrieveAvailability(optionsOf(state)).gate.code).toBe('CONFIGURATION_UNMET')
+        expect(requestGate({...optionsOf(state), operation: IMAGE_OUTPUT}).withdraw).toBe(true)
     })
 
-    it('is read once for every consumer, Retrieve and the runtime\'s watch included, while its records stay as they were', () => {
+    it('starts no additional runtime work for unrelated state changes, while every consumer keeps the refusal', () => {
         const state = sessionWith(modelOf([image('image-1', MOSAIC, ['elevation']), image('image-2', ASSET, ['red'])]))
         const watch = runtimeWatching(state)
-        const reads = readOutputRequirementsOfState({state, recipe: recipeOf(state), heldFor})
-        retrieveRead(state)
-        const resolved = resolutions.count
-
+        expect(watch.operations).toHaveLength(1)
         const unrelated = unrelatedEditOf(state)
+
         watch.sessionIs(unrelated)
-        itemProblems(unrelated)
-        sourceProblems(unrelated)
-        retrieve(unrelated)
-        previewGate(unrelated)
-        retrieveRead(unrelated)
+        const reads = readOutputRequirementsOfState(optionsOf(unrelated))
 
-        expect(resolutions.count).toBe(resolved)
-        expect(readOutputRequirementsOfState({state: unrelated, recipe: recipeOf(unrelated), heldFor})).toBe(reads)
+        expect(watch.operations).toHaveLength(1)
+        expect(itemCodes(reads)).toEqual({'image-1': ['MISSING_INPUT_BAND']})
+        expect(retrieveAvailability(optionsOf(unrelated)).available).toBe(false)
+        expect(readRetrieveOutput(optionsOf(unrelated)).output.diagnostics).toEqual([{code: 'CONFIGURATION_UNMET', section: SECTION}])
     })
 
-    it('is read again once a record its output reads changes, and says what that record now establishes', () => {
+    it('reassesses the dependent recipe when an immutable source record changes', () => {
+        const state = sessionWith(modelOf([image('image-1', MOSAIC, ['thermal'])]))
+        expect(retrieveAvailability(optionsOf(state)).available).toBe(true)
+        const changed = withRecipe(state, {...MOSAIC, model: {...MOSAIC.model, sources: {dataSets: {SENTINEL_2: ['SENTINEL_2']}, cloudPercentageThreshold: 100}}})
+
+        const reads = readSourceRequirements(optionsOf(changed))
+
+        expect(itemCodes(reads)).toEqual({'image-1': ['MISSING_INPUT_BAND']})
+        expect(retrieveAvailability(optionsOf(changed)).available).toBe(false)
+    })
+
+    it('releases every consumer once the selected bands are repaired', () => {
         const state = sessionWith(modelOf([image('image-1', MOSAIC, ['elevation'])]))
-        const watch = runtimeWatching(state)
-        itemProblems(state)
-        const resolved = resolutions.count
-
+        expect(retrieveAvailability(optionsOf(state)).available).toBe(false)
         const repaired = withRecipe(state, {...recipeOf(state), model: modelOf([image('image-1', MOSAIC, ['red'])])})
-        watch.sessionIs(repaired)
-        expect(itemProblems(repaired)).toEqual({})
-        const reloaded = withRecipe(repaired, {...MOSAIC, model: {...MOSAIC.model, sources: {dataSets: {SENTINEL_2: ['SENTINEL_2']}, cloudPercentageThreshold: 100}}})
-        itemProblems(reloaded)
 
-        expect(resolutions.count).toBe(resolved + 2)
+        const reads = readSourceRequirements(optionsOf(repaired))
+
+        expect(problems(reads)).toEqual([])
+        expect(retrieveAvailability(optionsOf(repaired))).toEqual({available: true, gate: null})
+        expect(requestGate({...optionsOf(repaired), operation: IMAGE_OUTPUT})).toBeNull()
+        expect(readRetrieveOutput(optionsOf(repaired)).output.status).toBe('READY')
+    })
+
+    it.each(['pending', 'failed'])('finds no defect from a %s observation, holding the operation with its own uncertainty', status => {
+        const state = sessionWith(modelOf([image('image-1', ASSET, ['elevation'])]))
+        const held = status === 'pending' ? () => null : () => ({status: 'UNAVAILABLE', diagnostics: [], error: new Error('unreadable'), assets: [ASSET.id]})
+
+        const reads = readSourceRequirements(optionsOf(state, held))
+
+        expect(problems(reads)).toEqual([])
+        expect(retrieveAvailability(optionsOf(state, held))).toMatchObject({
+            available: false, gate: {wait: status === 'pending', code: status === 'pending' ? 'SOURCE_PENDING' : 'SOURCE_UNAVAILABLE'}
+        })
     })
 })
 
-describe('a recipe whose output read refuses nothing', () => {
-    it('once repaired, is marked nowhere, and nothing holds its operations for its band sets', () => {
-        const state = sessionWith(modelOf([image('image-1', MOSAIC, ['red'])]))
+describe('missing setup versus a wrong configuration', () => {
+    it.each(['CLASSIFICATION', 'REGRESSION'])('attributes missing training data to %s\'s unfinished Training data', type => {
+        const state = sessionWith(modelOf([image('image-1', MOSAIC, ['red'])], {trainingData: NO_TRAINING_DATA}), {type})
 
-        expect(itemProblems(state)).toEqual({})
-        expect(sourceProblems(state)).toEqual({})
-        expect(retrieve(state)).toEqual({available: true, gate: null})
-        expect(previewGate(state)).toBeNull()
-        expect(retrieveRead(state).output.status).toBe('READY')
+        const reads = readSourceRequirements(optionsOf(state))
+
+        expect(problems(reads)).toEqual([expect.objectContaining({
+            declaration: expect.objectContaining({section: {id: 'trainingData', label: TRAINING_DATA_SECTION}}),
+            ownVerdict: expect.objectContaining({diagnostic: expect.objectContaining({incomplete: true})})
+        })])
+        expect(retrieveAvailability(optionsOf(state))).toMatchObject({available: false, gate: {section: TRAINING_DATA_SECTION}})
+        expect(readRetrieveOutput(optionsOf(state)).output.diagnostics).toEqual([{code: 'CONFIGURATION_UNMET', section: TRAINING_DATA_SECTION}])
     })
 
-    it('while an input is not yet described, is marked nowhere, and Retrieve and new previews wait for it', () => {
-        const state = sessionWith(modelOf([image('image-1', ASSET, ['elevation'])]))
-
-        expect(itemProblems(state)).toEqual({})
-        expect(sourceProblems(state)).toEqual({})
-        expect(retrieve(state)).toMatchObject({available: false, gate: {wait: true, code: 'SOURCE_PENDING', section: SECTION}})
-        expect(previewGate(state)).toMatchObject({wait: true, withdraw: false})
-        expect(retrieveRead(state).output.status).toBe('NEEDS_EVIDENCE')
-    })
-
-    it('once an input cannot be read, is marked nowhere, and Retrieve is held as unavailable', () => {
-        const state = sessionWith(modelOf([image('image-1', ASSET, ['elevation'])]))
-        const failed = key => key.kind === 'DESCRIBE'
-            ? {status: 'UNAVAILABLE', diagnostics: [], error: new Error('Earth Engine unreachable'), basis: [], assets: [ASSET.id]}
-            : null
-
-        expect(itemProblems(state, failed)).toEqual({})
-        expect(sourceProblems(state, failed)).toEqual({})
-        expect(retrieve(state, failed)).toMatchObject({available: false, gate: {wait: false, code: 'SOURCE_UNAVAILABLE'}})
-    })
-})
-
-// No training data at all is set-up not yet done: each type's Training data section is marked as unfinished, saying how to
-// add some, while what it holds is held all the same.
-describe('a Classification without training data', () => {
-    it('marks its Training data section as unfinished, while Retrieve and its previews are held, naming that section', () => {
-        const state = sessionWith(modelOf([image('image-1', MOSAIC, ['red'])], {trainingData: NO_TRAINING_DATA}))
-
-        expect(sourceProblems(state)).toEqual({trainingData: 'process.classification.panel.trainingData.missing'})
-        expect(incompleteSections(state)).toEqual({trainingData: true})
-        expect(retrieve(state)).toMatchObject({available: false, gate: {code: 'CONFIGURATION_UNMET', section: TRAINING_DATA_SECTION}})
-        expect(previewGate(state)).toMatchObject({withdraw: true, code: 'CONFIGURATION_UNMET', section: TRAINING_DATA_SECTION})
-        expect(heldSourceStatusOfState(state, recipeOf(state), previewGate(state))).toMatchObject({section: TRAINING_DATA_SECTION})
-        expect(retrieveRead(state).output.diagnostics).toEqual([{code: 'CONFIGURATION_UNMET', section: TRAINING_DATA_SECTION}])
-    })
-
-    it('beside an input lacking a band, is marked as unfinished while its input imagery is marked wrong', () => {
+    it('retains missing training data beside a confirmed band defect', () => {
         const state = sessionWith(modelOf([image('image-1', MOSAIC, ['elevation'])], {trainingData: NO_TRAINING_DATA}))
 
-        expect(sourceProblems(state)).toEqual({inputImagery: UNAVAILABLE_SUMMARY, trainingData: 'process.classification.panel.trainingData.missing'})
-        expect(incompleteSections(state)).toEqual({trainingData: true})
-        expect(retrieve(state)).toMatchObject({available: false, gate: {code: 'CONFIGURATION_UNMET'}})
+        const reads = readSourceRequirements(optionsOf(state))
+
+        expect(problems(reads).map(({declaration}) => declaration.section.id)).toEqual(['inputImagery', 'trainingData'])
+        expect(itemCodes(reads)).toEqual({'image-1': ['MISSING_INPUT_BAND']})
+        expect(retrieveAvailability(optionsOf(state)).available).toBe(false)
     })
 
-    it('is held by nothing where its classifier is a supplied decision tree', () => {
+    it('requires no training data for a supplied decision tree', () => {
         const state = sessionWith(modelOf([image('image-1', MOSAIC, ['red'])], {
-            trainingData: NO_TRAINING_DATA,
-            classifier: {type: 'DECISION_TREE', decisionTree: '1) root 9 0 0 (0 1) *'}
+            trainingData: NO_TRAINING_DATA, classifier: {type: 'DECISION_TREE', decisionTree: '1) root 9 0 0 (0 1) *'}
         }))
 
-        expect(sourceProblems(state)).toEqual({})
-        expect(retrieve(state)).toEqual({available: true, gate: null})
-        expect(previewGate(state)).toBeNull()
+        expect(problems(readSourceRequirements(optionsOf(state)))).toEqual([])
+        expect(retrieveAvailability(optionsOf(state))).toEqual({available: true, gate: null})
     })
-})
 
-describe('a Regression without training data', () => {
-    it('marks its Training data section as unfinished, while Retrieve and its previews are held, naming that section', () => {
-        const state = sessionWith(modelOf([image('image-1', MOSAIC, ['red'])], {trainingData: {dataSets: []}}), {type: 'REGRESSION'})
-
-        expect(sourceProblems(state)).toEqual({trainingData: 'process.regression.panel.trainingData.missing'})
-        expect(incompleteSections(state)).toEqual({trainingData: true})
-        expect(retrieve(state)).toMatchObject({available: false, gate: {code: 'CONFIGURATION_UNMET', section: TRAINING_DATA_SECTION}})
-        expect(previewGate(state)).toMatchObject({withdraw: true, code: 'CONFIGURATION_UNMET', section: TRAINING_DATA_SECTION})
-    })
-})
-
-// Every recipe zipping its input images needs one at least: none is said on Input imagery, and holds what the output
-// read finds it keeps from running, there and in every recipe over it. An input whose source is found gone is said as
-// that instead.
-describe('a recipe without input imagery', () => {
-    it.each([
-        ['CLASSIFICATION', SECTION],
-        ['REGRESSION', SECTION],
-        ['UNSUPERVISED_CLASSIFICATION', SECTION],
-        ['STACK', IMAGERY_SECTION],
-        // Its output bands, which it has none of either, are what its type declares first.
-        ['BAND_MATH', 'process.bandMath.panel.outputBands.button'],
-        ['REMAPPING', IMAGERY_SECTION]
-    ])('of type %s is marked unfinished on Input imagery, saying to add an image, and Retrieve and its previews are held, naming %s', (type, section) => {
+    it.each(Object.keys(emptyModels))('holds %s without input imagery and identifies the missing list', type => {
         const state = sessionWith(emptyModels[type](), {type})
 
-        expect(sourceProblems(state)).toMatchObject({inputImagery: NO_IMAGERY})
-        expect(incompleteSections(state)).toMatchObject({inputImagery: true})
-        expect(retrieve(state).available).toBe(false)
-        expect(previewGate(state)).toMatchObject({withdraw: true, code: 'CONFIGURATION_UNMET'})
-        expect(retrieveRead(state).output.readiness.findings).toContainEqual(expect.objectContaining({code: 'MISSING_ROLE'}))
-        expect(retrieve(state).gate.section).toBe(section)
+        const reads = readSourceRequirements(optionsOf(state))
+
+        expect(problems(reads)).toContainEqual(expect.objectContaining({
+            item: expect.objectContaining({id: 'images'}),
+            ownVerdict: expect.objectContaining({diagnostic: expect.objectContaining({incomplete: true})})
+        }))
+        expect(retrieveAvailability(optionsOf(state)).available).toBe(false)
+        expect(readRetrieveOutput(optionsOf(state)).output.readiness.findings).toContainEqual(expect.objectContaining({code: 'MISSING_ROLE'}))
     })
 
-    // One rule decides it, here as in server readiness (#sepal/recipe/source/inputImagery), read for the list as one item
-    // whether or not it holds an image, so what waits on it has a read to wait on.
-    it.each(Object.keys(emptyModels))('of type %s is judged by the shared rule, a missing or empty list unmet and one input met', type => {
+    it.each(Object.keys(emptyModels))('uses the shared rule for %s\'s missing, empty and supplied input list', type => {
         const {inputImagery: _inputImagery, ...withoutList} = emptyModels[type]()
-        const empty = emptyModels[type]()
-        const listing = {...empty, inputImagery: {images: [image('image-1', MOSAIC, ['red'])]}}
+        const supplied = {...emptyModels[type](), inputImagery: {images: [image('image-1', MOSAIC, ['red'])]}}
 
-        expect([withoutList, empty, listing].map(model => inputListRead(type, model))).toEqual([
+        expect([withoutList, emptyModels[type](), supplied].map(model => inputListRead(type, model))).toEqual([
             {item: 'images', status: 'UNSUPPORTED', incomplete: true, ruleFinds: true},
             {item: 'images', status: 'UNSUPPORTED', incomplete: true, ruleFinds: true},
             {item: 'images', status: 'SUPPORTED', incomplete: false, ruleFinds: false}
         ])
     })
 
-    // Nothing output yet is setup still to do (bandMathRequirements.js), which waits on there being an input to output.
-    it('of type BAND_MATH marks only its Input imagery, its Output bands waiting on it', () => {
-        const state = sessionWith(emptyModels.BAND_MATH(), {type: 'BAND_MATH'})
-
-        expect(Object.keys(sourceProblems(state))).toEqual(['inputImagery'])
-        expect(incompleteSections(state)).toEqual({inputImagery: true})
-    })
-
-    it('holds a Remapping over it and marks its input reference, keeping the diagnosis upstream', () => {
+    it('holds an indirect consumer while leaving the diagnosis with the recipe that has no imagery', () => {
         const over = remappingOver(ID)
-        const state = {...sessionWith(emptyModels.CLASSIFICATION()), process: {
-            ...sessionWith(emptyModels.CLASSIFICATION()).process,
-            loadedRecipes: {...sessionWith(emptyModels.CLASSIFICATION()).process.loadedRecipes, [over.id]: over}
-        }}
+        const state = withRecipe(sessionWith(emptyModels.CLASSIFICATION()), over)
 
-        expect(retrieveAvailability({state, recipe: over, heldFor, now: Date.now()}).available).toBe(false)
-        expect(requestGate({state, recipe: over, operation: IMAGE_OUTPUT, heldFor, now: Date.now()})).toMatchObject({withdraw: true})
-        expect(sourceProblemsOfState(state, over.id, () => null, Date.now(), heldFor)).toEqual({
-            inputImagery: 'process.source.status.recipeNeedsAttention {"recipe":"Land cover"}'
-        })
+        const reads = readSourceRequirements({...optionsOf(state), recipe: over})
+
+        expect(at(reads, 'r-1').item.referenceFeedback.causes).toEqual([{id: ID, name: 'Land cover'}])
+        expect(requestGate({...optionsOf(state), recipe: over, operation: IMAGE_OUTPUT})).toMatchObject({withdraw: true})
     })
 
-    it('is not what an input whose asset is found missing is said to be', () => {
+    it('distinguishes an asset found missing from an empty input list', () => {
         const state = sessionWith(modelOf([image('image-1', ASSET, ['elevation'])]), {
             assets: {[ASSET.id]: {version: 'v1', checkedAt: 0, failure: {kind: 'DEFINITIVE', code: 'NOT_FOUND'}}}
         })
 
-        expect(sourceProblems(state).inputImagery).not.toBe(NO_IMAGERY)
-        expect(retrieveRead(state).output.diagnostics).toContainEqual({code: 'ASSET_UNAVAILABLE', assetId: ASSET.id})
-        expect(retrieveRead(state).output.readiness?.findings || []).not.toContainEqual(expect.objectContaining({code: 'MISSING_ROLE'}))
+        const result = readRetrieveOutput(optionsOf(state))
+
+        expect(result.output.diagnostics).toContainEqual({code: 'ASSET_UNAVAILABLE', assetId: ASSET.id})
+        expect(result.output.readiness?.findings || []).not.toContainEqual(expect.objectContaining({code: 'MISSING_ROLE'}))
     })
 })
 
-// A finding one declaration locates at an item holds the operations that declaration does. Another declaration, finding
-// nothing of its own, holds them again only where the located finding does not: its hold on any other operation stays.
 describe('a finding one declaration locates, beside another declaration', () => {
     it.each([
         ['holding only what the located finding holds, is not held again', 'ONLY_IMAGE', {operations: ['IMAGE_OUTPUT']}, []],
@@ -461,10 +299,11 @@ describe('a finding one declaration locates, beside another declaration', () => 
         ['naming another only through its provider, which no finding holds, is not held again', 'PROVIDER_SEGMENTS',
             {operations: ['IMAGE_OUTPUT'], providerOperations: ['PIXEL_SEGMENTS']}, []]
     ])('%s', (_case, type, holds, generic) => {
-        addRecipeType({id: type, imageSource: true, sourceRequirements: [LOCATING, {...OTHER, ...holds}]})
+        const definition = {sourceRequirements: [LOCATING, {...OTHER, ...holds}]}
+        const recipeTypeOf = () => definition
         const recipe = {id: 'located-1', type, model: {}}
 
-        const reads = readOutputRequirements({recipe, output: LOCATED_FINDING})
+        const reads = readOutputRequirements({recipeTypeOf, recipe, output: LOCATED_FINDING})
 
         expect(reads.filter(({outputState}) => outputState).map(({declaration}) => declaration.id)).toEqual(generic)
         expect(requestGateOf(reads, 'IMAGE_OUTPUT')).toMatchObject({code: 'CONFIGURATION_UNMET', section: 'located'})
@@ -486,10 +325,11 @@ describe('an output refusal no declaration locates, beside a requirement of the 
             {code: 'SOURCE_UNSUITABLE', section: 'other'}, null]
     ])('%s', (_case, type, stated, refuses, generic, imageGate, segmentsGate) => {
         // Declared, and read, before the requirement, so that order alone would make it the reason.
-        addRecipeType({id: type, imageSource: true, sourceRequirements: [{...OTHER, operations: generic}, stating(stated, refuses)]})
+        const definition = {sourceRequirements: [{...OTHER, operations: generic}, stating(stated, refuses)]}
+        const recipeTypeOf = () => definition
         const recipe = {id: 'stated-1', type, model: {}}
 
-        const reads = [...readOutputRequirements({recipe, output: UNLOCATED_FINDING}), ...readLocalRequirements(recipe)]
+        const reads = [...readOutputRequirements({recipeTypeOf, recipe, output: UNLOCATED_FINDING}), ...readLocalRequirements(recipe, undefined, recipeTypeOf)]
 
         expect(requestGateOf(reads, 'IMAGE_OUTPUT')).toMatchObject({withdraw: true, ...imageGate})
         expect(requestGateOf(reads, 'PIXEL_SEGMENTS')).toEqual(segmentsGate && expect.objectContaining({withdraw: true, ...segmentsGate}))
@@ -500,7 +340,7 @@ describe('the requirements of a type its output read judges', () => {
     it('are not read without the source runtime\'s answers', () => {
         const state = sessionWith(modelOf([image('image-1', MOSAIC, ['red'])]))
 
-        expect(() => requestGate({state, recipe: recipeOf(state), operation: IMAGE_OUTPUT, now: Date.now()})).toThrow()
+        expect(() => requestGate({recipeTypeOf, state, recipe: recipeOf(state), operation: IMAGE_OUTPUT, now: Date.now()})).toThrow()
     })
 })
 
@@ -570,12 +410,7 @@ const UNLOCATED_FINDING = {
 
 const ID = 'classification-1'
 const SECTION = 'process.classification.panel.inputImagery.button'
-const MISSING = 'process.classification.panel.inputImagery.unavailableSelections.input'
-const UNAVAILABLE_SUMMARY = 'process.classification.panel.inputImagery.unavailableSelections.inputs'
-const INCOMPLETE = 'process.classification.panel.inputImagery.unavailableSelections.incompleteCombination'
 const TRAINING_DATA_SECTION = 'process.classification.panel.trainingData.button'
-const IMAGERY_SECTION = 'process.panels.inputImagery.button'
-const NO_IMAGERY = 'process.panels.inputImagery.form.noImagery'
 
 const MOSAIC = {
     id: 'mosaic-1',
@@ -639,7 +474,7 @@ const recipeOf = state => state.process.loadedRecipes[ID]
 // The read of a recipe's requirement that its input list holds an image: its item, verdict, and whether it is unfinished
 // rather than wrong - beside whether the shared rule finds the list lacking.
 const inputListRead = (type, model) => {
-    const read = readLocalRequirements({id: ID, type, model}).find(({declaration}) => declaration.id === MISSING_INPUT_IMAGERY)
+    const read = readLocalRequirements({id: ID, type, model}, undefined, recipeTypeOf).find(({declaration}) => declaration.id === MISSING_INPUT_IMAGERY)
     return {
         item: read.item.id,
         status: read.verdict.status,
@@ -664,40 +499,37 @@ const withRecipe = (state, recipe) => ({
     process: {...state.process, loadedRecipes: {...state.process.loadedRecipes, [recipe.id]: recipe}}
 })
 
-// The runtime's output registry watching the recipe's output as its requirements read it, over a session the test
-// replaces; the work it starts never settles.
+const optionsOf = (state, heldFor = () => null) => ({
+    state, recipe: recipeOf(state), recipeId: ID, heldFor, recipeTypeOf, now: Date.now()
+})
+
+const at = (reads, item) => reads.find(read => read.item?.id === item).ownVerdict.diagnostic
+const problems = reads => reads.filter(read => read.local && read.ownVerdict.status === 'UNSUPPORTED')
+const itemCodes = reads => Object.fromEntries(problems(reads)
+    .filter(read => read.declaration.section.id === 'inputImagery' && read.item.id !== 'images')
+    .map(read => [read.item.id, read.ownVerdict.diagnostic.diagnostics.map(({code}) => code)]))
+
 const runtimeWatching = initial => {
-    let session = initial
+    let state = initial
     const changes = new Subject()
+    const operations = []
     const registry = new OutputRegistry({
-        session: () => ({catalogue: session.process.loadedRecipes, credentials: null, closed: false}),
+        session: () => ({catalogue: state.process.loadedRecipes, credentials: null, closed: false}),
         sessionChanges$: changes,
-        acquisitionOf: outputLoading,
-        operationOf: () => NEVER,
+        acquisitionOf: request => outputLoading({...request, recipeTypeOf}),
+        operationOf: request => {
+            operations.push(request)
+            return NEVER
+        },
         isCompatible: compatibleBasis
     })
+    runtimes.push(registry)
     registry.watchOutput$({recipeId: ID, product: {name: IMAGE_OUTPUT}, explain: true}).subscribe()
     return {
-        sessionIs: state => {
-            session = state
+        operations,
+        sessionIs: next => {
+            state = next
             changes.next()
         }
     }
 }
-
-// The session answers alone here: the runtime holds nothing.
-const heldFor = () => null
-
-const itemProblems = (state, held = heldFor) => Object.fromEntries(Object.entries(itemStatusesOfState(state, ID, 'inputImagery', held))
-    .map(([id, {message}]) => [id, message]))
-
-const sourceProblems = (state, held = heldFor) => sourceProblemsOfState(state, ID, () => null, Date.now(), held)
-
-// The sections held back only by set-up not yet done.
-const incompleteSections = (state, held = heldFor) => sectionProblemsOfState(state, ID, () => null, Date.now(), held).incompleteSections
-
-const retrieve = (state, held = heldFor) => retrieveAvailability({state, recipe: recipeOf(state), heldFor: held, now: Date.now()})
-
-const previewGate = state => requestGate({state, recipe: recipeOf(state), operation: IMAGE_OUTPUT, heldFor, now: Date.now()})
-
-const retrieveRead = state => readRetrieveOutput({state, recipeId: ID, heldFor})

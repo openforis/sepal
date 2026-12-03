@@ -2,19 +2,16 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {EventShield} from '~/widget/eventShield'
 import {PortalContainer} from '~/widget/portal'
 
-// A real form over a real store: what the user types, and what the form then hands back or refuses.
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/widget/tooltip', () => ({Tooltip: ({children}) => children}))
-// Cuts an import cycle the form barrel would otherwise enter from the wrong side. Nothing here renders one.
-vi.mock('~/widget/form/assetCombo', () => ({FormAssetCombo: () => null}))
+import {FolderForm} from './folderForm'
 
-const {FolderForm} = await import('./folderForm')
+stubMessages(key => key)
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -47,7 +44,7 @@ describe('FolderForm', () => {
     })
 })
 
-let root, container, applied
+let root, container, applied, restoreStore
 
 beforeEach(() => {
     applied = []
@@ -57,12 +54,13 @@ afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    restoreStore?.()
 })
 
 const open = ({folderNames = []} = {}) => {
     const store = createStore((state = {dimensions: {width: 1024, height: 768}}, action) =>
         action.reduce ? action.reduce(state) : state)
-    initStore(store)
+    restoreStore = initStore(store)
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)

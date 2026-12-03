@@ -6,11 +6,12 @@ import {NEVER, of, Subject, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
-import {addRecipeType} from '~/app/home/body/process/recipeTypeRegistry'
 import {compose} from '~/compose'
+import * as events from '~/eventPublisher'
+import {useEnglishCatalog} from '~/scopedCatalog.test.fixtures'
 import {select} from '~/store'
-import {setLanguage, TranslationProvider} from '~/translate'
 import {ActivationContext} from '~/widget/activation/activationContext'
 import {Confirm} from '~/widget/confirm'
 import {EventShield} from '~/widget/eventShield'
@@ -19,40 +20,36 @@ import {FormContext} from '~/widget/form/context'
 import {withForm} from '~/widget/form/form'
 import {withInputFeedback} from '~/widget/form/inputFeedback'
 import {Label} from '~/widget/label'
+import {Notifications} from '~/widget/notifications'
 import {Panel} from '~/widget/panel/panel'
 import {PortalContainer} from '~/widget/portal'
 import {selectTab} from '~/widget/tabs/tabActions'
 import {Tabs} from '~/widget/tabs/tabs'
 
 import {classificationTrainingDataRequirements} from '../classification/trainingDataRequirements'
+import {remappingRequirements} from '../remapping/remappingRequirements'
 import {describeFeedback, feedbackMessage, feedbackText, joinFeedback, recipeReference} from './feedbackMessage'
 import {feedbackContent, joinFeedbackContent} from './feedbackMessageContent'
 import {referenceFeedback} from './referenceFeedback'
 import {withItemProblems, withSourceProblems} from './selectedSource'
 import {itemStatusesOf, sectionStatusOf} from './selectedSourceStatus'
 import {sourceInputFeedback} from './sourceInputFeedback'
-import {UNSUPPORTED} from './sourceRequirements'
+import {readSourceRequirements, UNSUPPORTED} from './sourceRequirements'
 
-const fake = vi.hoisted(() => ({load: vi.fn(), error: vi.fn(), applied: vi.fn(), cancelled: vi.fn()}))
-vi.mock('~/apiRegistry', () => ({default: {recipe: {load$: (...args) => fake.load(...args), save$: () => NEVER}}}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: (...args) => fake.error(...args), info: () => {}}}))
-vi.mock('~/widget/scrollable', async () => {
-    const {NEVER} = await import('rxjs')
-    const scrollable = {clientHeight: 0, mouseAway$: NEVER, centerElement: () => {}, scrollElement: () => {}}
-    return {
-        Scrollable: ({children}) => <div>{typeof children === 'function' ? children(scrollable) : children}</div>,
-        withScrollable: () => Component => props => <Component {...props} scrollable={scrollable}/>
-    }
-})
+const fake = {load: vi.fn(), error: vi.fn(), applied: vi.fn(), cancelled: vi.fn()}
+stubPanelApi(() => ({recipe: {load$: (...args) => fake.load(...args), save$: () => NEVER}}))
+useEnglishCatalog()
+stubPanelFunctions(events, {publishEvent: () => {}})
+stubPanelFunctions(Notifications, {error: (...args) => fake.error(...args), info: () => {}})
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
+
 let root, container
 const SECTION = {id: 'sources', label: 'process.ccdc.panel.sources.button'}
 const reference = {id: 'b', name: 'Provider'}
 const record = (id, title) => ({id, title, type: 'MOSAIC', revision: 3, ui: {initialized: true}, model: {name: 'Saved name'}})
 
-addRecipeType({id: 'FEEDBACK_TEST', imageSource: true, sourceRequirements: [{
+registerPanelRecipeTypes(() => [{id: 'FEEDBACK_TEST', sourceRequirements: [{
     id: 'feedback-test', section: SECTION, localFacts: () => ({}),
     items: () => [{id: 'selected', label: 'Source', facts: {}}],
     requirement: {
@@ -61,13 +58,9 @@ addRecipeType({id: 'FEEDBACK_TEST', imageSource: true, sourceRequirements: [{
             recipe: recipeReference('b', 'Provider')
         })), details: []})
     }, operations: []
-}]})
+}]}])
 
-beforeEach(async () => {
-    setLanguage('en')
-    const translations = createRoot(document.createElement('div'))
-    await act(async () => translations.render(<TranslationProvider/>))
-    await act(async () => translations.unmount())
+beforeEach(() => {
     fake.load.mockReset().mockImplementation(id => of(record(id, 'Closed provider')))
     fake.error.mockReset()
     fake.applied.mockReset()
@@ -79,7 +72,6 @@ afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
-    setLanguage('en')
 })
 
 describe('recipe links in shared validation presentation', () => {
@@ -227,8 +219,7 @@ describe('recipe links in shared validation presentation', () => {
         expect(links().map(button => button.textContent)).toEqual(['Provider'])
     })
 
-    it('uses the English rich-message fallback and preserves plural arguments', async () => {
-        setLanguage('fr')
+    it('preserves plural arguments of a rich message', async () => {
         const messageContent = feedbackMessage('process.classification.panel.trainingData.reusedRecipe.repair', {
             recipes: joinFeedback([recipeReference('b', 'Provider'), recipeReference('c', 'Other')], ', '), count: 2
         })
@@ -236,6 +227,23 @@ describe('recipe links in shared validation presentation', () => {
         await openFeedback()
         expect(tooltip().textContent).toBe('Fix the problems in Provider, Other, or select another recipe.')
         expect(links().map(button => button.textContent)).toEqual(['Provider', 'Other'])
+    })
+
+    it('explains a restricted upstream use with its input count and links to both recipes', async () => {
+        const consumer = {id: 'c', name: 'Consumer'}
+        const provider = {id: 'b', name: 'Provider'}
+        const status = statusFor({reference: consumer, origins: [], causes: [], unsuitable: [{
+            finding: {code: 'MULTIPLE_CLASSIFIER_INPUTS', operation: 'CLASSIFIER', count: 2, recipePath: ['a', consumer.id, provider.id]},
+            consumer, recipe: provider
+        }]})
+
+        await mount(status)
+        await openFeedback()
+
+        expect(tooltip().textContent).toBe('Consumer cannot run because Provider has 2 input images, while Consumer requires a Classification with one input image. Select a single-input Classification in Consumer.')
+        expect(links().map(button => button.textContent)).toEqual(['Consumer', 'Provider', 'Consumer', 'Consumer'])
+        await clickLink(1)
+        expect(select('process.selectedTabId')).toBe(provider.id)
     })
 
     it('does not turn recipe-looking plain text or an unknown identity into a link', async () => {
@@ -246,6 +254,150 @@ describe('recipe links in shared validation presentation', () => {
         expect(links()).toHaveLength(0)
     })
 })
+
+describe('structured requirement labels at presentation', () => {
+    it('translates prerequisite tokens while preserving literal user labels that look like keys', async () => {
+        const reads = readSourceRequirements(labelOptions())
+        const status = itemStatusesOf(reads, SECTION.id).waiting
+
+        await mount(status)
+        await openFeedback()
+
+        expect(tooltip().textContent).toBe('Depends on IMG, process.panels.inputImagery.button, which need attention.')
+    })
+
+    it.each(['plain', 'rich'])('renders a translated item label with a %s diagnosis', async mode => {
+        const reads = readSourceRequirements(labelOptions(mode))
+        const status = sectionStatusOf({}, reads, SECTION.id)
+
+        await mount(status)
+        await openFeedback()
+
+        expect(tooltip().textContent).toMatch(/^IMG: /)
+        expect(tooltip().textContent).not.toContain('[object Object]')
+        if (mode === 'rich') {
+            expect(links().map(button => button.textContent)).toEqual(['Provider'])
+        } else {
+            expect(tooltip().textContent).toBe('IMG: Choose imagery')
+        }
+    })
+
+    it('presents constraint problems once in constraint order, regardless of diagnostic collection order', async () => {
+        const declaration = remappingRequirements[0]
+        const diagnostics = [
+            {code: 'MISSING_CONSTRAINT_INPUT', path: ['model', 'legend', 'entries', 0, 'constraints', 1]},
+            {code: 'MISSING_CONSTRAINT_INPUT', path: ['model', 'legend', 'entries', 0, 'constraints', 2]},
+            {code: 'CONSTRAINT_BAND_NOT_INCLUDED', path: ['model', 'legend', 'entries', 0, 'constraints', 0]}
+        ]
+        const item = {constraints: [{band: 'ndvi'}, {band: 'class'}, {band: 'other'}]}
+        const status = {state: 'UNMET_CONFIGURATION', advisories: [], ...declaration.requirement.describe({diagnostics, item})}
+
+        expect(status.message).toBe('A constraint reads band "ndvi", which its input does not include.')
+        expect(status.details).toEqual(['A constraint reads an input that has been removed.'])
+
+        await mount(status)
+        await openFeedback()
+
+        expect(tooltip().textContent).toBe(status.message)
+    })
+})
+
+describe('local requirement presentation', () => {
+    it('keeps a dependent section quiet until its prerequisite in another section is repaired', () => {
+        const source = {id: 'source', label: 'Source', facts: {ok: false}}
+        const dependent = {id: 'dependent', label: 'Dependent', facts: {ok: false}, prerequisites: [{declaration: 'first', item: source.id}]}
+        const options = configurationOptions([
+            {id: 'first', section: {id: 'first'}, items: [source]},
+            {id: 'second', section: {id: 'second'}, items: [dependent]}
+        ])
+
+        const reads = readSourceRequirements(options)
+
+        expect(sectionStatusOf({}, reads, 'first').message).toBe('Source: Choose imagery')
+        expect(sectionStatusOf({}, reads, 'second')).toBeNull()
+        expect(itemStatusesOf(reads, 'second')).toEqual({})
+
+        source.facts.ok = true
+        const repaired = readSourceRequirements({...options, recipe: {...options.recipe}})
+
+        expect(sectionStatusOf({}, repaired, 'first')).toBeNull()
+        expect(sectionStatusOf({}, repaired, 'second').message).toBe('Dependent: Choose imagery')
+        expect(itemStatusesOf(repaired, 'second').dependent.message).toBe('Choose imagery')
+    })
+
+    it('says a wrong value before unfinished setup and a dependent prerequisite', () => {
+        const options = configurationOptions([{id: 'items', section: SECTION, items: [
+            {id: 'unfinished', label: 'Setup', facts: {ok: false, incomplete: true}},
+            {id: 'wrong', label: 'Source', facts: {ok: false}},
+            {id: 'waiting', label: 'Dependent', facts: {ok: true}, prerequisites: [{declaration: 'items', item: 'wrong'}]}
+        ]}])
+
+        const status = sectionStatusOf({}, readSourceRequirements(options), SECTION.id)
+
+        expect(status.message).toBe('Source: Choose imagery')
+        expect(status.incomplete).toBe(false)
+        expect(status.details).toEqual(['Dependent: Depends on Source, which need attention.', 'Setup: Choose imagery'])
+    })
+
+    it('deduplicates an item’s findings, keeps wrong values first and retains recipe links', async () => {
+        const options = configurationOptions([
+            {id: 'unfinished', section: SECTION, items: [{id: 'same', facts: {ok: false, incomplete: true}}]},
+            ...['first', 'duplicate'].map(id => ({id, section: SECTION, items: [{id: 'same', facts: {ok: false}}]}))
+        ])
+        const declarations = options.recipeTypeOf().sourceRequirements
+        declarations[0].requirement = {...declarations[0].requirement, describe: () => ({message: 'Choose imagery', details: []})}
+        for (const declaration of declarations.slice(1)) {
+            declaration.requirement = {...declaration.requirement, describe: () => ({
+                ...describeFeedback(feedbackMessage('process.source.status.recipeNeedsAttention', {recipe: recipeReference('b', 'Provider')})), details: []
+            })}
+        }
+
+        const status = itemStatusesOf(readSourceRequirements(options), SECTION.id).same
+
+        expect(status.message).toBe('Provider needs attention. Choose imagery')
+        expect(status.incomplete).toBe(false)
+        expect(feedbackText(status.messageContent)).toBe(status.message)
+
+        await mount(status)
+        await openFeedback()
+
+        expect(tooltip().textContent).toBe(status.message)
+        expect(links().map(button => button.textContent)).toEqual(['Provider'])
+    })
+})
+
+const configurationOptions = declarations => {
+    const definition = {sourceRequirements: declarations.map(({items, ...declaration}) => ({
+        ...declaration,
+        localFacts: () => ({}), items: () => items,
+        requirement: {
+            evaluate: ({ok, incomplete = false}) => ({status: ok ? 'SUPPORTED' : 'UNSUPPORTED', diagnostic: {incomplete}}),
+            describe: () => ({message: 'Choose imagery', details: []})
+        }, operations: []
+    }))}
+    return {state: {}, recipe: {id: 'configuration', type: 'TEST', model: {}}, recipeTypeOf: () => definition}
+}
+
+const labelOptions = (mode = 'plain') => {
+    const declaration = {
+        id: 'labels', section: SECTION, localFacts: () => ({}),
+        items: () => [
+            {id: 'translated', label: feedbackMessage('process.panels.inputImagery.button'), facts: {ok: false}},
+            {id: 'literal', label: 'process.panels.inputImagery.button', facts: {ok: false}},
+            {id: 'waiting', label: 'Waiting', facts: {ok: true}, prerequisites: [
+                {declaration: 'labels', item: 'translated'}, {declaration: 'labels', item: 'literal'}
+            ]}
+        ],
+        requirement: {
+            evaluate: ({ok}) => ({status: ok ? 'SUPPORTED' : 'UNSUPPORTED', diagnostic: {}}),
+            describe: () => mode === 'rich'
+                ? {...describeFeedback(feedbackMessage('process.source.status.recipeNeedsAttention', {recipe: recipeReference('b', 'Provider')})), details: []}
+                : {message: 'Choose imagery', details: []}
+        }, operations: []
+    }
+    const definition = {sourceRequirements: [declaration]}
+    return {state: {}, recipe: {id: 'labels', type: 'LABELS', model: {}}, recipeTypeOf: () => definition}
+}
 
 const readFor = referenceFeedbackValue => {
     const declaration = referenceFeedback({section: SECTION, roles: [], itemOf: () => null})
@@ -297,13 +449,13 @@ async function mount(status, presenters = false) {
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
-    await act(async () => root.render(<Provider store={store}><TranslationProvider>
+    await act(async () => root.render(<Provider store={store}>
         <EventShield><ActivationContext id='root'><Tabs label='Process' statePath='process'>
             {({id}) => <Recipe id={id}>{id === 'a'
                 ? <Host status={status} presenters={presenters} values={{name: 'Saved name', source: 'b'}}/>
                 : <div>{id}</div>}</Recipe>}
         </Tabs><PortalContainer/></ActivationContext></EventShield>
-    </TranslationProvider></Provider>))
+    </Provider>))
     await pause(120)
 }
 const pause = ms => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) })

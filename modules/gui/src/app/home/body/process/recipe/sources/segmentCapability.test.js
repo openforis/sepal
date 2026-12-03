@@ -1,27 +1,37 @@
-import {firstValueFrom, of} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import '#sepal/recipe/type/ccdc'
+import '#sepal/recipe/type/assetMosaic'
+import '#sepal/recipe/type/masking'
+import '#sepal/recipe/type/opticalMosaic'
 
-import {addRecipeType} from '../../recipeTypeRegistry'
+import {firstValueFrom, of} from 'rxjs'
+import {beforeEach, describe, expect, it, vi} from 'vitest'
+
+import {registerPanelRecipeTypes, stubPanelApi} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+import {describeSegments$} from '../ccdc/segmentDescription'
+import {describeSegmentsAsset$} from '../ccdc/segmentsAsset'
+import opticalMosaicType from '../opticalMosaic/opticalMosaic'
 import {describeSegmentSource$} from './segmentCapability'
 
 // Which recipe describes the segments a selected source stands for, over the shared capability rule and the
 // providers recipe types register. The selection is not necessarily the producer: a Masking over CCDC stands
-// for CCDC's segments while remaining what the consumer executes.
+// for CCDC's segments while remaining what the consumer executes. The shared definitions the rule reads - which types
+// produce segments, and which declare that they preserve an input's schema and values - are imported above.
 
 const assetMetadata$ = vi.fn()
-vi.mock('~/apiRegistry', () => ({default: {gee: {assetMetadata$: (...args) => assetMetadata$(...args)}}}))
-vi.mock('~/sources', () => ({getAvailableBands: ({dataSets}) => dataSets.map(dataSet => dataSet.toLowerCase())}))
-vi.mock('../ccdc/ccdcRecipe', () => ({getAllVisualizations: () => []}))
 
-// The shared definitions the rule reads: which types produce segments, and which declare that they preserve
-// an input's schema and values.
-await import('#sepal/recipe/type/ccdc')
-await import('#sepal/recipe/type/assetMosaic')
-await import('#sepal/recipe/type/masking')
-await import('#sepal/recipe/type/opticalMosaic')
+stubPanelApi(() => ({gee: {assetMetadata$: (...args) => assetMetadata$(...args)}}))
+stubMessages(key => key)
 
-const {describeSegments$} = await import('../ccdc/segmentDescription')
-const {describeSegmentsAsset$} = await import('../ccdc/segmentsAsset')
+// The providers each type registers in the GUI. Registering them here rather than importing the recipe
+// components keeps this about the capability, not about React.
+registerPanelRecipeTypes(() => [
+    {id: 'CCDC', imageSource: false, describeSegments$},
+    {id: 'ASSET_MOSAIC', describeSegments$: ({recipe}) => describeSegmentsAsset$(recipe.model.assetDetails.assetId)},
+    {id: 'MASKING'},
+    opticalMosaicType()
+])
 
 const SEGMENTS_ASSET = 'users/x/segments'
 
@@ -33,21 +43,12 @@ beforeEach(() => {
     }))
 })
 
-afterEach(() => vi.restoreAllMocks())
-
-// The providers each type registers in the GUI. Registering them here rather than importing the recipe
-// components keeps this about the capability, not about React.
-addRecipeType({id: 'CCDC', imageSource: false, describeSegments$})
-addRecipeType({id: 'ASSET_MOSAIC', imageSource: true, describeSegments$: ({recipe}) => describeSegmentsAsset$(recipe.model.assetDetails.assetId)})
-addRecipeType({id: 'MASKING', imageSource: true})
-addRecipeType({id: 'MOSAIC', imageSource: true})
-
 describe('describing the segments a source stands for', () => {
     it('asks the producer when it was selected directly', async () => {
         const described = await descriptionOf({type: 'RECIPE_REF', id: 'ccdc-1'}, [ccdc()])
 
         expect(described.dateFormat).toBe(1)
-        expect(described.baseBands.map(({name}) => name)).toEqual(['red'])
+        expect(described.baseBands.map(({name}) => name)).toContain('ndvi')
     })
 
     it('asks the producer a wrapper preserves', async () => {
@@ -141,7 +142,7 @@ const ccdc = ({id = 'ccdc-1', dateFormat = 1} = {}) => ({
     id,
     type: 'CCDC',
     model: {
-        sources: {dataSets: {LANDSAT: ['RED']}},
+        sources: {dataSets: {LANDSAT: ['LANDSAT_8']}},
         options: {corrections: []},
         ccdcOptions: {dateFormat},
         dates: {startDate: '2015-01-01', endDate: '2021-01-01'}

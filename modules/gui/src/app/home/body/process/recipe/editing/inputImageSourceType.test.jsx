@@ -2,37 +2,43 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {NEVER, of} from 'rxjs'
+import {afterEach, describe, expect, it} from 'vitest'
 
-import {initStore} from '~/store'
+import {Recipe} from '~/app/home/body/process/recipeContext'
+import * as recipeFormPanelModule from '~/app/home/body/process/recipeFormPanel'
+import {stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
+import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import lookStyles from '~/style/look.module.css'
+import {ActivationContext} from '~/widget/activation/activationContext'
 import {EventShield} from '~/widget/eventShield'
 import {withForm} from '~/widget/form/form'
 
+import * as classChange from '../classChange/panels/inputImage/inputImage'
+import * as indexChange from '../indexChange/panels/inputImage/inputImage'
+import * as masking from '../masking/panels/inputImage/inputImage'
+
 // Masking's and Index Change's and Class Change's image inputs: a new input - its model section absent - starts as an
 // asset, a saved one keeps its type, either opening unedited with that one kind chosen beside its picker; choosing the
-// other type in the input's label row replaces the input and clears what was selected or read for the previous one. The asset and recipe pickers are replaced by ones that show their label buttons, and Class
-// Change's legend editor, which needs a panel activation context, by nothing.
+// other type in the input's label row replaces the input and clears what was selected or read for the previous one. The
+// pickers, the kind buttons and Class Change's legend editor are the real ones; only the recipe form panel shell, whose
+// context a recipe's panel provides, is passed through.
 
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/app/home/body/process/recipeFormPanel', () => ({
-    RecipeFormPanel: ({children}) => <>{children}</>,
-    recipeFormPanel: () => Component => Component
+stubMessages(key => key)
+stubPanelApi(() => ({
+    gee: {
+        assetMetadata$: () => NEVER,
+        bands$: () => NEVER,
+        datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}})
+    },
+    recipe: {load$: () => NEVER, loadAll$: () => of([])}
 }))
-vi.mock('~/widget/form/panelButtons', () => ({FormPanelButtons: () => null}))
-vi.mock('~/widget/form/assetCombo', () => ({
-    FormAssetCombo: ({labelButtons}) => <div data-picker='asset'>{labelButtons}</div>
-}))
-vi.mock('~/widget/legend/legend', () => ({Legend: () => null}))
-vi.mock('~/app/home/body/process/recipe/sources/recipeInput', () => ({
-    RecipeInput: ({labelButtons}) => <div data-picker='recipe'>{labelButtons}</div>
-}))
-
-const masking = await import('../masking/panels/inputImage/inputImage')
-const indexChange = await import('../indexChange/panels/inputImage/inputImage')
-const classChange = await import('../classChange/panels/inputImage/inputImage')
+stubPanelFunctions(recipeFormPanelModule, {RecipeFormPanel: ({children}) => <>{children}</>})
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
+
+const RECIPE_ID = 'recipe-under-edit'
 
 let root, container
 
@@ -40,6 +46,7 @@ afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    disposeInstalledSessions()
 })
 
 describe.each([
@@ -84,12 +91,16 @@ const open = async (panel, {values = {}, edits = {}} = {}) => {
         openForm = props.form
         return <panel.InputImage {...props} title='Image' recipeActionBuilder={() => ({})}/>
     })
-    const store = createStore((state = {dimensions: {width: 1024, height: 768}, process: {recipes: []}}, action) => action.reduce ? action.reduce(state) : state)
-    initStore(store)
+    const store = createStore((state = {
+        dimensions: {width: 1024, height: 768},
+        assets: {user: [], other: []},
+        process: {loadedRecipes: {[RECIPE_ID]: {id: RECIPE_ID, type: 'MASKING', model: {}, ui: {}}}, recipes: [], tabs: [{id: RECIPE_ID}]}
+    }, action) => action.reduce ? action.reduce(state) : state)
+    installStore(store)
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
-    await act(async () => root.render(<Provider store={store}><EventShield><Host values={values}/></EventShield></Provider>))
+    await act(async () => root.render(<Provider store={store}><EventShield><ActivationContext id='root'><Recipe id={RECIPE_ID}><Host values={values}/></Recipe></ActivationContext></EventShield></Provider>))
     await act(async () => Object.entries(edits).forEach(([name, value]) => inputs[name]?.set(value)))
     return () => inputs
 }
@@ -99,13 +110,15 @@ let openForm
 const form = () => openForm
 
 // The kinds chosen beside the picker.
-const chosenKinds = () => [...container.querySelectorAll('[data-picker] button')]
+const chosenKinds = () => [...container.querySelectorAll('button')]
     .filter(button => button.classList.contains(lookStyles.highlight))
     .map(button => button.textContent)
 
-const picker = () => container.querySelector('[data-picker]')?.dataset.picker
+const picker = () => container.querySelector('input[placeholder$="asset.placeholder"]')
+    ? 'asset'
+    : container.querySelector('input[placeholder^="widget.recipeInput."]') ? 'recipe' : undefined
 
-const typeButton = label => [...container.querySelectorAll('[data-picker] button')]
+const typeButton = label => [...container.querySelectorAll('button')]
     .find(button => button.textContent === label)
 
 const values = (inputs, names) => Object.fromEntries(names.map(name => [name, inputs[name].value]))

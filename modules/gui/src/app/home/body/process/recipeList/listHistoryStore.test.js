@@ -1,14 +1,12 @@
 import {legacy_createStore as createStore} from 'redux'
 import {of} from 'rxjs'
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-// The history against the real store and action builder: a list counts as new by its identity in the store, the
-// check writes the cut stacks while the store is telling its listeners, and entries come back as copies.
-vi.mock('./listRefusals', () => ({historyRefused: () => {}}))
+import {actionBuilder} from '~/action-builder'
+import {initStore, select} from '~/store'
 
-const {actionBuilder} = await import('~/action-builder')
-const {initStore, select} = await import('~/store')
-const {checkHistoryOnListChange, recordAction, setHistoryEntries} = await import('./listHistory')
+import {historyEntries} from './historyEntries'
+import {checkHistoryOnListChange, recordAction, setHistoryEntries} from './listHistory'
 
 describe('checking the stacks when the store takes a new list', () => {
     it('cuts the undo stack at the step the new folder list no longer fits', () => {
@@ -40,12 +38,25 @@ describe('checking the stacks when the store takes a new list', () => {
 
 const KIND = 'fake'
 
-beforeEach(() => {
-    initStore(createStore(
+let release, stopWatching
+
+afterEach(() => {
+    stopWatching?.()
+    stopWatching = null
+    release()
+    setHistoryEntries(historyEntries)
+})
+
+const install = () => {
+    release = initStore(createStore(
         (state, action) => action.reduce ? action.reduce(state) : state,
         {process: {folders: [], recipes: []}}
     ))
-    checkHistoryOnListChange()
+}
+
+beforeEach(() => {
+    install()
+    stopWatching = checkHistoryOnListChange()
 })
 
 const entry = label => ({kind: KIND, label})

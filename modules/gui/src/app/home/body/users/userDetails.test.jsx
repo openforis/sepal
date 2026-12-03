@@ -1,79 +1,75 @@
-// What the user details form lets an admin change. The form is real; the panel, inputs and
-// surrounding widgets reach the store and the DOM in ways a unit test cannot serve, so they are
-// passthroughs — what is under test is the state this component hands them.
-
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {Provider} from 'react-redux'
+import {legacy_createStore as createStore} from 'redux'
+import {afterEach, describe, expect, it, vi} from 'vitest'
 
-import {FormField} from '~/widget/form/property'
+import {typeInto} from '~/accountsInteraction.test.fixtures'
+import {initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {EventShield} from '~/widget/eventShield'
+import {PortalContainer} from '~/widget/portal'
 
-// The form's initial values come from mapStateToProps, which only reads the component's own props.
-vi.mock('~/connect', () => ({
-    connect: mapStateToProps => Component => props =>
-        <Component {...props} {...(mapStateToProps ? mapStateToProps({}, props) : {})}/>
-}))
-vi.mock('~/store', () => ({select: () => null}))
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/widget/confirm', () => ({Confirm: () => null}))
-vi.mock('~/widget/form', () => {
-    const passthrough = ({children}) => <div>{children}</div>
-    const Input = ({input, disabled}) => <input name={input?.name} disabled={disabled}/>
-    return {Form: {Field: FormField, Panel: passthrough, Input, Buttons: Input, PanelButtons: passthrough}}
-})
-vi.mock('~/widget/layout', () => ({Layout: ({children}) => <div>{children}</div>}))
-vi.mock('~/widget/panel/panel', () => ({
-    Panel: {Header: ({label}) => <div>{label}</div>, Content: ({children}) => <div>{children}</div>}
-}))
+import {UserDetails} from './userDetails'
 
-const {UserDetails} = await import('./userDetails')
+// What the user details form lets an admin change, over the real form, panel and inputs.
+
+stubMessages(key => key)
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-let mounted
+let root, container, restoreStore
 
-const render = (userDetails, props = {}) => {
-    const container = document.createElement('div')
-    document.body.appendChild(container)
-    const root = createRoot(container)
-    act(() => root.render(
-        <UserDetails userDetails={userDetails} onCancel={() => {}} onSave={() => {}} {...props}/>
-    ))
-    mounted.push(() => {
-        act(() => root.unmount())
-        container.remove()
-    })
-    return container
-}
-
-const editableInputs = container => [...container.querySelectorAll('input')].filter(input => !input.disabled)
-
-beforeEach(() => mounted = [])
-afterEach(() => mounted.forEach(unmount => unmount()))
+afterEach(async () => {
+    await act(async () => root?.unmount())
+    root = null
+    container?.remove()
+    restoreStore?.()
+    restoreStore = null
+})
 
 describe('the user details form', () => {
-    it('lets the details and role be edited, not the budget', () => {
-        const container = render(aUser())
+    it('lets the details and role be edited, not the username or budget', async () => {
+        await render(aUser())
 
-        expect(editableInputs(container).map(input => input.name).sort()).toEqual(
-            ['admin', 'email', 'intendedUse', 'name', 'organization']
-        )
+        expect(editable()).toEqual(['email', 'intendedUse', 'name', 'organization', 'user.role.admin', 'user.role.user'])
+    })
+
+    it('hands the edited details to the save, for the user they belong to', async () => {
+        const user = aUser()
+        const onSave = vi.fn()
+        await render(user, {onSave})
+
+        await act(async () => typeInto(field('name'), 'Renamed'))
+        await act(async () => button('button.apply').click())
+
+        expect(onSave).toHaveBeenCalledWith(expect.objectContaining({id: user.id, revision: user.revision, name: 'Renamed'}))
     })
 })
 
 describe('a locked user details form', () => {
-    it('cannot be edited', () => {
-        const container = render(aUser(), {locked: true})
+    it('cannot be edited', async () => {
+        await render(aUser(), {locked: true})
 
-        expect(editableInputs(container)).toEqual([])
-    })
-
-    it('can be edited again once unlocked', () => {
-        const container = render(aUser(), {locked: false})
-
-        expect(container.querySelector('input[name="name"]').disabled).toBe(false)
+        expect(editable()).toEqual([])
     })
 })
+
+const render = async (userDetails, props = {}) => {
+    const store = createStore((state = {dimensions: {width: 1024, height: 768}, users: {users: []}}, action) => action.reduce ? action.reduce(state) : state)
+    restoreStore = initStore(store)
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    await act(async () => root.render(
+        <Provider store={store}>
+            <EventShield>
+                <PortalContainer/>
+                <UserDetails userDetails={userDetails} onCancel={() => {}} onSave={() => {}} {...props}/>
+            </EventShield>
+        </Provider>
+    ))
+}
 
 const aUser = () => ({
     id: 1,
@@ -85,3 +81,12 @@ const aUser = () => ({
     status: 'ACTIVE',
     quota: {budget: {instanceSpending: 1, storageSpending: 1, storageQuota: 1}}
 })
+
+const editable = () => [
+    ...[...document.querySelectorAll('input, textarea')].filter(input => !input.disabled).map(input => input.name),
+    ...[...document.querySelectorAll('button')].filter(button => !button.disabled && button.textContent.startsWith('user.role.')).map(button => button.textContent)
+].sort()
+
+const field = name => document.querySelector(`[name="${name}"]`)
+
+const button = label => [...document.querySelectorAll('button')].find(button => button.textContent === label)

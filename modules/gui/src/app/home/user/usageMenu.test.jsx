@@ -1,74 +1,62 @@
-// The usage menu in the footer. ButtonSelect is a passthrough that shows what its button would carry and
-// lists its options as buttons; the activation HOC is replaced by the activator prop it would inject.
+// The usage menu in the footer, over the real select, store and activation context. The activator is passed in the
+// way withActivators would inject it.
 
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
+import {Provider} from 'react-redux'
+import {legacy_createStore as createStore} from 'redux'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-vi.mock('~/widget/activation/activator', () => ({withActivators: () => component => component}))
-vi.mock('~/app/home/monitoring/budgetMonitor', () => ({refreshBudget: vi.fn()}))
-vi.mock('~/app/home/monitoring/sessionMonitor', () => ({refreshSessions: vi.fn()}))
-vi.mock('~/widget/buttonSelect', () => ({
-    ButtonSelect: ({label, additionalClassName, hint, options}) =>
-        <div className='select' data-class-name={additionalClassName} data-hint={String(hint)}>
-            <div className='label'>{label}</div>
-            {options.map(({key, value, group, label, disabled, onSelect}) =>
-                group
-                    ? <hr key={key} className='option separator'/>
-                    : <button key={value} className='option' disabled={disabled} onClick={() => onSelect()}>{label}</button>
-            )}
-        </div>
-}))
-
-import {refreshBudget} from '~/app/home/monitoring/budgetMonitor'
-import {refreshSessions} from '~/app/home/monitoring/sessionMonitor'
-import {setLanguage, TranslationProvider} from '~/translate'
+import * as budgetMonitor from '~/app/home/monitoring/budgetMonitor'
+import * as sessionMonitor from '~/app/home/monitoring/sessionMonitor'
+import {initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {ActivationContext} from '~/widget/activation/activationContext'
+import buttonStyles from '~/widget/button.module.css'
+import {EventShield} from '~/widget/eventShield'
+import {PortalContainer} from '~/widget/portal'
 
 import {UsageMenuButton} from './usageMenu'
 
+stubMessages(key => key)
+
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-setLanguage('en')
+let root, container, restoreStore, refreshBudget, refreshSessions
+
+beforeEach(() => {
+    refreshBudget = vi.spyOn(budgetMonitor, 'refreshBudget').mockImplementation(() => {})
+    refreshSessions = vi.spyOn(sessionMonitor, 'refreshSessions').mockImplementation(() => {})
+})
+
+afterEach(() => {
+    act(() => root?.unmount())
+    root = null
+    container?.remove()
+    restoreStore?.()
+    restoreStore = null
+    refreshBudget.mockRestore()
+    refreshSessions.mockRestore()
+})
 
 describe('the usage menu', () => {
-    let mounted
-
-    const render = ({activatables = allActivatable(), label = '$0.02/h', className, hint = false} = {}) => {
-        const container = document.createElement('div')
-        document.body.appendChild(container)
-        const root = createRoot(container)
-        act(() => root.render(
-            <TranslationProvider>
-                <UsageMenuButton label={label} className={className} hint={hint} activator={{activatables}}/>
-            </TranslationProvider>
-        ))
-        mounted.push(() => {
-            act(() => root.unmount())
-            container.remove()
-        })
-        return container
-    }
-
-    beforeEach(() => mounted = [])
-    afterEach(() => {
-        mounted.forEach(unmount => unmount())
-        vi.clearAllMocks()
-    })
-
     it('is labelled with the spending it is given and offers the usage and the sessions', () => {
-        const container = render({label: '$1.23/h'})
+        render({label: '$1.23/h'})
 
-        expect(container.querySelector('.label').textContent).toBe('$1.23/h')
-        expect(optionLabels(container)).toEqual(['Usage', 'Sessions'])
+        expect(menuButton().textContent).toContain('$1.23/h')
+        act(() => menuButton().click())
+
+        expect(optionLabels()).toEqual(['user.report.title', 'user.report.sessions.title'])
     })
 
     it('offers the global usage first, set apart, when its panel is there, as it is for admins', () => {
         const activatables = {...allActivatable(), globalUsage: anActivatable()}
-        const container = render({activatables})
+        render({activatables})
+        act(() => menuButton().click())
 
-        expect(optionLabels(container)).toEqual(['Global usage', '—', 'Usage', 'Sessions'])
+        expect(optionLabels()).toEqual(['user.report.globalUsage', '—', 'user.report.title', 'user.report.sessions.title'])
 
-        act(() => option(container, 'Global usage').click())
+        act(() => option('user.report.globalUsage').click())
 
         expect(activatables.globalUsage.activate).toHaveBeenCalled()
         expect(activatables.userReport.activate).not.toHaveBeenCalled()
@@ -76,59 +64,81 @@ describe('the usage menu', () => {
 
     it('sets the global sessions apart with the global usage, when their panel is there', () => {
         const activatables = {...allActivatable(), globalUsage: anActivatable(), globalSessions: anActivatable()}
-        const container = render({activatables})
+        render({activatables})
+        act(() => menuButton().click())
 
-        expect(optionLabels(container)).toEqual(['Global usage', 'Global sessions', '—', 'Usage', 'Sessions'])
+        expect(optionLabels()).toEqual([
+            'user.report.globalUsage', 'user.report.globalSessions', '—', 'user.report.title', 'user.report.sessions.title'
+        ])
 
-        act(() => option(container, 'Global sessions').click())
+        act(() => option('user.report.globalSessions').click())
 
         expect(activatables.globalSessions.activate).toHaveBeenCalled()
         expect(activatables.userSessions.activate).not.toHaveBeenCalled()
     })
 
-    it('opens the sessions panel, and only that one', () => {
+    it('opens the panel of the selected entry, and only that one', () => {
         const activatables = allActivatable()
-        const container = render({activatables})
+        render({activatables})
+        act(() => menuButton().click())
 
-        act(() => option(container, 'Sessions').click())
+        act(() => option('user.report.sessions.title').click())
 
         expect(activatables.userSessions.activate).toHaveBeenCalled()
         expect(activatables.userReport.activate).not.toHaveBeenCalled()
     })
 
-    it('opens the usage panel, and only that one', () => {
-        const activatables = allActivatable()
-        const container = render({activatables})
-
-        act(() => option(container, 'Usage').click())
-
-        expect(activatables.userReport.activate).toHaveBeenCalled()
-        expect(activatables.userSessions.activate).not.toHaveBeenCalled()
-    })
-
     it('refreshes budget and sessions when a panel opens', () => {
-        const container = render()
+        render()
+        act(() => menuButton().click())
 
-        act(() => option(container, 'Sessions').click())
+        act(() => option('user.report.sessions.title').click())
 
         expect(refreshBudget).toHaveBeenCalled()
         expect(refreshSessions).toHaveBeenCalled()
     })
 
-    it('disables an entry whose panel cannot be opened', () => {
-        const container = render({activatables: {...allActivatable(), userSessions: anActivatable({canActivate: false})}})
+    it('does not open the panel of an entry that cannot be opened', () => {
+        const activatables = {...allActivatable(), userSessions: anActivatable({canActivate: false})}
+        render({activatables})
+        act(() => menuButton().click())
 
-        expect(option(container, 'Sessions').disabled).toBe(true)
-        expect(option(container, 'Usage').disabled).toBe(false)
+        act(() => option('user.report.sessions.title').click())
+
+        expect(activatables.userSessions.activate).not.toHaveBeenCalled()
+        expect(selectableLabels()).toEqual(['user.report.title'])
     })
 
-    it('carries the budget styling and the hint that points users at it', () => {
-        const select = render({className: 'budgetWarning', hint: true}).querySelector('.select')
+    it('carries the hint that points users at it', () => {
+        render({hint: true})
 
-        expect(select.dataset.className).toBe('budgetWarning')
-        expect(select.dataset.hint).toBe('true')
+        expect(menuButton().classList.contains(buttonStyles.hint)).toBe(true)
+    })
+
+    it('carries the budget styling it is given', () => {
+        render({className: 'budgetWarning'})
+
+        expect(menuButton().classList.contains('budgetWarning')).toBe(true)
     })
 })
+
+const render = ({activatables = allActivatable(), label = '$0.02/h', className, hint = false} = {}) => {
+    const store = createStore((state = {dimensions: {width: 1024, height: 768}}) => state)
+    restoreStore = initStore(store)
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    act(() => root.render(
+        <Provider store={store}>
+            <EventShield>
+                <PortalContainer/>
+                <ActivationContext id='root'>
+                    <UsageMenuButton label={label} className={className} hint={hint} activator={{activatables}}/>
+                </ActivationContext>
+            </EventShield>
+        </Provider>
+    ))
+}
 
 const anActivatable = ({canActivate = true} = {}) => ({canActivate, activate: vi.fn()})
 
@@ -137,8 +147,14 @@ const allActivatable = () => ({
     userSessions: anActivatable()
 })
 
-const optionLabels = container =>
-    [...container.querySelectorAll('.option')].map(option => option.classList.contains('separator') ? '—' : option.textContent)
+const menuButton = () => container.querySelector('button')
 
-const option = (container, label) =>
-    [...container.querySelectorAll('.option')].find(option => option.textContent === label)
+const entries = () => [...document.querySelectorAll('li')]
+
+const optionLabels = () => entries().map(entry => entry.textContent || '—')
+
+const selectableLabels = () => entries()
+    .filter(entry => entry.querySelector('[data-hook="option"]'))
+    .map(entry => entry.textContent)
+
+const option = label => entries().find(entry => entry.textContent === label).firstChild

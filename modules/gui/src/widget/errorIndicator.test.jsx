@@ -2,9 +2,9 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-import {initStore} from '~/store'
+import {currentStore, initStore} from '~/store'
 
 import {CrudItem} from './crudItem'
 import {ListItem} from './listItem'
@@ -14,12 +14,15 @@ import {PortalContainer} from './portal'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-let root, container
+let root, container, previousStore
+
+beforeEach(() => previousStore = currentStore())
 
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    initStore(previousStore)
 })
 
 describe.each([

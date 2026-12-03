@@ -1,57 +1,71 @@
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {Provider} from 'react-redux'
+import {legacy_createStore as createStore} from 'redux'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
-// Button is a passthrough that shows the icon and look it would render.
-vi.mock('~/widget/button', () => ({
-    Button: ({icon, look, onClick}) => <button data-icon={icon} data-look={look} onClick={onClick}/>
-}))
-
+import {useEnglishCatalog} from '~/scopedCatalog.test.fixtures'
+import {initStore} from '~/store'
+import lookStyles from '~/style/look.module.css'
 import {themeManager} from '~/theme'
-import {setLanguage, TranslationProvider} from '~/translate'
 
 import {ThemeSelector} from './themeSelector'
 
+useEnglishCatalog()
+
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-setLanguage('en')
+const THEME_KEY = 'sepal:theme'
 
 describe('the landing theme selector', () => {
-    let unmount
+    let root, container, restoreStore, storedTheme, previousPreference
 
-    beforeEach(() => themeManager.setPreference('dark'))
-    afterEach(() => unmount())
-
-    const render = () => {
-        const container = document.createElement('div')
-        document.body.appendChild(container)
-        const root = createRoot(container)
-        act(() => root.render(<TranslationProvider><ThemeSelector/></TranslationProvider>))
-        unmount = () => {
-            act(() => root.unmount())
-            container.remove()
-        }
-        return container
-    }
+    beforeEach(() => {
+        storedTheme = localStorage.getItem(THEME_KEY)
+        previousPreference = themeManager.preference
+        themeManager.setPreference('dark')
+    })
+    afterEach(() => {
+        act(() => root.unmount())
+        container.remove()
+        restoreStore()
+        themeManager.setPreference(previousPreference)
+        storedTheme === null ? localStorage.removeItem(THEME_KEY) : localStorage.setItem(THEME_KEY, storedTheme)
+    })
 
     it('shows the active theme as selected', () => {
-        const container = render()
+        render()
 
-        expect(themeButton(container, 'moon').dataset.look).toBe('highlight')
-        expect(themeButton(container, 'sun').dataset.look).toBe('default')
-        expect(themeButton(container, 'circle-half-stroke').dataset.look).toBe('default')
+        expect(isHighlighted(themeButton('moon'))).toBe(true)
+        expect(isHighlighted(themeButton('sun'))).toBe(false)
+        expect(isHighlighted(themeButton('circle-half-stroke'))).toBe(false)
     })
 
     it('switches the theme and shows the choice as selected', () => {
-        const container = render()
+        render()
 
-        act(() => themeButton(container, 'sun').click())
+        act(() => themeButton('sun').click())
 
         expect(themeManager.preference).toBe('light')
-        expect(themeButton(container, 'sun').dataset.look).toBe('highlight')
-        expect(themeButton(container, 'moon').dataset.look).toBe('default')
+        expect(isHighlighted(themeButton('sun'))).toBe(true)
+        expect(isHighlighted(themeButton('moon'))).toBe(false)
     })
+
+    const render = () => {
+        const store = createStore((state = {dimensions: {width: 1280, height: 800}}) => state)
+        restoreStore = initStore(store)
+        container = document.createElement('div')
+        document.body.appendChild(container)
+        root = createRoot(container)
+        act(() => root.render(
+            <Provider store={store}>
+                <ThemeSelector/>
+            </Provider>
+        ))
+    }
+
+    const themeButton = icon =>
+        container.querySelector(`button:has([data-icon=${icon}])`)
 })
 
-const themeButton = (container, icon) =>
-    container.querySelector(`button[data-icon=${icon}]`)
+const isHighlighted = button => button.classList.contains(lookStyles.highlight)

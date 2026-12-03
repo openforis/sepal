@@ -1041,6 +1041,7 @@ describe('waitUntilDockerIsAvailable', () => {
             instanceTypes: INSTANCE_TYPES,
             sandboxSessionApiKey: SESSION_API_KEY,
             userPublicKeys: USER_PUBLIC_KEYS,
+            _dockerRetryDelayMs: 0,
         })
         assert.equal(await provisioner.provisionInstance(makeInstance()), undefined)
     })

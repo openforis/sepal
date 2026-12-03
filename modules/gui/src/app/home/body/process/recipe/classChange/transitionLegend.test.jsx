@@ -2,29 +2,31 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {NEVER, of, Subject} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import {selectFrom} from '~/stateUtils'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 // How a Class Change's transition legend follows its images, through the real toolbar, image and Legend panels over a
 // real store: the commit applying an image derives the legend in its own action, keeping what the user customised of
 // each transition, and opening the recipe, reading its sources or opening the Legend writes nothing. Earth Engine
 // answers each source when a test says so.
 
-const fake = vi.hoisted(() => ({requests: []}))
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', async () => {
-    const {NEVER, of, Subject} = await import('rxjs')
+const fake = {requests: []}
+const io = {storage: null}
+stubPanelApi(() => {
     const request = key => {
         const answer$ = new Subject()
         fake.requests.push({key, answer$})
         return answer$
     }
-    return {default: {
+    return {
         recipe: {save$: request => io.storage.save$(request), load$: () => NEVER, loadAll$: () => of(LISTING)},
         gee: {
             assetMetadata$: ({asset}) => request(`metadata:${asset}`),
@@ -32,30 +34,10 @@ vi.mock('~/apiRegistry', async () => {
             datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}}),
             bands$: ({asset}) => request(`bands:${asset}`)
         }
-    }}
-})
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : `${key}`}))
-vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
-// The panels a test opens are open until applied, cancelled or closed; no other is.
-const panels = vi.hoisted(() => ({open: new Set()}))
-vi.mock('~/widget/activation/activatable', async () => {
-    const React = await import('react')
-    return {
-        withActivatable: ({id}) => Component => class extends React.Component {
-            state = {active: true}
-
-            render() {
-                return panels.open.has(id) && this.state.active
-                    ? <Component {...this.props} activatable={{
-                        active: true, activate: () => this.setState({active: true}), deactivate: () => this.setState({active: false})
-                    }}/>
-                    : null
-            }
-        }
     }
 })
+stubMessages((key, values) => values ? `${key} ${JSON.stringify(values)}` : `${key}`)
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: classChange} = await import('./classChange')
 const {ClassChangeToolbar} = await import('./panels/classChangeToolbar')
 const {committedRecipe} = await import('~/app/home/body/process/recipe/editing/derivedResult')
@@ -63,22 +45,21 @@ const {defaultColor} = await import('~/widget/form/colorInput')
 const {EventShield} = await import('~/widget/eventShield')
 const {PortalContainer, PortalContext} = await import('~/widget/portal')
 
-addRecipeType(classChange())
+registerPanelRecipeTypes(() => [classChange()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-let root, store, modelWrites
+let root, container, store, modelWrites
 
 beforeEach(() => {
     fake.requests = []
-    panels.open.clear()
 })
-
-afterEach(disposeInstalledSessions)
 
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
+    container?.remove()
+    disposeInstalledSessions()
 })
 
 describe('a Class Change opened', () => {
@@ -212,7 +193,6 @@ const metadata = classesByBand => ({
 })
 
 async function open(recipe, openPanels = []) {
-    openPanels.forEach(id => panels.open.add(id))
     const initialState = {
         user: {currentUser: {googleTokens: {accessToken: 'token'}}},
         process: {
@@ -240,13 +220,13 @@ async function open(recipe, openPanels = []) {
     opening.openIn(store)
     // Opening the recipe as navigation does is not one of the editor's writes.
     modelWrites = []
-    const container = document.createElement('div')
+    container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
     await act(async () => root.render(
         <Provider store={store}>
             <SourceRuntimeProvider>
-                <Recipe id={ID}>
+                <PanelRecipe id={ID}>
                     <EventShield>
                         <PortalContainer/>
                         <PortalContainer id='panels'/>
@@ -254,10 +234,13 @@ async function open(recipe, openPanels = []) {
                             <ClassChangeToolbar/>
                         </PortalContext>
                     </EventShield>
-                </Recipe>
+                </PanelRecipe>
             </SourceRuntimeProvider>
         </Provider>
     ))
+    for (const panel of openPanels) {
+        await openPanel(ID, panel)
+    }
     await settled()
 }
 

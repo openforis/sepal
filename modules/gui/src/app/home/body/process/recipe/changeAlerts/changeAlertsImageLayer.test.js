@@ -1,26 +1,26 @@
-import {describe, expect, it, vi} from 'vitest'
+import {Observable, of} from 'rxjs'
+import {describe, expect, it} from 'vitest'
+
+import {stubPanelApi} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+import {recipeRendererFor} from '../../recipeImageLayers'
+import {layerFormMount, stubLayerFormShell} from '../map/recipeLayerForm.test.fixtures'
+import {buildMapDependencyGraph} from '../outputs/mapDependencyGraph'
+import {canPreview, createRecipeOutput} from '../outputs/recipeOutput'
+import {bandPresentation, mapProducts} from './bands'
+import {describedByRuntime, observedSegmentsAsset, segmentsAssetMetadata} from './observedReference.test.fixtures'
 
 // The Change Alerts layer form over a saved recipe whose mosaic cannot be built: dates or sources an initialized recipe
-// can still hold. The form reads the product as the map does and settles as the map area merges its writes; what it
-// offers is read from its own controls. Its reference asset has been observed and described, as the runtime does
-// before anything is drawn (observedReference.test.fixtures.js), so what is refused here is the configuration alone.
+// can still hold. The form is the renderer the registry names, given the read of the product as the layer gives it, in a
+// map area that merges its writes. What it offers is read from its own controls. Its reference asset has been observed
+// and described, as the runtime does before anything is drawn (observedReference.test.fixtures.js), so what is refused
+// here is the configuration alone.
 
-vi.mock('~/compose', () => ({
-    compose: Component => Component,
-    composeHoC: () => Component => Component
-}))
-
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-
-vi.mock('~/app/home/body/process/recipeTypeRegistry', async () => {
-    const {bandPresentation, mapProducts} = await import('./bands')
-    return {getRecipeType: () => ({bandPresentation, mapProducts})}
-})
-
-const {ChangeAlertsImageLayer} = await import('./changeAlertsImageLayer')
-const {buildMapDependencyGraph} = await import('../outputs/mapDependencyGraph')
-const {canPreview, layerProduct, readRecipeOutput} = await import('../outputs/recipeOutput')
-const {describedByRuntime, observedSegmentsAsset, segmentsAssetMetadata} = await import('./observedReference.test.fixtures')
+stubPanelApi(() => ({recipe: {save$: () => new Observable(), load$: () => new Observable(), loadAll$: () => of([])}}))
+stubMessages(key => [key].flat().join('.'))
+const shell = stubLayerFormShell()
+const mount = layerFormMount()
 
 describe.each([
     ['dates that name no day', {date: {monitoringEnd: '2024-02-30'}}],
@@ -28,23 +28,23 @@ describe.each([
 ])('the Change Alerts layer form over %s', (_case, broken) => {
     const MOSAIC = {visualizationType: 'monitoring', mosaicType: 'latest'}
 
-    it('offers no mosaic style and no preview, and still changes mode', () => {
-        const form = layerForm({recipe: changeAlerts(broken), layerConfig: MOSAIC})
+    it('offers no mosaic style and no preview, and still changes mode', async () => {
+        const form = await layerForm({recipe: changeAlerts(broken), layerConfig: MOSAIC})
 
         expect(form.presets()).toEqual([])
         expect(form.selections()).toEqual([])
         expect(form.previewable()).toBe(false)
 
-        form.chooseMode('changes')
+        await form.chooseMode('changes')
 
         expect(form.selections().map(({bands}) => bands)).toEqual([['confidence']])
         expect(form.previewable()).toBe(true)
     })
 
-    it('selects the mosaic\'s first style, and can be previewed, once the recipe is corrected', () => {
-        const form = layerForm({recipe: changeAlerts(broken), layerConfig: MOSAIC})
+    it('selects the mosaic\'s first style, and can be previewed, once the recipe is corrected', async () => {
+        const form = await layerForm({recipe: changeAlerts(broken), layerConfig: MOSAIC})
 
-        form.edit(changeAlerts())
+        await form.edit(changeAlerts())
 
         expect(form.selections().map(({bands}) => bands)).toEqual([['red', 'green', 'blue']])
         expect(form.presets()).not.toEqual([])
@@ -61,32 +61,32 @@ describe.each([
 ])('the Change Alerts layer form over %s', (_case, date) => {
     const MOSAIC = {visualizationType: 'monitoring', mosaicType: 'latest'}
 
-    it('offers no style and no preview in either mode, and switches between them', () => {
-        const form = layerForm({recipe: changeAlerts({date}), layerConfig: MOSAIC})
+    it('offers no style and no preview in either mode, and switches between them', async () => {
+        const form = await layerForm({recipe: changeAlerts({date}), layerConfig: MOSAIC})
 
-        form.chooseMode('changes')
+        await form.chooseMode('changes')
 
         expect(form.presets()).toEqual([])
         expect(form.selections()).toEqual([])
         expect(form.previewable()).toBe(false)
 
-        form.chooseMode('calibration')
+        await form.chooseMode('calibration')
 
         expect(form.layerConfig().visualizationType).toBe('calibration')
         expect(form.presets()).toEqual([])
         expect(form.previewable()).toBe(false)
     })
 
-    it('selects the first style of the mode it shows once the period is corrected, in either mode', () => {
-        const form = layerForm({recipe: changeAlerts({date}), layerConfig: MOSAIC})
-        form.chooseMode('changes')
+    it('selects the first style of the mode it shows once the period is corrected, in either mode', async () => {
+        const form = await layerForm({recipe: changeAlerts({date}), layerConfig: MOSAIC})
+        await form.chooseMode('changes')
 
-        form.edit(changeAlerts())
+        await form.edit(changeAlerts())
 
         expect(form.selections().map(({bands}) => bands)).toEqual([['confidence']])
         expect(form.previewable()).toBe(true)
 
-        form.chooseMode('monitoring')
+        await form.chooseMode('monitoring')
 
         expect(form.selections().map(({bands}) => bands)).toEqual([['red', 'green', 'blue']])
         expect(form.previewable()).toBe(true)
@@ -114,61 +114,32 @@ const changeAlerts = ({date = {}, sources = {}} = {}) => ({
     }
 })
 
-// The form mounted on its recipe's own map, rendered after every change. A form that keeps writing never settles, and
-// fails here.
-const layerForm = ({recipe, layerConfig}) => {
-    const writes = []
-    const pending = []
-    const propsFor = (recipe, layerConfig) => ({
-        initialized: recipe.ui.initialized,
-        map: {},
-        layer: null,
-        currentRecipe: recipe,
-        recipe,
-        source: {id: 'this-recipe'},
-        layerConfig,
-        imageOutput: readRecipeOutput({
-            recipe,
-            product: layerProduct(recipe, layerConfig),
-            graph: buildMapDependencyGraph({recipe, loadedRecipes: {[recipe.id]: recipe}}),
-            heldFor: key => key.kind === 'DESCRIBE' ? describedByRuntime([recipe]) : null
-        }),
-        mapArea: {updateLayerConfig: changes => pending.push(changes)}
-    })
-    const form = new ChangeAlertsImageLayer(propsFor(recipe, layerConfig))
-    const update = props => {
-        const previous = form.props
-        form.props = props
-        form.render()
-        form.componentDidUpdate(previous)
-    }
-    const settle = () => {
-        for (let rounds = 0; pending.length; rounds++) {
-            if (rounds === 10) {
-                throw new Error(`The layer form did not settle: ${JSON.stringify(pending)}`)
-            }
-            const changes = pending.shift()
-            writes.push(changes)
-            update(propsFor(form.props.recipe, {...form.props.layerConfig, ...changes}))
-        }
-    }
-    form.render()
-    form.componentDidMount()
-    settle()
+const output = createRecipeOutput(() => ({bandPresentation, mapProducts}))
+
+const read = (recipe, layerConfig) => output.read({
+    recipe,
+    product: output.layer(recipe, layerConfig).product,
+    graph: buildMapDependencyGraph({recipe, loadedRecipes: {[recipe.id]: recipe}}),
+    heldFor: key => key.kind === 'DESCRIBE' ? describedByRuntime([recipe]) : null
+})
+
+const mode = name => `process.changeAlerts.imageLayerForm.visualizationType.${name}.label`
+
+async function layerForm({recipe, layerConfig}) {
+    const mounted = await mount({Form: recipeRendererFor('CHANGE_ALERTS'), recipe, layerConfig, read})
+    const selections = () => mounted.writes.filter(changes => 'visParams' in changes).map(({visParams}) => visParams)
     return {
-        presets: () => form.renderVisualizationSelector().props.presetOptions,
-        selections: () => writes.filter(changes => 'visParams' in changes).map(({visParams}) => visParams),
-        layerConfig: () => form.props.layerConfig,
-        previewable: () => canPreview(form.props.imageOutput) && Boolean(form.props.layerConfig.visParams),
-        chooseMode: visualizationType => {
-            writes.length = 0
-            form.renderVisualizationType().props.onChange(visualizationType)
-            settle()
+        presets: () => shell.selector.presetOptions,
+        selections,
+        layerConfig: mounted.layerConfig,
+        previewable: () => canPreview(read(mounted.recipe(), mounted.layerConfig())) && Boolean(mounted.layerConfig().visParams),
+        chooseMode: async name => {
+            mounted.writes.length = 0
+            await mounted.choose(mode(name))
         },
-        edit: recipe => {
-            writes.length = 0
-            update(propsFor(recipe, form.props.layerConfig))
-            settle()
+        edit: async recipe => {
+            mounted.writes.length = 0
+            await mounted.edit(recipe)
         }
     }
 }

@@ -1,85 +1,91 @@
-// Whose usage the statistics show, and how. connect() is mocked away, so the stream prop it would inject
-// subscribes directly. The label and the sideways scrolling are passthroughs, and each tooltip renders
-// its content beside the page, in the order of the months.
+// Whose usage the statistics show, and how, over the real store and widgets. The sessions gateway is the
+// boundary; each month's per-instance-type breakdown is read the way a user does, by hovering the month.
 
 import {act} from 'react'
-import {createPortal} from 'react-dom'
 import {createRoot} from 'react-dom/client'
+import {Provider} from 'react-redux'
+import {legacy_createStore as createStore} from 'redux'
 import {of, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-vi.mock('~/connect', () => ({connect: () => component => component}))
-vi.mock('~/apiRegistry', () => ({default: {sessions: {usage$: vi.fn(), userUsage$: vi.fn(), globalUsage$: vi.fn()}}}))
-vi.mock('~/widget/icon', () => ({Icon: ({name}) => <span className={name}/>}))
-vi.mock('~/widget/scrollable', () => ({Scrollable: ({children}) => <div>{children}</div>}))
-vi.mock('~/widget/widget', () => ({
-    Widget: ({label, tooltip, children}) =>
-        <div>
-            <label>{label}</label>
-            <div className='content'>{children}</div>
-            <div data-widget-tooltip>{tooltip}</div>
-        </div>
-}))
-vi.mock('~/widget/tooltip', () => ({
-    Tooltip: ({msg, children}) =>
-        <>
-            {children}
-            {createPortal(<div data-tooltip>{msg}</div>, document.body)}
-        </>
-}))
-
-import api from '~/apiRegistry'
-import {setLanguage, TranslationProvider} from '~/translate'
+import {stubPanelApi} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
+import {initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {EventShield} from '~/widget/eventShield'
+import {PortalContainer} from '~/widget/portal'
 
 import {USAGE_COLORS} from './usageColors'
 import {UsageStatistics} from './usageStatistics'
 
+stubMessages((key, values) => key === 'user.userDetails.form.usage.avgMaxValue'
+    ? `avg ${values.avg}%, max ${values.max}%`
+    : key
+)
+
+const gateway = {usage$: vi.fn(), userUsage$: vi.fn(), globalUsage$: vi.fn()}
+
+stubPanelApi(() => ({
+    sessions: {
+        usage$: () => gateway.usage$(),
+        userUsage$: username => gateway.userUsage$(username),
+        globalUsage$: () => gateway.globalUsage$()
+    }
+}))
+
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-setLanguage('en')
+const TOOLTIP_DELAY_MS = 750
+const TOOLTIP_CLOSE_MS = 1000
 
-const stream = (_name, stream$, onNext, onError) => {
-    stream$?.subscribe({next: onNext, error: onError})
-    return {active: false}
-}
+let root, container, restoreStore
+
+beforeEach(() => {
+    gateway.usage$.mockReset().mockReturnValue(of(usage))
+    gateway.userUsage$.mockReset().mockReturnValue(of(usage))
+    gateway.globalUsage$.mockReset().mockReturnValue(of(usage))
+})
+
+afterEach(() => {
+    act(() => root.unmount())
+    container.remove()
+    restoreStore()
+    vi.useRealTimers()
+})
 
 describe('the usage statistics', () => {
-    let mounted
-
-    beforeEach(() => {
-        mounted = []
-        vi.mocked(api.sessions.usage$).mockReset().mockReturnValue(of(usage))
-        vi.mocked(api.sessions.userUsage$).mockReset().mockReturnValue(of(usage))
-        vi.mocked(api.sessions.globalUsage$).mockReset().mockReturnValue(of(usage))
-    })
-    afterEach(() => mounted.forEach(unmount => unmount()))
-
     it('shows the current user their own usage when no user is named', () => {
         render()
 
-        expect(api.sessions.usage$).toHaveBeenCalled()
-        expect(api.sessions.userUsage$).not.toHaveBeenCalled()
+        expect(gateway.usage$).toHaveBeenCalled()
+        expect(gateway.userUsage$).not.toHaveBeenCalled()
     })
 
     it('shows the named user\'s usage', () => {
         render({username: 'bob'})
 
-        expect(api.sessions.userUsage$).toHaveBeenCalledWith('bob')
-        expect(api.sessions.usage$).not.toHaveBeenCalled()
+        expect(gateway.userUsage$).toHaveBeenCalledWith('bob')
+        expect(gateway.usage$).not.toHaveBeenCalled()
     })
 
     it('shows every user\'s usage when global', () => {
         render({global: true})
 
-        expect(api.sessions.globalUsage$).toHaveBeenCalled()
-        expect(api.sessions.usage$).not.toHaveBeenCalled()
-        expect(api.sessions.userUsage$).not.toHaveBeenCalled()
+        expect(gateway.globalUsage$).toHaveBeenCalled()
+        expect(gateway.usage$).not.toHaveBeenCalled()
+        expect(gateway.userUsage$).not.toHaveBeenCalled()
     })
 
-    it('lists the totals of each month, as reported', () => {
-        expect(rows(render())).toEqual([
-            ['Aug 2026', '12', '$ 3.20', 'avg 20%, max 90%', 'avg 40%, max 60%', 'Not available', '1.00 kB/s'],
-            ['Jun 2026', '3', '$ 0.06', 'avg 5%, max 10%', 'avg 20%, max 30%', 'Not available', '—']
+    it('lists the totals of each month, as reported, under a heading for each column', () => {
+        render()
+
+        expect(headers()).toEqual([
+            'user.userDetails.form.usage.month', 'user.userDetails.form.usage.hours', 'user.userDetails.form.usage.cost',
+            'user.userSession.usage.cpu', 'user.userSession.usage.ram', 'user.userSession.usage.gpu',
+            'user.userDetails.form.usage.network'
+        ])
+        expect(rows(container)).toEqual([
+            ['Aug 2026', '12', '$ 3.20', 'avg 20%, max 90%', 'avg 40%, max 60%', NOT_AVAILABLE, '1.00 kB/s'],
+            ['Jun 2026', '3', '$ 0.06', 'avg 5%, max 10%', 'avg 20%, max 30%', NOT_AVAILABLE, '—']
         ])
     })
 
@@ -87,20 +93,17 @@ describe('the usage statistics', () => {
     it('shows a month\'s usage per instance type when it is hovered', () => {
         render()
 
-        expect(rows(tooltips()[0])).toEqual([
-            ['t1', '10', '$ 0.20', 'avg 12%, max 96%', 'avg 35%, max 50%', 'Not available', '1.00 kB/s'],
-            ['m3.medium', '2', '—', 'avg 50%, max 80%', 'avg 60%, max 70%', 'Not available', '—']
+        const breakdown = hovered(monthRow('Aug 2026'), tooltip => rows(tooltip))
+
+        expect(breakdown).toEqual([
+            ['t1', '10', '$ 0.20', 'avg 12%, max 96%', 'avg 35%, max 50%', NOT_AVAILABLE, '1.00 kB/s'],
+            ['m3.medium', '2', '—', 'avg 50%, max 80%', 'avg 60%, max 70%', NOT_AVAILABLE, '—']
         ])
     })
 
-    it('heads each column', () => {
-        const headers = [...render().querySelectorAll('th')].map(({textContent}) => textContent)
-
-        expect(headers).toEqual(['Month', 'Hours', 'Cost', 'CPU', 'RAM', 'GPU', 'Network'])
-    })
-
     it('places the average and maximum of a metric along its line, in the colour of the metric', () => {
-        const [cpu, ram] = render().querySelectorAll('[role=img]')
+        render()
+        const [cpu, ram] = monthRow('Aug 2026').querySelectorAll('[role=img]')
         const [average, maximum] = cpu.children
 
         expect(average.style.width).toBe('20%')
@@ -110,17 +113,21 @@ describe('the usage statistics', () => {
     })
 
     it('explains the line with an example of 40% average and 90% maximum', () => {
-        const [text, example] = render().querySelector('[data-widget-tooltip]').firstChild.children
+        render()
+
+        const [text, example] = hovered(container.querySelector('[data-feedback="tooltip"]'), tooltip => [...tooltip.firstChild.children])
         const [average, maximum] = example.querySelector('[role=img]').children
 
-        expect(text.textContent).toBe('CPU, RAM and GPU show the average using a solid bar, and the maximum with a tick.')
-        expect(example.textContent).toBe('Example, 40% average, 90% max:')
+        expect(text.textContent).toBe('user.userDetails.form.usage.meterExample')
+        expect(example.textContent).toBe('user.userDetails.form.usage.meterExampleValues')
         expect(average.style.width).toBe('40%')
         expect(maximum.style.left).toBe('90%')
     })
 
     it('leaves the bare line for a metric that was not measured', () => {
-        const gpu = render().querySelector('[aria-label="Not available"]')
+        render()
+
+        const gpu = monthRow('Aug 2026').querySelector(`[aria-label="${NOT_AVAILABLE}"]`)
 
         expect(gpu.style.getPropertyValue('--color')).toBe(USAGE_COLORS.gpu)
         expect(gpu.childElementCount).toBe(0)
@@ -128,41 +135,50 @@ describe('the usage statistics', () => {
 
     it('shows the GPU usage of a month that has one', () => {
         const [month] = usage.months
-        vi.mocked(api.sessions.usage$).mockReturnValue(of({
+        gateway.usage$.mockReturnValue(of({
             months: [{...month, overall: {...month.overall, gpu: metric(30, 70)}}]
         }))
+        render()
 
-        expect(rows(render())[0][5]).toBe('avg 30%, max 70%')
+        expect(rows(container)[0][5]).toBe('avg 30%, max 70%')
     })
 
     it('says so when nothing has been recorded', () => {
-        vi.mocked(api.sessions.usage$).mockReturnValue(of({months: []}))
+        gateway.usage$.mockReturnValue(of({months: []}))
+        render()
 
-        expect(content(render())).toBe('No usage recorded')
+        expect(container.textContent).toContain('user.userDetails.form.usage.noData')
+        expect(container.querySelector('table')).toBeNull()
     })
 
     it('says so when the usage cannot be loaded', () => {
-        vi.mocked(api.sessions.usage$).mockReturnValue(throwError(() => new Error('down')))
+        gateway.usage$.mockReturnValue(throwError(() => new Error('down')))
+        render()
 
-        expect(content(render())).toBe('Could not load usage data')
+        expect(container.textContent).toContain('user.userDetails.form.usage.error')
+        expect(container.querySelector('table')).toBeNull()
     })
-
-    const render = props => {
-        const container = document.createElement('div')
-        document.body.appendChild(container)
-        const root = createRoot(container)
-        act(() => root.render(
-            <TranslationProvider>
-                <UsageStatistics stream={stream} {...props}/>
-            </TranslationProvider>
-        ))
-        mounted.push(() => {
-            act(() => root.unmount())
-            container.remove()
-        })
-        return container
-    }
 })
+
+const NOT_AVAILABLE = 'user.userDetails.form.usage.notAvailable'
+
+const render = props => {
+    const store = createStore(
+        (state = {dimensions: {width: 1024, height: 768}}, action) => action.reduce ? action.reduce(state) : state
+    )
+    restoreStore = initStore(store)
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    act(() => root.render(
+        <Provider store={store}>
+            <EventShield>
+                <PortalContainer/>
+                <UsageStatistics {...props}/>
+            </EventShield>
+        </Provider>
+    ))
+}
 
 const metric = (avg, max) => ({avg, max})
 
@@ -187,5 +203,22 @@ const rows = element => [...element.querySelector('table').querySelectorAll(':sc
     .map(row => [...row.querySelectorAll('td')].map(cell =>
         cell.querySelector('[role=img]')?.getAttribute('aria-label') ?? cell.textContent
     ))
-const tooltips = () => [...document.querySelectorAll('[data-tooltip]')]
-const content = container => container.querySelector('.content').textContent
+
+const headers = () => [...container.querySelectorAll('th')].map(({textContent}) => textContent)
+
+const monthRow = month => [...container.querySelectorAll('tbody > tr')].find(row => row.firstChild.textContent === month)
+
+// What the tooltip of `element` shows while it is hovered, read by `read`.
+const hovered = (element, read) => {
+    vi.useFakeTimers()
+    try {
+        act(() => element.dispatchEvent(new MouseEvent('mouseover', {bubbles: true})))
+        act(() => vi.advanceTimersByTime(TOOLTIP_DELAY_MS))
+        const result = read(document.querySelector('.rc-tooltip:not(.rc-tooltip-hidden) .rc-tooltip-inner'))
+        act(() => element.dispatchEvent(new MouseEvent('mouseout', {bubbles: true})))
+        act(() => vi.advanceTimersByTime(TOOLTIP_CLOSE_MS))
+        return result
+    } finally {
+        vi.useRealTimers()
+    }
+}

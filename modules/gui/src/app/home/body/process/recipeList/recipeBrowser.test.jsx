@@ -1,40 +1,27 @@
 import {act} from 'react'
-import {createRoot} from 'react-dom/client'
-import {legacy_createStore as createStore} from 'redux'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-import {initStore} from '~/store'
+import {guiRoot} from '~/guiRoot.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import * as crudItem from '~/widget/crudItem'
+import * as fastList from '~/widget/fastList'
+import * as listItem from '~/widget/listItem'
 
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/widget/tooltip', () => ({Tooltip: ({children}) => children}))
-vi.mock('../recipeTypeRegistry', () => ({getRecipeTypeName: type => type}))
-// The real panel renders through a portal that this isolated test has no root for. Its Cancel is the real
-// one: which key it answers to, beside the search box's own, is part of what is tested here.
-vi.mock('~/widget/panel/panel', async () => {
-    const {PanelButtons} = await import('~/widget/panel/panelButtons')
-    const Pass = ({children}) => <div>{children}</div>
-    const Panel = Object.assign(Pass, {
-        Header: () => null,
-        Content: Pass,
-        Buttons: Object.assign(Pass, {
-            Main: Pass,
-            Cancel: PanelButtons.Cancel
-        })
-    })
-    return {Panel}
-})
-vi.mock('~/widget/fastList', () => ({
+import {registerPanelRecipeTypes, stubPanelFunctions} from '../recipeSession/panelDependencies.test.fixtures'
+import {RecipeBrowser} from './recipeBrowser'
+
+stubMessages(key => key)
+registerPanelRecipeTypes(() => ['MOSAIC', 'CCDC', 'TIME_SERIES'].map(id => ({id, labels: {name: id}})))
+stubPanelFunctions(fastList, {
     FastList: ({items, itemKey, itemRenderer}) =>
         items.map(item => <div key={itemKey(item)}>{itemRenderer(item, false)}</div>)
-}))
-vi.mock('~/widget/listItem', () => ({
+})
+stubPanelFunctions(listItem, {
     ListItem: ({children, onClick}) => <div data-row onClick={onClick}>{children}</div>
-}))
-vi.mock('~/widget/crudItem', () => ({
+})
+stubPanelFunctions(crudItem, {
     CrudItem: ({description, metadata}) => <><div data-name>{description}</div><div data-type>{metadata}</div></>
-}))
-
-import {RecipeBrowser} from './recipeBrowser'
+})
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -187,17 +174,10 @@ let container
 
 // The search box asks the store how wide the window is.
 const mount = props => {
-    initStore(createStore((state = {dimensions: {width: 1200, height: 900}}) => state))
-    container = document.createElement('div')
-    document.body.appendChild(container)
-    const root = createRoot(container)
-    act(() => root.render(
-        <RecipeBrowser folders={folders} recipes={recipes} onSelect={() => {}} onCancel={() => {}} {...props}/>
-    ))
-    mounted.push(() => {
-        act(() => root.unmount())
-        container.remove()
-    })
+    const root = guiRoot()
+    container = root.container
+    root.render(<RecipeBrowser folders={folders} recipes={recipes} onSelect={() => {}} onCancel={() => {}} {...props}/>)
+    mounted.push(root.dispose)
 }
 
 const rowNames = () => [...container.querySelectorAll('[data-name]')].map(row => row.textContent)
@@ -231,6 +211,6 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-    mounted.forEach(unmount => unmount())
+    mounted.reverse().forEach(unmount => unmount())
     vi.useRealTimers()
 })

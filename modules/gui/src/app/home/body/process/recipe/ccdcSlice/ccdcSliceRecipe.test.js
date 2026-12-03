@@ -1,5 +1,16 @@
-import moment from 'moment'
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
+
+import {buildRecipeDependencyGraph} from '#sepal/recipe/source/dependencyGraph'
+import {sliceOutputBands} from '#sepal/recipe/type/ccdcSlice'
+import {registerPanelRecipeTypes} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+import {readRecipeOutput} from '../outputs/recipeOutput'
+import {submitRetrieve} from '../retrieve/recipeTaskSubmitter'
+import {useRetrieveDelivery} from '../retrieve/retrieveDelivery.test.fixtures'
+import createSliceType from './ccdcSlice'
+import {retrieveTask} from './ccdcSliceRecipe'
+import {sliceRequest} from './sliceEvidence'
 
 // What a CCDC Slice retrieval submits, from the selection the panel holds to the task that leaves: the selection is
 // base bands and measures; what leaves for Earth Engine is the band names they ask for, checked against the slice's
@@ -7,43 +18,9 @@ import {describe, expect, it, vi} from 'vitest'
 // survive over exactly those bands. The slice's declaration, the common read, the decision and the generic
 // submitter are the real ones; the terminal a Retrieve panel's acquisition would retain is supplied.
 
-vi.mock('~/app/home/body/process/recipe', () => ({recipeActionBuilder: () => () => ({})}))
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-
-const submitted = vi.hoisted(() => [])
-vi.mock('~/apiRegistry', () => ({
-    default: {
-        tasks: {
-            submit$: task => {
-                submitted.push(task)
-                return {subscribe: () => {}}
-            }
-        }
-    }
-}))
-
-// Filled in below rather than inside the factory: the slice's own answers are the real ones, and the
-// modules holding them import the registry themselves.
-const registry = vi.hoisted(() => ({}))
-vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({getRecipeType: type => registry[type]}))
-
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-
-const {sliceOutputBands} = await import('#sepal/recipe/type/ccdcSlice')
-const {buildRecipeDependencyGraph} = await import('#sepal/recipe/source/dependencyGraph')
-const {materializedTemplates, sliceRequest} = await import('./sliceEvidence')
-const {retrieveTask} = await import('./ccdcSliceRecipe')
-const {readRecipeOutput} = await import('../outputs/recipeOutput')
-const {submitRetrieve} = await import('../retrieve/retrieveOutput')
-
-registry.CCDC_SLICE = {
-    getDateRange: recipe => {
-        const date = moment.utc(recipe.model.date.date, 'YYYY-MM-DD')
-        return [date, date]
-    },
-    getPreSetVisualizations: (recipe, evidence) => materializedTemplates(recipe, evidence?.segments)
-}
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
+registerPanelRecipeTypes(() => [createSliceType()])
+const delivery = useRetrieveDelivery()
 
 const NDVI = {id: 't-ndvi', bands: ['ndvi'], type: 'continuous', palette: ['#000', '#fff']}
 const NDVI_RMSE = {id: 't-rmse', bands: ['ndvi_rmse'], type: 'continuous', palette: ['#000', '#fff']}
@@ -109,11 +86,10 @@ const readOf = recipe => {
 }
 
 const submit = recipe => {
-    submitted.length = 0
     const submittedOptions = recipe.ui.retrieveOptions
     const read = readOf(recipe)
-    submitRetrieve({...read, request: sliceRequest({output: read.output, retrieveOptions: submittedOptions}), task: retrieveTask})
-    return submitted[0]?.params.image
+    submitRetrieve({read: () => read, retrieveOptions: submittedOptions, requestOf: sliceRequest, task: retrieveTask, formatTitle: ({name}) => name})
+    return delivery.tasks[0]?.params.image
 }
 
 describe('submitting a slice retrieval', () => {

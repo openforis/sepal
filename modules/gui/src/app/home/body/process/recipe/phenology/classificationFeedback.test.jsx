@@ -3,14 +3,18 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {of} from 'rxjs'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as formatter from '~/translate'
 import {EventShield} from '~/widget/eventShield'
+import {Notifications} from '~/widget/notifications'
 import {PortalContainer, PortalContext} from '~/widget/portal'
+import * as tooltipView from '~/widget/tooltip'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
 
 // A Phenology analysing a band its selected Classification computes trains that Classification's classifier: where it
@@ -19,43 +23,36 @@ import {tooltipText} from '~/widget/tooltip.test.fixtures'
 // it. The panel, store, source runtime and recipe types are real; the recipe reads answer from stored records, Earth
 // Engine an asset's bands at once.
 
-const stored = vi.hoisted(() => ({records: {}}))
-vi.mock('~/apiRegistry', () => ({default: {
+const stored = {records: {}}
+stubPanelApi(() => ({
     gee: {
         bands$: () => of(['red', 'nir'].map(name => ({name, arrayDimensions: 0}))),
         assetMetadata$: () => of({bandNames: ['red', 'nir'], properties: {}}),
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
     },
     recipe: {load$: id => of(stored.records[id]), loadAll$: () => of(LISTING), save$: () => of()}
-}}))
-vi.mock('~/translate', () => ({msg: (key, values) => {
-    const text = [key].flat().join('.')
-    return values ? `${text} ${JSON.stringify(values)}` : text
-}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
+}))
+stubPanelFunctions(formatter, {
+    msg: (key, values) => {
+        const text = [key].flat().join('.')
+        return values ? `${text} ${JSON.stringify(values)}` : text
+    }
+})
+stubPanelFunctions(Notifications, {error: () => {}})
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltipView, {
     Tooltip: ({msg, disabled, children}) => !disabled && [msg].flat().map(tooltipText).some(line => typeof line === 'string')
         ? <span data-tooltip={JSON.stringify([msg].flat().map(tooltipText).filter(line => typeof line === 'string'))}>{children}</span>
         : children
-}))
-// The Sources panel is open.
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: () => Component => props => (
-        <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-    )
-}))
+})
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: phenology} = await import('./phenology')
 const {default: classification} = await import('../classification/classification')
 const {default: opticalMosaic} = await import('../opticalMosaic/opticalMosaic')
 const {Sources} = await import('./panels/sources/sources')
 const {retrieveAvailability} = await import('../requirements/operationAvailability')
 
-addRecipeType(phenology())
-addRecipeType(classification())
-addRecipeType(opticalMosaic())
+registerPanelRecipeTypes(() => [phenology(), classification(), opticalMosaic()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -67,6 +64,22 @@ afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+})
+
+it('locates incompatible classifier inputs at Sources through the registered recipe type', () => {
+    const recipe = phenologyRecipe({band: 'probability_1'})
+    Object.assign(recipe.model.sources, {dataSetType: 'RADAR', dataSets: {SENTINEL_1: ['SENTINEL_1']}})
+    const records = [recipe, classificationRecipe({classifier: RANDOM_FOREST, points: true}), mosaicRecipe()]
+    const state = {process: {loadedRecipes: Object.fromEntries(records.map(record => [record.id, record]))}}
+
+    const {gate} = retrieveAvailability({state, recipe, heldFor: () => null})
+
+    expect(gate).toMatchObject({
+        withdraw: true, read: {
+            item: {path: ['model', 'sources', 'dataSets']},
+            verdict: {diagnostic: {diagnostics: [{code: 'UNSUPPLIED_CLASSIFIER_INPUTS', missing: ['red', 'nir']}]}}
+        }
+    })
 })
 
 describe('a Phenology analysing a band its Classification computes, by whether that Classification stores training points', () => {
@@ -269,14 +282,15 @@ async function open({band, classifier, points, inputs}) {
                 <PortalContainer id='test-portal'/>
                 <PortalContext id='test-portal'>
                     <EventShield>
-                        <Recipe id={PHENOLOGY}>
+                        <PanelRecipe id={PHENOLOGY}>
                             <Sources/>
-                        </Recipe>
+                        </PanelRecipe>
                     </EventShield>
                 </PortalContext>
             </SourceRuntimeProvider>
         </Provider>
     ))
+    await openPanel(PHENOLOGY, 'sources')
     await settled()
 }
 

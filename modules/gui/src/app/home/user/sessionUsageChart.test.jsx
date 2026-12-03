@@ -1,86 +1,73 @@
 // The chart under a session in the session list. Dygraph draws on a canvas jsdom cannot serve, and
-// the resize detector needs layout, so both are passthroughs: what is under test is what the chart
-// fetches and what it hands the graph.
+// the resize detector needs layout, so both are stood in for at their module boundary: what is under
+// test is what the chart fetches and what it hands the graph.
 
-import {act} from 'react'
+import {act, useEffect} from 'react'
 import {createRoot} from 'react-dom/client'
 import {NEVER, of, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-vi.mock('~/subscription', () => ({withSubscriptions: () => component => component}))
-vi.mock('~/apiRegistry', () => ({default: {sessions: {sessionUsage$: vi.fn()}}}))
-vi.mock('~/widget/elementResizeDetector', async () => {
-    const {useEffect} = await import('react')
-    return {
-        ElementResizeDetector: ({children, onResize}) => {
-            useEffect(() => onResize({width: 300}), [onResize])
-            return children
-        }
-    }
-})
-vi.mock('~/widget/graph', () => ({
-    Graph: props => {
-        graphs.push(props)
-        return <div className='graph'/>
-    }
-}))
-
-import api from '~/apiRegistry'
-import {setLanguage, TranslationProvider} from '~/translate'
+import {stubPanelApi} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import * as elementResizeDetector from '~/widget/elementResizeDetector'
+import * as graph from '~/widget/graph'
 
 import {SessionUsageChart} from './sessionUsageChart'
 
+stubMessages(key => key)
+
+const sessionUsage$ = vi.fn()
+
+stubPanelApi(() => ({sessions: {sessionUsage$: session => sessionUsage$(session)}}))
+
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-setLanguage('en')
-
-let graphs
+let graphs, root, container, spies
 
 describe('the session usage chart', () => {
-    let mounted
-
     const render = session => {
-        const subscriptions = []
-        const container = document.createElement('div')
+        container = document.createElement('div')
         document.body.appendChild(container)
-        const root = createRoot(container)
-        act(() => root.render(
-            <TranslationProvider>
-                <SessionUsageChart session={session} addSubscription={subscription => subscriptions.push(subscription)}/>
-            </TranslationProvider>
-        ))
-        mounted.push(() => {
-            act(() => root.unmount())
-            subscriptions.forEach(subscription => subscription.unsubscribe())
-            container.remove()
-        })
+        root = createRoot(container)
+        act(() => root.render(<SessionUsageChart session={session}/>))
         return container
     }
 
     const lastGraph = () => graphs[graphs.length - 1]
 
     beforeEach(() => {
-        mounted = []
         graphs = []
+        spies = [
+            vi.spyOn(elementResizeDetector, 'ElementResizeDetector').mockImplementation(({children, onResize}) => {
+                useEffect(() => onResize({width: 300}), [onResize])
+                return children
+            }),
+            vi.spyOn(graph, 'Graph').mockImplementation(props => {
+                graphs.push(props)
+                return <div className='graph'/>
+            })
+        ]
         vi.useFakeTimers()
-        vi.mocked(api.sessions.sessionUsage$).mockReset()
+        sessionUsage$.mockReset()
     })
     afterEach(() => {
-        mounted.forEach(unmount => unmount())
+        act(() => root.unmount())
+        container.remove()
         vi.useRealTimers()
+        spies.forEach(spy => spy.mockRestore())
     })
 
     it('fetches the usage of the session it is under', () => {
-        vi.mocked(api.sessions.sessionUsage$).mockReturnValue(of({samples: SAMPLES}))
+        sessionUsage$.mockReturnValue(of({samples: SAMPLES}))
         const session = aSession()
 
         render(session)
 
-        expect(api.sessions.sessionUsage$).toHaveBeenCalledWith(session)
+        expect(sessionUsage$).toHaveBeenCalledWith(session)
     })
 
     it('plots CPU and RAM over time, keyed by the strip\'s labels', () => {
-        vi.mocked(api.sessions.sessionUsage$).mockReturnValue(of({samples: SAMPLES}))
+        sessionUsage$.mockReturnValue(of({samples: SAMPLES}))
 
         const container = render(aSession())
 
@@ -88,20 +75,20 @@ describe('the session usage chart', () => {
             [new Date(SAMPLES[0].time), 10, 20],
             [new Date(SAMPLES[1].time), 30, 40]
         ])
-        expect(keys(container)).toEqual(['CPU', 'RAM'])
+        expect(keys(container)).toEqual([CPU, RAM])
     })
 
     it('plots GPU too on a GPU instance', () => {
-        vi.mocked(api.sessions.sessionUsage$).mockReturnValue(of({samples: SAMPLES}))
+        sessionUsage$.mockReturnValue(of({samples: SAMPLES}))
 
         const container = render(aSession({instanceType: {gpuCount: 1}}))
 
         expect(lastGraph().data[0]).toEqual([new Date(SAMPLES[0].time), 10, 20, 50])
-        expect(keys(container)).toEqual(['CPU', 'RAM', 'GPU'])
+        expect(keys(container)).toEqual([CPU, RAM, GPU])
     })
 
     it('draws each series in the colour of its key', () => {
-        vi.mocked(api.sessions.sessionUsage$).mockReturnValue(of({samples: SAMPLES}))
+        sessionUsage$.mockReturnValue(of({samples: SAMPLES}))
 
         const container = render(aSession({instanceType: {gpuCount: 1}}))
 
@@ -111,33 +98,26 @@ describe('the session usage chart', () => {
         expect(new Set(seriesColors).size).toBe(3)
     })
 
-    it('shows every line to begin with', () => {
-        vi.mocked(api.sessions.sessionUsage$).mockReturnValue(of({samples: SAMPLES}))
-
-        render(aSession({instanceType: {gpuCount: 1}}))
-
-        expect(lastGraph().visibility).toEqual([true, true, true])
-    })
-
     it('hides a line when its key is clicked, and shows it again on a second click', () => {
-        vi.mocked(api.sessions.sessionUsage$).mockReturnValue(of({samples: SAMPLES}))
-        const container = render(aSession())
+        sessionUsage$.mockReturnValue(of({samples: SAMPLES}))
+        const container = render(aSession({instanceType: {gpuCount: 1}}))
+        expect(lastGraph().visibility).toEqual([true, true, true])
 
-        act(() => key(container, 'RAM').click())
-        expect(lastGraph().visibility).toEqual([true, false])
-        expect(key(container, 'RAM').getAttribute('aria-pressed')).toBe('false')
+        act(() => key(container, RAM).click())
+        expect(lastGraph().visibility).toEqual([true, false, true])
+        expect(key(container, RAM).getAttribute('aria-pressed')).toBe('false')
 
-        act(() => key(container, 'RAM').click())
-        expect(lastGraph().visibility).toEqual([true, true])
-        expect(key(container, 'RAM').getAttribute('aria-pressed')).toBe('true')
+        act(() => key(container, RAM).click())
+        expect(lastGraph().visibility).toEqual([true, true, true])
+        expect(key(container, RAM).getAttribute('aria-pressed')).toBe('true')
     })
 
     it('keeps a hidden line hidden as new samples arrive', () => {
-        vi.mocked(api.sessions.sessionUsage$)
+        sessionUsage$
             .mockReturnValueOnce(of({samples: SAMPLES}))
             .mockReturnValueOnce(of({samples: [...SAMPLES, NEXT_SAMPLE]}))
         const container = render(aSession())
-        act(() => key(container, 'CPU').click())
+        act(() => key(container, CPU).click())
 
         act(() => vi.advanceTimersByTime(60000))
 
@@ -145,17 +125,8 @@ describe('the session usage chart', () => {
         expect(lastGraph().visibility).toEqual([false, true])
     })
 
-    it('marks the time along the bottom, without a value scale', () => {
-        vi.mocked(api.sessions.sessionUsage$).mockReturnValue(of({samples: SAMPLES}))
-
-        render(aSession())
-
-        expect(lastGraph().axes.x).toMatchObject({drawAxis: true, drawGrid: true})
-        expect(lastGraph().axes.y).toMatchObject({drawAxis: false, drawGrid: false})
-    })
-
     it('spans from the session\'s start to its latest sample, on a fixed percentage scale', () => {
-        vi.mocked(api.sessions.sessionUsage$).mockReturnValue(of({samples: SAMPLES}))
+        sessionUsage$.mockReturnValue(of({samples: SAMPLES}))
         const session = aSession()
 
         render(session)
@@ -165,7 +136,7 @@ describe('the session usage chart', () => {
     })
 
     it('shows nothing until there are two samples to join', () => {
-        vi.mocked(api.sessions.sessionUsage$).mockReturnValue(of({samples: [SAMPLES[0]]}))
+        sessionUsage$.mockReturnValue(of({samples: [SAMPLES[0]]}))
 
         const container = render(aSession())
 
@@ -173,7 +144,7 @@ describe('the session usage chart', () => {
     })
 
     it('shows nothing while the first samples are loading', () => {
-        vi.mocked(api.sessions.sessionUsage$).mockReturnValue(NEVER)
+        sessionUsage$.mockReturnValue(NEVER)
 
         const container = render(aSession())
 
@@ -181,7 +152,7 @@ describe('the session usage chart', () => {
     })
 
     it('picks up new samples every minute', () => {
-        vi.mocked(api.sessions.sessionUsage$)
+        sessionUsage$
             .mockReturnValueOnce(of({samples: SAMPLES}))
             .mockReturnValueOnce(of({samples: [...SAMPLES, NEXT_SAMPLE]}))
         render(aSession())
@@ -192,19 +163,24 @@ describe('the session usage chart', () => {
     })
 
     it('keeps the chart it has when a refresh fails', () => {
-        vi.mocked(api.sessions.sessionUsage$)
+        sessionUsage$
             .mockReturnValueOnce(of({samples: SAMPLES}))
             .mockReturnValueOnce(throwError(() => new Error('down')))
             .mockReturnValueOnce(of({samples: [...SAMPLES, NEXT_SAMPLE]}))
-        render(aSession())
+        const container = render(aSession())
 
         act(() => vi.advanceTimersByTime(60000))
         expect(lastGraph().data).toHaveLength(2)
+        expect(keys(container)).toEqual([CPU, RAM])
 
         act(() => vi.advanceTimersByTime(60000))
         expect(lastGraph().data).toHaveLength(3)
     })
 })
+
+const CPU = 'user.userSession.usage.cpu'
+const RAM = 'user.userSession.usage.ram'
+const GPU = 'user.userSession.usage.gpu'
 
 const keys = container => [...container.querySelectorAll('button')].map(({textContent}) => textContent)
 

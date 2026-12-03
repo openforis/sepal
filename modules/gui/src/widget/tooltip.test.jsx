@@ -12,17 +12,17 @@ import {Tooltip} from './tooltip'
 // What opens a tooltip, on a screen narrow enough to be taken for a touch screen and on a wide one. The
 // real tooltip renders into the global portal.
 
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
-
 const TOUCH_SCREEN = {width: 400, height: 800}
 const WIDE_SCREEN = {width: 1024, height: 768}
 
-let root, container
+let root, container, restoreStore
 
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    restoreStore?.()
+    restoreStore = null
 })
 
 describe('a tooltip on a touch screen', () => {
@@ -83,7 +83,7 @@ describe('the width of a tooltip', () => {
 
 const mount = async (dimensions, tooltip) => {
     const store = createStore((state = {dimensions}, action) => action.reduce ? action.reduce(state) : state)
-    initStore(store)
+    restoreStore = initStore(store)
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)

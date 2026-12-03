@@ -1,11 +1,11 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
+
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 // What Band Math's configuration is found to need of itself, read through the shared requirement reader as every
 // consumer reads it: calculations from shared findings, output selections from their local rule.
 
-vi.mock('~/translate', () => ({msg: key => key}))
-const registry = vi.hoisted(() => ({}))
-vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({getRecipeType: type => registry[type]}))
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 
 const {readImageOutput} = await import('#sepal/recipe/output/readImageOutput')
 const {recipeType} = await import('#sepal/recipe/recipeTypeRegistry')
@@ -14,7 +14,8 @@ const {buildRecipeDependencyGraph} = await import('#sepal/recipe/source/dependen
 const {bandMathRequirements} = await import('./bandMathRequirements')
 const {readSourceRequirements, readKey, requestGate} = await import('../requirements/sourceRequirements')
 
-registry.BAND_MATH = {sourceRequirements: bandMathRequirements}
+const BAND_MATH = {sourceRequirements: bandMathRequirements}
+const recipeTypeOf = type => type === 'BAND_MATH' ? BAND_MATH : undefined
 
 describe('a calculation', () => {
     it('reading the inputs and earlier calculations as configured is met', () => {
@@ -147,13 +148,29 @@ describe('the image output', () => {
             outputImages: [{imageId: 'calc-2', name: 'r', outputBands: [{id: 'r', name: 'r'}]}]
         })
 
-        expect(requestGate({state: {}, recipe: model, operation: 'IMAGE_OUTPUT', heldFor: heldFor(model)}))
+        expect(requestGate({state: {}, recipe: model, operation: 'IMAGE_OUTPUT', heldFor: heldFor(model), recipeTypeOf}))
             .toMatchObject({code: 'CONFIGURATION_UNMET', withdraw: true, wait: false, section: 'process.bandMath.panel.calculations.button'})
     })
 
     it('is requested once every calculation and output is met', () => {
         const valid = recipe()
-        expect(requestGate({state: {}, recipe: valid, operation: 'IMAGE_OUTPUT', heldFor: heldFor(valid)})).toBe(null)
+        expect(requestGate({state: {}, recipe: valid, operation: 'IMAGE_OUTPUT', heldFor: heldFor(valid), recipeTypeOf})).toBe(null)
+    })
+})
+
+// The catalog a type is looked up in is the reader's: another may locate the same refusal in another section.
+describe('a Band Math read through two catalogs', () => {
+    it('is refused in the section each catalog locates the problem in, whichever read it before', () => {
+        const model = recipe({images: [input(['red'])]})
+        const held = heldFor(model)
+        const elsewhere = {id: 'elsewhere', label: 'elsewhere'}
+        const relocated = {sourceRequirements: bandMathRequirements.map(declaration =>
+            declaration.outputDiagnostics ? {...declaration, section: elsewhere} : declaration)}
+        const gateThrough = catalog => requestGate({state: {}, recipe: model, operation: 'IMAGE_OUTPUT', heldFor: held, recipeTypeOf: catalog})
+
+        expect(gateThrough(recipeTypeOf)).toMatchObject({code: 'CONFIGURATION_UNMET', section: 'process.bandMath.panel.calculations.button'})
+        expect(gateThrough(() => relocated)).toMatchObject({code: 'CONFIGURATION_UNMET', section: 'elsewhere'})
+        expect(gateThrough(recipeTypeOf)).toMatchObject({code: 'CONFIGURATION_UNMET', section: 'process.bandMath.panel.calculations.button'})
     })
 })
 
@@ -198,7 +215,7 @@ function recipe({
     }
 }
 
-const readsOf = recipe => readSourceRequirements({state: {}, recipe, heldFor: heldFor(recipe)})
+const readsOf = recipe => readSourceRequirements({state: {}, recipe, heldFor: heldFor(recipe), recipeTypeOf})
 
 const heldFor = recipe => {
     const result = readImageOutput({

@@ -14,9 +14,13 @@ import {BrowserRouter} from 'react-router'
 import {applyMiddleware, legacy_createStore as createStore} from 'redux'
 
 import {initApi} from '~/api'
+import recipeApi from '~/api/recipe'
 import {App} from '~/app/app'
+import {recipePersistence} from '~/app/home/body/process/recipeSession/recipePersistence'
 import {startRecipeSession} from '~/app/home/body/process/recipeSession/recipeSession'
+import {reportSaveProblem} from '~/app/home/body/process/recipeSession/reportSaveProblem'
 import {isDevelopment} from '~/environment'
+import {gzip$} from '~/gzip'
 import {initStore} from '~/store'
 import {TranslationProvider} from '~/translate'
 
@@ -59,7 +63,7 @@ const store = createStore(
 
 initStore(store)
 // Its session lives as long as it does (recipeSession.js).
-startRecipeSession(store)
+startRecipeSession(store, recipePersistence(recipeApi, gzip$), reportSaveProblem)
 
 const container = document.getElementById('app')
 const root = createRoot(container)

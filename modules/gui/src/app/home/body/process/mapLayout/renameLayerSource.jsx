@@ -7,7 +7,7 @@ import {Form} from '~/widget/form'
 import {withForm} from '~/widget/form/form'
 import {Panel} from '~/widget/panel/panel'
 
-import {getImageLayerSource} from '../imageLayerSourceRegistry'
+import {MapLayerSourceContext} from '../mapLayerSourceContext'
 import {withRecipe} from '../recipeContext'
 import {layerSourceName, renameLayerSource} from './layerSourceNames'
 import styles from './selectAsset.module.css'
@@ -19,6 +19,8 @@ const fields = {
 // Names a layer source the layout does not own, opened with the `source` to name. What it shows stays fixed; left blank,
 // the source is called what its type calls it, which the input offers as its placeholder.
 class _RenameLayerSource extends React.Component {
+    static contextType = MapLayerSourceContext
+
     constructor(props) {
         super(props)
         this.apply = this.apply.bind(this)
@@ -50,11 +52,12 @@ class _RenameLayerSource extends React.Component {
 
     renderContent() {
         const {recipe, inputs: {name}, activatable: {source}} = this.props
+        const resolveSource = this.context
         return (
             <Form.Input
                 input={name}
                 label={msg('map.layout.renameImageLayerSource.name.label')}
-                placeholder={getImageLayerSource({recipe, source}).description}
+                placeholder={resolveSource({recipe, source}).description}
                 autoFocus
             />
         )

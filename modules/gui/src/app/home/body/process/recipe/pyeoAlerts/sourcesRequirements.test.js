@@ -1,98 +1,108 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
 
-// PyEO Alerts through its real registration and the shared reads: what its Sources lack marks SRC, naming the setting,
-// and holds back previews and Retrieve, here and in a Masking of it, until it is configured.
+import {UNSUPPLIED_CLASSIFIER_INPUTS} from '#sepal/recipe/classifierInputs'
+import {MISSING_ROLE} from '#sepal/recipe/output/diagnostic'
+import {NO_CHANGE_CLASSES, UNAVAILABLE_GATE_INDEX} from '#sepal/recipe/type/pyeoAlerts'
 
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/apiRegistry', () => ({default: {}}))
+import {maskRequirements} from '../masking/maskRequirements'
+import {IMAGE_OUTPUT} from '../outputs/recipeOutput'
+import {retrieveAvailability} from '../requirements/operationAvailability'
+import {readSourceRequirements, requestGateOf} from '../requirements/sourceRequirements'
+import {sourcesRequirements} from './sourcesRequirements'
 
-const {addRecipeType} = await import('../../recipeTypeRegistry')
-const {default: pyeoAlerts} = await import('./pyeoAlerts')
-const {default: masking} = await import('../masking/masking')
-const {requestGate} = await import('../requirements/sourceRequirements')
-const {sourceProblemsOfState} = await import('../requirements/selectedSourceStatus')
-const {retrieveAvailability} = await import('../requirements/operationAvailability')
-
-addRecipeType(pyeoAlerts())
-addRecipeType(masking())
+// These are the declarations read in production. The Sources UI tests exercise their registration and presentation.
+const types = {
+    PYEO_ALERTS: {sourceRequirements: sourcesRequirements},
+    MASKING: {sourceRequirements: maskRequirements}
+}
+const recipeTypeOf = type => types[type]
 
 describe('a PyEO Alerts whose Sources lack what it detects change with', () => {
     it.each([
-        ['no classification', {classification: undefined}, 'classification'],
-        ['no class to detect change from', {changeFromClasses: []}, 'changeFromClasses'],
-        ['no class to detect change to', {changeToClasses: []}, 'changeToClasses']
-    ])('with %s marks SRC, naming that setting, and holds back previews and Retrieve', (_case, sources, field) => {
-        const recipe = pyeoOf(sources)
-        const state = stateOf(recipe)
-
-        expect(sourceProblemsOfState(state, recipe.id, undefined, Date.now(), NOTHING_HELD))
-            .toEqual({sources: `process.pyeoAlerts.panel.sources.form.${field}.required`})
-        expect(requestGate({state, recipe, operation: 'IMAGE_OUTPUT', heldFor: NOTHING_HELD}))
-            .toMatchObject({withdraw: true, section: SOURCES_SECTION})
-        expect(retrieveAvailability({state, recipe, heldFor: NOTHING_HELD}).available).toBe(false)
+        ['no classification', {classification: undefined}, 'classification', MISSING_ROLE],
+        ['no class to detect change from', {changeFromClasses: []}, 'changeFromClasses', NO_CHANGE_CLASSES],
+        ['no class to detect change to', {changeToClasses: []}, 'changeToClasses', NO_CHANGE_CLASSES]
+    ])('locates %s at Sources and refuses preview and Retrieve', (_case, sources, field, code) => {
+        expectRefusal(assess(pyeoOf(sources)), 'sources', ['model', 'sources', field], {code})
     })
 
-    it('holds back a Masking of it, and neither once its Sources are configured', () => {
+    it('holds back a Masking of it until its Sources are configured', () => {
         const over = {id: 'masking-1', type: 'MASKING', model: {
             imageToMask: {type: 'RECIPE_REF', id: PYEO}, imageMask: {type: 'RECIPE_REF', id: PYEO}
         }}
-        const missing = stateOf(over, pyeoOf({changeToClasses: []}))
-        const repaired = stateOf(over, pyeoOf())
+        const missing = assess(over, pyeoOf({changeToClasses: []}))
+        const refusal = {withdraw: true, wait: false, read: {refusedBy: PYEO}}
+        expect(requestGateOf(readSourceRequirements(missing), IMAGE_OUTPUT)).toMatchObject(refusal)
+        expect(retrieveAvailability(missing)).toMatchObject({available: false, gate: refusal})
 
-        expect(requestGate({state: missing, recipe: over, operation: 'IMAGE_OUTPUT', heldFor: NOTHING_HELD})).toMatchObject({withdraw: true})
-        expect(retrieveAvailability({state: missing, recipe: over, heldFor: NOTHING_HELD}).available).toBe(false)
-        expect(sourceProblemsOfState(repaired, PYEO, undefined, Date.now(), NOTHING_HELD)).toEqual({})
-        expect(requestGate({state: repaired, recipe: over, operation: 'IMAGE_OUTPUT', heldFor: NOTHING_HELD})).toBeNull()
-        expect(retrieveAvailability({state: repaired, recipe: over, heldFor: NOTHING_HELD}).available).toBe(true)
+        const repaired = pyeoOf()
+        expectAllowed(assess(repaired))
+        expectAllowed(assess(over, repaired))
     })
 })
 
-// Monitoring scenes must carry what the Classification's classifier reads; an enabled gate's index must be computable.
-describe('a PyEO Alerts whose monitoring data cannot feed its classifier', () => {
-    it('marks SRC at the classification where no supported monitoring data could, holding back previews and Retrieve', () => {
+describe('what PyEO Alerts can read from its monitoring data', () => {
+    it('requires changing the classification when no supported monitoring data can feed it', () => {
         const recipe = pyeoOf({dataSets: {LANDSAT: ['LANDSAT_9']}})
-        const state = stateOf(recipe, classificationOver(['VV_mean', 'VH_med'], {asset: 'users/x/radar'}))
+        const missing = ['VV_mean', 'VH_med']
+        const options = assess(recipe, classificationOver(missing, {asset: 'users/x/radar'}))
 
-        expect(sourceProblemsOfState(state, recipe.id, undefined, Date.now(), NOTHING_HELD))
-            .toEqual({sources: expect.stringContaining('process.pyeoAlerts.panel.sources.form.classification.unsuppliedInputs')})
-        expect(requestGate({state, recipe, operation: 'IMAGE_OUTPUT', heldFor: NOTHING_HELD})).toMatchObject({withdraw: true, section: SOURCES_SECTION})
-        expect(retrieveAvailability({state, recipe, heldFor: NOTHING_HELD}).available).toBe(false)
+        expectRefusal(options, 'sources', ['model', 'sources', 'classification'], {
+            code: UNSUPPLIED_CLASSIFIER_INPUTS, missing
+        })
     })
 
-    it('marks SRC at the data sets where other supported monitoring data could, and nothing once they do', () => {
+    it('requires changing the data sets when they can feed the classifier and clears the refusal after repair', () => {
         const needing = pyeoOf({dataSets: {LANDSAT: ['LANDSAT_9']}})
         const repaired = pyeoOf({dataSets: {SENTINEL_2: ['SENTINEL_2']}})
         const classification = classificationOver(['red', 'nir', 'redEdge1'])
 
-        expect(sourceProblemsOfState(stateOf(needing, classification), PYEO, undefined, Date.now(), NOTHING_HELD))
-            .toEqual({sources: expect.stringContaining('process.pyeoAlerts.panel.sources.form.dataSets.unsuppliedInputs')})
-        expect(sourceProblemsOfState(stateOf(repaired, classification), PYEO, undefined, Date.now(), NOTHING_HELD)).toEqual({})
+        expectRefusal(assess(needing, classification), 'sources', ['model', 'sources', 'dataSets'], {
+            code: UNSUPPLIED_CLASSIFIER_INPUTS, missing: ['redEdge1'], alternatives: ['SENTINEL_2']
+        })
+        expectAllowed(assess(repaired, classification))
     })
 
-    it('marks OPT where the monitoring data cannot compute the gate\'s index', () => {
+    it('locates monitoring and baseline gate-index refusals at the index field', () => {
         const recipe = pyeoOf({dataSets: {SENTINEL_2: ['SENTINEL_2']}}, {index: 'ebbi', threshold: 0.2})
-        const state = stateOf(recipe, classificationOver(['red', 'nir']))
+        const finding = {code: UNAVAILABLE_GATE_INDEX, index: 'ebbi', alternatives: expect.arrayContaining(['ndvi'])}
 
-        expect(sourceProblemsOfState(state, recipe.id, undefined, Date.now(), NOTHING_HELD))
-            .toEqual({pyeoAlertsOptions: expect.stringContaining('process.pyeoAlerts.panel.options.form.gateIndex.unavailable.MONITORING')})
-        expect(requestGate({state, recipe, operation: 'IMAGE_OUTPUT', heldFor: NOTHING_HELD})).toMatchObject({withdraw: true})
+        expectRefusal(assess(recipe), 'pyeoAlertsOptions', ['model', 'pyeoAlertsOptions', 'indexGate', 'index'],
+            {...finding, source: 'MONITORING'}, {...finding, source: 'BASELINE'})
     })
 
-    it('marks nothing over optical inputs the monitoring data supplies', () => {
+    it('allows preview and Retrieve when the monitoring data supplies the optical inputs', () => {
         const recipe = pyeoOf({dataSets: {LANDSAT: ['LANDSAT_9']}})
-        const state = stateOf(recipe, classificationOver(['red', 'nir', 'swir1', 'ndvi']))
 
-        expect(sourceProblemsOfState(state, recipe.id, undefined, Date.now(), NOTHING_HELD)).toEqual({})
-        expect(requestGate({state, recipe, operation: 'IMAGE_OUTPUT', heldFor: NOTHING_HELD})).toBeNull()
+        expectAllowed(assess(recipe, classificationOver(['red', 'nir', 'swir1', 'ndvi'])))
     })
 })
 
+const expectRefusal = (options, section, path, ...findings) => {
+    const refusal = {
+        code: 'CONFIGURATION_UNMET', withdraw: true, wait: false,
+        read: {
+            declaration: {section: {id: section}},
+            item: {path},
+            verdict: {status: 'UNSUPPORTED', diagnostic: {diagnostics: findings.map(finding => ({...finding, path, recipePath: [PYEO]}))}}
+        }
+    }
+    expect(requestGateOf(readSourceRequirements(options), IMAGE_OUTPUT)).toMatchObject(refusal)
+    expect(retrieveAvailability(options)).toMatchObject({available: false, gate: refusal})
+}
+
+const expectAllowed = options => {
+    expect(requestGateOf(readSourceRequirements(options), IMAGE_OUTPUT)).toBeNull()
+    expect(retrieveAvailability(options)).toEqual({available: true, gate: null})
+}
+
 const PYEO = 'pyeo-1'
 const CLASSIFICATION = 'classification-1'
-const SOURCES_SECTION = 'process.pyeoAlerts.panel.sources.button'
-const NOTHING_HELD = () => null
+const NOW = Date.UTC(2024, 5, 1)
+
+const assess = (recipe, ...records) => ({
+    state: stateOf(recipe, ...records), recipe, recipeTypeOf, heldFor: () => null, now: NOW
+})
 
 const pyeoOf = (sources, indexGate) => ({
     id: PYEO,
@@ -133,7 +143,7 @@ const stateOf = (recipe, ...records) => {
         process: {
             loadedRecipes: Object.fromEntries(all.map(record => [record.id, record])),
             recipes: all.map(({id}) => ({id, revision: 1})),
-            recipeListing: {checkedAt: Date.now()},
+            recipeListing: {checkedAt: NOW},
             saveStates: {},
             tabs: []
         }

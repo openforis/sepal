@@ -1,56 +1,49 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
 
-// CCDC, Time Series and Phenology through their real registrations and the shared reads: a selected Classification whose
-// classifier the configured collection's images cannot feed marks SRC, naming the setting to change, and holds back
-// previews and Retrieve; selecting none, or one the images can feed, holds nothing.
+import {UNSUPPORTED_CLASSIFIED_OUTPUT} from '#sepal/recipe/classifiedOutputs'
+import {UNSUPPLIED_CLASSIFIER_INPUTS} from '#sepal/recipe/classifierInputs'
 
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/apiRegistry', () => ({default: {}}))
+import {IMAGE_OUTPUT} from '../outputs/recipeOutput'
+import {retrieveAvailability} from '../requirements/operationAvailability'
+import {readSourceRequirements, requestGateOf} from '../requirements/sourceRequirements'
+import {classifiedOutputRequirements, collectionClassifierRequirements} from './collectionClassifierRequirements'
 
-const {addRecipeType} = await import('../../recipeTypeRegistry')
-const {default: ccdc} = await import('../ccdc/ccdc')
-const {default: timeSeries} = await import('../timeSeries/timeSeries')
-const {default: phenology} = await import('../phenology/phenology')
-const {requestGate} = await import('../requirements/sourceRequirements')
-const {sourceProblemsOfState} = await import('../requirements/selectedSourceStatus')
-const {retrieveAvailability} = await import('../requirements/operationAvailability')
-
-addRecipeType(ccdc())
-addRecipeType(timeSeries())
-addRecipeType(phenology())
+const types = Object.fromEntries([
+    ['CCDC', 'ccdc', 'breakpointBands'],
+    ['TIME_SERIES', 'timeSeries'],
+    ['PHENOLOGY', 'phenology', 'band']
+].map(([type, name, field]) => {
+    const section = {id: 'sources', label: `process.${name}.panel.sources.button`}
+    const sourceRequirements = collectionClassifierRequirements(section)
+    if (field) {
+        sourceRequirements.push(classifiedOutputRequirements(section, field))
+    }
+    return [type, {sourceRequirements}]
+}))
+const recipeTypeOf = type => types[type]
 
 describe.each(['CCDC', 'TIME_SERIES', 'PHENOLOGY'])('a %s', type => {
     it.each([
-        ['classification', ['VV_mean', 'VH_med']],
-        ['dataSets', ['VV', 'VH']]
-    ])('marks SRC at its %s where its classification\'s classifier the images cannot feed, holding back previews and Retrieve', (field, included) => {
+        ['classification', ['VV_mean', 'VH_med'], undefined],
+        ['dataSets', ['VV', 'VH'], ['SENTINEL_1']]
+    ])('locates missing classifier inputs at %s and refuses preview and Retrieve', (field, included, alternatives) => {
         const recipe = recipeOf(type, {classification: CLASSIFICATION})
-        const state = stateOf(recipe, classificationOver(included))
+        const options = assess(recipe, classificationOver(included))
 
-        expect(sourceProblemsOfState(state, ID, undefined, Date.now(), NOTHING_HELD))
-            .toEqual({sources: `process.source.classifierInputs.${field}`})
-        expect(requestGate({state, recipe, operation: 'IMAGE_OUTPUT', heldFor: NOTHING_HELD})).toMatchObject({withdraw: true})
-        expect(retrieveAvailability({state, recipe, heldFor: NOTHING_HELD}).available).toBe(false)
+        expectRefusal(options, field, {code: UNSUPPLIED_CLASSIFIER_INPUTS, missing: included, ...(alternatives && {alternatives})})
     })
 
-    // A Time Series or CCDC trains the Classification it selects whatever it asks of it (type/timeSeries.js, ccdc.js),
-    // so the one selected here stores points.
+    // Time Series and CCDC train their selected Classification whatever they ask of it.
     it.each([
-        ['selecting no classification', undefined, () => [classificationOver(['VV_mean'])]],
+        ['deselecting the classification', undefined, () => [classificationOver(['VV_mean'])]],
         ['selecting one the images can feed', CLASSIFICATION, () => [classifiedBy({type: 'RANDOM_FOREST'}), MOSAIC]]
-    ])('marks nothing %s', (_case, classification, records) => {
+    ])('clears the classifier refusal after %s', (_case, classification, records) => {
         const recipe = recipeOf(type, {classification})
-        const state = stateOf(recipe, ...records())
 
-        expect(sourceProblemsOfState(state, ID, undefined, Date.now(), NOTHING_HELD)).toEqual({})
+        expectNoRefusal(assess(recipe, ...records()))
     })
 })
 
-// CCDC's breakpoint bands and Phenology's band choose what the Classification computes: one its classifier's
-// configuration does not provide is said there, and holds back previews and Retrieve; the class alone, or a band of the
-// images themselves, holds nothing; a Classification still being read is never refused.
 describe.each([
     ['CCDC', 'breakpointBands', bands => bands],
     ['PHENOLOGY', 'band', ([band]) => band]
@@ -58,38 +51,63 @@ describe.each([
     it.each([
         ['an SVM classifying C_SVC', {type: 'SVM', svmType: 'C_SVC'}, ['regression']],
         ['an SVM of one class', {type: 'SVM', svmType: 'ONE_CLASS', oneClass: 1}, ['probability_1']]
-    ])('marks the field where %s does not provide what it chooses, holding back previews and Retrieve', (_case, classifier, chosen) => {
+    ])('locates unsupported bands from %s and refuses preview and Retrieve', (_case, classifier, chosen) => {
         const recipe = recipeOf(type, {classification: CLASSIFICATION, [field]: valueOf(chosen)})
-        const state = stateOf(recipe, classifiedBy(classifier), MOSAIC)
+        const options = assess(recipe, classifiedBy(classifier), MOSAIC)
 
-        expect(sourceProblemsOfState(state, ID, undefined, Date.now(), NOTHING_HELD))
-            .toEqual({sources: `process.source.classifiedOutputs.${field}`})
-        expect(requestGate({state, recipe, operation: 'IMAGE_OUTPUT', heldFor: NOTHING_HELD})).toMatchObject({withdraw: true})
-        expect(retrieveAvailability({state, recipe, heldFor: NOTHING_HELD}).available).toBe(false)
+        expectRefusal(options, field, {code: UNSUPPORTED_CLASSIFIED_OUTPUT, unsupported: chosen})
     })
 
     it.each([
         ['a regression a classifier able to regress provides', {type: 'RANDOM_FOREST'}, ['regression']],
         ['class probabilities an SVM classifying NU_SVC provides', {type: 'SVM', svmType: 'NU_SVC'}, ['probability_1']],
         ['a band of the images themselves', {type: 'SVM', svmType: 'ONE_CLASS', oneClass: 1}, ['ndvi']]
-    ])('marks nothing for %s', (_case, classifier, chosen) => {
+    ])('clears the classified output refusal for %s', (_case, classifier, chosen) => {
         const recipe = recipeOf(type, {classification: CLASSIFICATION, [field]: valueOf(chosen)})
 
-        expect(sourceProblemsOfState(stateOf(recipe, classifiedBy(classifier), MOSAIC), ID, undefined, Date.now(), NOTHING_HELD)).toEqual({})
+        expectNoRefusal(assess(recipe, classifiedBy(classifier), MOSAIC))
     })
 
-    it('refuses nothing, marking nothing, while its classification is still to be read', () => {
+    it('waits for the classification without a confirmed finding or withdrawal', () => {
         const recipe = recipeOf(type, {classification: CLASSIFICATION, [field]: valueOf(['regression'])})
-        const state = stateOf(recipe)
+        const options = assess(recipe)
 
-        expect(sourceProblemsOfState(state, ID, undefined, Date.now(), NOTHING_HELD)).toEqual({})
-        expect(requestGate({state, recipe, operation: 'IMAGE_OUTPUT', heldFor: NOTHING_HELD})?.withdraw ?? false).toBe(false)
+        const reads = readSourceRequirements(options)
+        expect(reads.filter(({item}) => item)).toEqual([])
+        expect(requestGateOf(reads, IMAGE_OUTPUT)).toMatchObject(WAITING)
+        expect(retrieveAvailability(options)).toMatchObject({available: false, gate: WAITING})
     })
 })
 
+const expectRefusal = (options, field, finding) => {
+    const path = ['model', 'sources', field]
+    const reads = readSourceRequirements(options)
+    expect(reads.filter(({item}) => item)).toMatchObject([{
+        item: {path},
+        verdict: {status: 'UNSUPPORTED', diagnostic: {diagnostics: [{...finding, path, recipePath: [ID]}]}}
+    }])
+    const refusal = {code: 'CONFIGURATION_UNMET', wait: false, withdraw: true, read: {item: {path}}}
+    expect(requestGateOf(reads, IMAGE_OUTPUT)).toMatchObject(refusal)
+    expect(retrieveAvailability(options)).toMatchObject({available: false, gate: refusal})
+}
+
+const expectNoRefusal = options => {
+    const reads = readSourceRequirements(options)
+    expect(reads.filter(({item}) => item)).toEqual([])
+    // CCDC still needs its fitted bands described after the classifier refusal clears.
+    const gate = options.recipe.type === 'CCDC' ? expect.objectContaining(WAITING) : null
+    expect(requestGateOf(reads, IMAGE_OUTPUT)).toEqual(gate)
+    expect(retrieveAvailability(options)).toEqual({available: !gate, gate})
+}
+
 const ID = 'recipe-1'
 const CLASSIFICATION = 'classification-1'
-const NOTHING_HELD = () => null
+const NOW = Date.UTC(2023, 0, 1)
+const WAITING = {code: 'SOURCE_PENDING', wait: true, withdraw: false}
+
+const assess = (recipe, ...records) => ({
+    state: stateOf(recipe, ...records), recipe, recipeTypeOf, heldFor: () => null, now: NOW
+})
 
 const recipeOf = (type, sources) => ({
     id: ID,
@@ -134,7 +152,7 @@ const stateOf = (...records) => ({
     process: {
         loadedRecipes: Object.fromEntries(records.map(record => [record.id, record])),
         recipes: records.map(({id}) => ({id, revision: 1})),
-        recipeListing: {checkedAt: Date.now()},
+        recipeListing: {checkedAt: NOW},
         saveStates: {},
         tabs: []
     }

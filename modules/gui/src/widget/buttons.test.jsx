@@ -2,19 +2,23 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 
-import {initStore} from '~/store'
+import {currentStore, initStore} from '~/store'
 import lookStyles from '~/style/look.module.css'
 import {Buttons} from '~/widget/buttons'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-let root, container
+let root, container, previousStore
+
+beforeEach(() => previousStore = currentStore())
 
 afterEach(async () => {
     await act(async () => root?.unmount())
+    root = null
     container?.remove()
+    initStore(previousStore)
 })
 
 it.each([false, true])('shows the selected read-only choices while refusing changes (multiple=%s)', async multiple => {

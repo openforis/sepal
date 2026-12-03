@@ -1,22 +1,29 @@
 import {act} from 'react'
-import {createRoot} from 'react-dom/client'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-vi.mock('~/translate', () => ({msg: key => key}))
+import {guiRoot} from '~/guiRoot.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import * as crudItem from '~/widget/crudItem'
+import * as fastList from '~/widget/fastList'
+import * as listItem from '~/widget/listItem'
+import * as tooltips from '~/widget/tooltip'
+
+import {stubPanelFunctions} from '../recipeSession/panelDependencies.test.fixtures'
+import {FolderPicker} from './folderPicker'
+
+stubMessages(key => key)
 // The real tooltip reads the store and opens in a portal; a passthrough keeps what it is for.
-vi.mock('~/widget/tooltip', () => ({Tooltip: ({children}) => children}))
-vi.mock('~/widget/fastList', () => ({
+stubPanelFunctions(tooltips, {Tooltip: ({children}) => children})
+stubPanelFunctions(fastList, {
     FastList: ({items, itemKey, itemRenderer}) =>
         items.map(item => <div key={itemKey(item)}>{itemRenderer(item, false)}</div>)
-}))
-vi.mock('~/widget/listItem', () => ({
+})
+stubPanelFunctions(listItem, {
     ListItem: ({children, onClick}) => <div data-row onClick={onClick}>{children}</div>
-}))
-vi.mock('~/widget/crudItem', () => ({
+})
+stubPanelFunctions(crudItem, {
     CrudItem: ({description, descriptionTooltip}) => <span data-tooltip={descriptionTooltip}>{description}</span>
-}))
-
-import {FolderPicker} from './folderPicker'
+})
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -128,14 +135,10 @@ let mounted
 let container
 
 const mount = props => {
-    container = document.createElement('div')
-    document.body.appendChild(container)
-    const root = createRoot(container)
-    act(() => root.render(<FolderPicker {...props}/>))
-    mounted.push(() => {
-        act(() => root.unmount())
-        container.remove()
-    })
+    const root = guiRoot()
+    container = root.container
+    root.render(<FolderPicker {...props}/>)
+    mounted.push(root.dispose)
 }
 
 const options = () => [...container.querySelectorAll('[data-row]')]
@@ -163,5 +166,5 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-    mounted.forEach(unmount => unmount())
+    mounted.reverse().forEach(unmount => unmount())
 })
