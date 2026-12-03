@@ -37,7 +37,9 @@ regardless of the database collation. Validation must not accept a token that th
 
 `migrations/001.do.schema.sql` creates the complete Postgres schema.
 Usernames and emails are `citext`, so comparisons and unique indexes ignore case. `system_user` is a reserved
-word in Postgres and must be quoted in SQL.
+word in Postgres and must be quoted in SQL. `002.do.system-users.sql` starts a fresh database's identities at 10000,
+the first uid NSS serves, and seeds the `sepaladmin` and `admin` rows that `src/bootstrap.js` gives credentials and
+a home; an imported database already holds both, so it leaves them as they are.
 See [database migrations](../../docs/database-migrations.md) for startup.
 
 ## User-list subscriptions

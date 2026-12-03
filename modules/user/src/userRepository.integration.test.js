@@ -82,7 +82,7 @@ describe('UserRepository', () => {
         })
 
         test('preserves an existing uid when only the gid is missing', async () => {
-            const imported = await givenImportedUser({id: 10001, username: USERNAME, uid: 20000, gid: null})
+            const imported = await givenImportedUser({id: 30001, username: USERNAME, uid: 20000, gid: null})
 
             await repository.assignDerivedPosixIds(imported.id)
 
@@ -92,7 +92,7 @@ describe('UserRepository', () => {
         })
 
         test('preserves an existing gid when only the uid is missing', async () => {
-            const imported = await givenImportedUser({id: 10001, username: USERNAME, uid: null, gid: 20000})
+            const imported = await givenImportedUser({id: 30001, username: USERNAME, uid: null, gid: 20000})
 
             await repository.assignDerivedPosixIds(imported.id)
 
@@ -179,16 +179,16 @@ describe('UserRepository', () => {
 
             const users = await repository.listUsers()
 
-            assert.deepEqual(users.map(({username}) => username), ['newer', 'older'])
+            const given = users.map(({username}) => username).filter(username => ['newer', 'older'].includes(username))
+            assert.deepEqual(given, ['newer', 'older'])
         })
 
-        test('leaves out system users', async () => {
+        test('leaves out system users, such as the seeded sepaladmin', async () => {
             await repository.insertUser(aUser())
-            await givenImportedUser({username: 'sepaladmin', system_user: 1})
 
             const users = await repository.listUsers()
 
-            assert.deepEqual(users.map(({username}) => username), [USERNAME])
+            assert.deepEqual(users.map(({username}) => username).toSorted(), ['admin', USERNAME])
         })
     })
 
@@ -274,7 +274,6 @@ describe('UserRepository', () => {
 
         test('reports the login times of every non-system user that has logged in', async () => {
             await repository.insertUser(aUser())
-            await givenImportedUser({username: 'sepaladmin', system_user: 1})
             await repository.setLastLoginTime(USERNAME)
             await repository.setLastLoginTime('sepaladmin')
 
