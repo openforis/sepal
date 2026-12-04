@@ -43,7 +43,7 @@
         "prop-types": "15.8.1",
         "rc-tooltip": "6.4.0",
         "react": "^19.3.1",
-        "react-colorful": "^5.8.2",
+        "react-colorful": "^5.9.0",
         "react-dom": "^19.3.1",
         "react-dropzone": "^20.2.1",
         "react-highlighter": "^0.4.3",
