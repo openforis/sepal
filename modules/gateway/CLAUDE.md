@@ -124,9 +124,21 @@ it with their own. GUIs from before this report a build number instead, and get 
 - **Metrics are admin-only**: `src/metricsAccess.js` answers 403 to any `/api/<module>/metrics[.json]` request
   from a user without `application_admin` (Prometheus scrapes as `sepaladmin`). Every Koa module serves
   `/metrics` behind its catch-all proxy, so the guard matches the path pattern, case-insensitively, not a list.
-- **Internal user-module endpoints**: `/api/user/auth/*` and `/api/user/nss/*` (`internalPaths` in `config/endpoints.js`)
-  answer 404; only the ssh-gateway calls them, directly. `proxyEndpoints` registers the block itself, so it always
-  precedes the `/api/user` proxy.
+- **Internal user-module endpoints**: `/api/user/auth/*`, `/api/user/nss/*`, `/api/user/google/refresh-access-token` and
+  `/api/user/sandbox-user` (`internalPaths` in `config/endpoints.js`) answer 404; only other modules call them,
+  directly. `proxyEndpoints`
+  registers the block itself, so it always precedes the `/api/user` proxy.
+- **Google token exchange** (`src/googleTokenExchange.js`, `src/googleTokenRoute.js`, `POST /api/google/token`): an OAuth
+  refresh-token grant whose refresh token is any API key `src/apiKeys.js` resolves (worker-session or task key), as
+  google-auth's `external_account_authorized_user` credentials in sandboxes post it. Has the user module refresh the
+  owner's grant, then answers with the token the account holds after it, rechecking the key and `ACTIVE` status. Registered before sessions and
+  authentication: the Basic credentials google-auth sends are placeholders. See
+  [sandbox Earth Engine credentials](../../docs/design/sandbox-earth-engine-credentials.md).
+- **Google tokens in forwarded users**: the user cache and the `sepal-user` header keep only `accessToken`,
+  `accessTokenExpiryDate` and `projectId` (`forwardableGoogleTokens` in `src/user.js`), also of cache entries and user
+  module answers that still carry the refresh token; the startup scan (`normalizeCache`) removes it from stored entries.
+  A refresh answer is merged only onto the grant the refresh started from (`replacing`), so a reconnect cached
+  meanwhile survives it. A 204 drops the tokens from the cache; the user module alone revokes.
 - **Websocket upgrades bypass Express**, so `src/webSocketUpgrade.js` repeats the guards for them: it strips
   `sepal-user` and `sepal-session`, refuses metrics paths, and proxies only endpoints marked `ws: true` in
   `config/endpoints.js` (plus `/api/ws` and the sandbox proxy); anything else is answered 404.

@@ -45,6 +45,29 @@ if [ -n "$SEPAL_API_KEY" ]; then
     printf '%s' "$SEPAL_API_KEY" > /var/run/sepal-api-key
     chown ${sandbox_user_id}:${home_group_id} /var/run/sepal-api-key
     chmod 0600 /var/run/sepal-api-key
+    # Google Application Default Credentials. google-auth exchanges the session key at token_url for the user's Google
+    # access token. It needs a client ID and secret to refresh; these are placeholders. The client ID starts with a dash
+    # because, without a project, Earth Engine takes its text before the first dash as the project number. Clients find
+    # the file through /etc/environment: pam_env passes it to SSH logins and the Jupyter launcher, and R reads the
+    # Renviron.site copied from it below.
+    google_credentials=/var/run/sepal/google-credentials.json
+    mkdir -m 0711 /var/run/sepal
+    python3 -I -c '
+import json, os, sys
+credentials = {
+    "type": "external_account_authorized_user",
+    "token_url": "https://" + os.environ["SEPAL_HOST"] + "/api/google/token",
+    "refresh_token": os.environ["SEPAL_API_KEY"],
+    "client_id": "-sepal",
+    "client_secret": "unused",
+}
+if os.environ.get("SEPAL_GOOGLE_PROJECT_ID"):
+    credentials["quota_project_id"] = os.environ["SEPAL_GOOGLE_PROJECT_ID"]
+json.dump(credentials, sys.stdout)
+' > $google_credentials \
+        && printf '%s\n' "GOOGLE_APPLICATION_CREDENTIALS=$google_credentials" >> /etc/environment
+    chown ${sandbox_user_id}:${home_group_id} $google_credentials
+    chmod 0400 $google_credentials
     unset SEPAL_API_KEY
 fi
 

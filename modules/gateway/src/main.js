@@ -17,6 +17,8 @@ import {AuthMiddleware} from './authMiddleware.js'
 import {amqpUri, port, redisUri, sandboxDefaultInstanceType, sepalHost} from './config.js'
 import {initializeGoogleAccessTokenRefresher} from './googleAccessToken.js'
 import {GoogleAccessTokenMiddleware} from './googleAccessTokenMiddleware.js'
+import {createGoogleTokenExchange} from './googleTokenExchange.js'
+import {GOOGLE_TOKEN_PATH, googleTokenRoute} from './googleTokenRoute.js'
 import {GuiVersion} from './guiVersion.js'
 import {guiStartedRoute, readGuiVersion} from './guiVersionRoute.js'
 import {restrictMetricsToAdmins} from './metricsAccess.js'
@@ -58,10 +60,10 @@ const main = async () => {
     const {messageHandler, logout, invalidateOtherSessions, ensureSessionFor, normalizeCase: normalizeSessionCase} = SessionManager(sessionStore, redis, event$)
 
     try {
-        await userStore.normalizeCase()
+        await userStore.normalizeCache()
         await normalizeSessionCase()
     } catch (error) {
-        log.error('Cannot normalize username case in Redis, continuing', error)
+        log.error('Cannot normalize the user and session caches in Redis, continuing', error)
     }
 
     const {authMiddleware} = AuthMiddleware(userStore, ensureSessionFor)
@@ -154,6 +156,9 @@ const main = async () => {
     })
     
     app.post('/gui/started', guiStartedRoute(guiVersion))
+    // Authorized by the API key in its form alone: no browser session, and the Basic credentials google-auth sends are
+    // placeholders, so it precedes both.
+    app.post(GOOGLE_TOKEN_PATH, googleTokenRoute(createGoogleTokenExchange()))
 
     app.use(sessionParser)
     app.use(userStore.userMiddleware)

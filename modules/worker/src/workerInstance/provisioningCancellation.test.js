@@ -39,7 +39,7 @@ test('canceling a provider-launched provision stops before Docker after scratch 
         config: {dockerPort: 2375, dockerEntryPoint: 'v1.44', sepalHostDataDir: '/data'},
         instanceTypes: [{id: 'T3aSmall', ramBytes: 2 ** 31, devices: []}],
         sandboxSessionApiKey: {apiKeyForSession: async () => 'session-key'},
-        userPublicKeys: {publicKey: async () => ''},
+        sandboxUsers: {sandboxUser: async () => ({publicKey: '', googleProjectId: null})},
     })
     const claims = {sessionIdForInstance: async () => instance.reservation.sessionId, release: mock.fn(async () => true)}
     const component = createWorkerInstanceComponent({claims, provider, provisioner, instanceTypes: []})
@@ -87,7 +87,7 @@ test('a late launch event for a closed session cannot mutate Docker after retire
         config: {dockerPort: 2375, dockerEntryPoint: 'v1.44', sepalHostDataDir: '/data'},
         instanceTypes: [{id: 'T3aSmall', ramBytes: 2 ** 31, devices: []}],
         sandboxSessionApiKey: {apiKeyForSession: async () => null},
-        userPublicKeys: {publicKey: async () => ''},
+        sandboxUsers: {sandboxUser: async () => ({publicKey: '', googleProjectId: null})},
     })
     const {instanceManager: manager} = createWorkerInstanceComponent({claims, provider, provisioner, instanceTypes: []})
 

@@ -17,3 +17,14 @@ test('API-key authentication removes admin authority without needing worker or t
     assert.equal(owner.admin, true)
     assert.equal(owner.systemUser, true)
 })
+
+// A foreground refresh whose cache write failed forwards the user module's answer directly, and a user module from
+// before the refresh token was kept in still answers with it.
+test('a forwarded user carries no Google refresh token, whatever it was handed', () => {
+    const googleTokens = {accessToken: 'access', accessTokenExpiryDate: 123, projectId: 'a-project'}
+    const req = {headers: {}}
+
+    setRequestUser(req, {id: 1, username: 'alice', status: 'ACTIVE', roles: [], googleTokens: {...googleTokens, refreshToken: 'refresh'}})
+
+    assert.deepEqual(getRequestUser(req).googleTokens, googleTokens)
+})

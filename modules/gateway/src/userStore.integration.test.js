@@ -119,7 +119,7 @@ describe('user cache', () => {
 
     test('a reload older than a token refresh keeps the refreshed tokens', async () => {
         await firstValueFrom(store.setUser$(admin()))
-        await firstValueFrom(store.updateGoogleTokens$({username, googleTokens: newTokens}))
+        await firstValueFrom(store.updateGoogleTokens$({username, googleTokens: newTokens, replacing: admin().googleTokens}))
         events.length = 0
 
         await firstValueFrom(store.setUser$(admin()))
@@ -133,7 +133,7 @@ describe('user cache', () => {
         const competitor = storeOver(redis)
         const refreshing = storeOver(withFirstReadFollowedBy(redis, () => firstValueFrom(competitor.setUser$(demoted()))))
 
-        const answered = await firstValueFrom(refreshing.updateGoogleTokens$({username, googleTokens: newTokens}))
+        const answered = await firstValueFrom(refreshing.updateGoogleTokens$({username, googleTokens: newTokens, replacing: admin().googleTokens}))
 
         assert.deepEqual(answered, {...demoted(), googleTokens: newTokens})
         assert.deepEqual(await cached(), {...demoted(), googleTokens: newTokens})
@@ -161,6 +161,15 @@ describe('user cache', () => {
             assert.deepEqual(await firstValueFrom(failing.getUser$(username)), demoted())
             assert.deepEqual(events, [])
         })
+    })
+
+    // A gateway from before refresh tokens were kept out of the cache left them in its entries.
+    test('the startup scan removes Google refresh tokens from cached users, leaving the rest', async () => {
+        await redis.set(`user:${username}`, JSON.stringify({...admin(), googleTokens: {...oldTokens, refreshToken: 'refresh'}}))
+
+        await store.normalizeCache()
+
+        assert.deepEqual(await cached(), admin())
     })
 
     const storeOver = client => {

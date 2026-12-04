@@ -279,6 +279,56 @@ describe('GET /google/associate-account', () => {
     })
 })
 
+describe('GET /sandbox-user', () => {
+    // What a sandbox is started with: the key it authorizes, and the Earth Engine project its credentials default to.
+    test('serves the SEPAL key and the user\'s Google project', async () => {
+        const alice = withSandboxKey(anActiveUser({username: 'alice'}), {googleTokens: {accessToken: 'a', projectId: 'a-project'}})
+        const ctx = {query: {username: alice.username}}
+
+        await api.sandboxUser(ctx)
+
+        assert.deepEqual(ctx.body, {publicKey: SANDBOX_KEY, googleProjectId: 'a-project'})
+    })
+
+    test('serves no Google project, and no Google tokens, for a user without a connected account', async () => {
+        const alice = withSandboxKey(anActiveUser({username: 'alice'}), {googleTokens: null})
+        const ctx = {query: {username: alice.username}}
+
+        await api.sandboxUser(ctx)
+
+        assert.deepEqual(ctx.body, {publicKey: SANDBOX_KEY, googleProjectId: null})
+    })
+
+    test('is not found for a user without a SEPAL key', async () => {
+        const alice = anActiveUser({username: 'alice'})
+        const ctx = {query: {username: alice.username}}
+
+        await api.sandboxUser(ctx)
+
+        assert.equal(ctx.status, 404)
+    })
+
+    test('is not found for an unknown user', async () => {
+        const ctx = {query: {username: 'nobody'}}
+
+        await api.sandboxUser(ctx)
+
+        assert.equal(ctx.status, 404)
+    })
+})
+
+describe('POST /google/refresh-access-token', () => {
+    test('answers with the access token and project, never the refresh token', async () => {
+        const tokens = {refreshToken: 'refresh', accessToken: 'access', accessTokenExpiryDate: 123, projectId: 'p', legacyProject: false}
+        const api = new UserApi({repository, googleService: {refreshGoogleTokens: async () => tokens}})
+        const ctx = {state: {currentUser: anActiveUser({username: 'bob'})}, set: () => {}}
+
+        await api.refreshGoogleAccessToken(ctx)
+
+        assert.deepEqual(ctx.body, {accessToken: 'access', accessTokenExpiryDate: 123, projectId: 'p'})
+    })
+})
+
 const anActiveUser = ({username, roles = []}) => {
     const user = {
         id: users.size + 1, username, name: username, status: 'ACTIVE', roles,
@@ -289,6 +339,12 @@ const anActiveUser = ({username, roles = []}) => {
 }
 
 const anAdmin = ({username}) => anActiveUser({username, roles: ['application_admin']})
+
+const withSandboxKey = (user, over = {}) => {
+    const keyed = {...user, sshPublicKey: SANDBOX_KEY, ...over}
+    users.set(user.username, keyed)
+    return keyed
+}
 
 const aLockedUser = ({username}) => {
     const user = {...anActiveUser({username}), status: 'LOCKED'}
@@ -333,5 +389,6 @@ const anonymousRequest = body => ({
 })
 
 const PASSWORD = 'a-long-enough-password'
+const SANDBOX_KEY = 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDsepal sepal-generated'
 const HOURS_23 = 23 * 60 * 60 * 1000
 const HOURS_25 = 25 * 60 * 60 * 1000

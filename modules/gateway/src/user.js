@@ -44,9 +44,24 @@ const setBrowserSessionUsername = (req, username) =>
 const getRequestUser = req =>
     deserialize(req.headers[SEPAL_USER_HEADER])
 
+// Of a Google grant, only what a module or sandbox may use: the refresh token stays with the user module. An entry
+// cached before the user module stopped handing it out can still carry it.
+export const forwardableGoogleTokens = googleTokens =>
+    googleTokens
+        ? _.pick(googleTokens, ['accessToken', 'accessTokenExpiryDate', 'projectId'])
+        : googleTokens
+
+// A refresh answer describes the grant the refresh started from, `replacing`. It applies to a user only while that
+// user still holds that grant: one connected or refreshed meanwhile is newer.
+export const withRefreshedGoogleTokens = (user, googleTokens, replacing) =>
+    user.googleTokens?.accessToken === replacing?.accessToken
+        ? {...user, googleTokens: forwardableGoogleTokens(googleTokens)}
+        : user
+
 const setRequestUser = (req, user) => {
     const userInfo = {
-        ..._.pick(user, ['id', 'username', 'googleTokens', 'status', 'roles', 'systemUser', 'admin']),
+        ..._.pick(user, ['id', 'username', 'status', 'roles', 'systemUser', 'admin']),
+        googleTokens: forwardableGoogleTokens(user.googleTokens),
         username: storedUsername(user.username)
     }
     // Apply the key's privilege limit on every injection, including after a Google token refresh.

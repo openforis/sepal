@@ -4,7 +4,7 @@ import {getLogger} from '#sepal/log'
 
 import {isRefreshRequired} from './googleAccessToken.js'
 import {urlTag, usernameTag} from './tag.js'
-import {getRequestUser, removeRequestUser, setRequestUser} from './user.js'
+import {getRequestUser, removeRequestUser, setRequestUser, withRefreshedGoogleTokens} from './user.js'
 import {updateGoogleAccessToken$} from './userApi.js'
 
 const log = getLogger('googleAccessTokenMiddleware')
@@ -29,11 +29,11 @@ const GoogleAccessTokenMiddleware = userStore => {
                             return userStore.getUser$(user.username)
                         }
                         const {username, googleTokens} = refreshedUser
-                        return userStore.updateGoogleTokens$({username, googleTokens}).pipe(
+                        return userStore.updateGoogleTokens$({username, googleTokens, replacing: user.googleTokens}).pipe(
                             catchError(error => {
                                 log.warn(`${usernameTag(username)} Failed to cache refreshed Google tokens`, error)
                                 return userStore.getUser$(username).pipe(
-                                    map(currentUser => ({...currentUser, googleTokens}))
+                                    map(currentUser => withRefreshedGoogleTokens(currentUser, googleTokens, user.googleTokens))
                                 )
                             }),
                             tap(updatedUser => {

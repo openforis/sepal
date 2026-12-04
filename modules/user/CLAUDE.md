@@ -19,6 +19,16 @@ protection is absent or cannot be verified. Only explicit `DEPLOY_ENVIRONMENT=DE
 retains the normal mount. Managed directory paths must be real directories;
 credential deletion refuses symlinks instead of reporting success.
 
+## Google credentials
+
+The Google refresh token never leaves this module: responses, events and the refresh answer carry only
+`accessToken`, `accessTokenExpiryDate` and `projectId` (`toPublicGoogleTokens`). A refresh writes onto the grant it
+started from only (`updateGoogleTokensIfUnchanged`, compared by refresh token, access token and expiry); when the grant
+changed meanwhile, the current one is used. A disconnect clears only the grant it revoked, so a reconnect made while
+Google revokes survives. A project update changes the project alone, of a connected account only.
+`/sandbox-user` serves the worker the SSH public key and selected project a sandbox starts with. See
+[sandbox Earth Engine credentials](../../docs/design/sandbox-earth-engine-credentials.md).
+
 ## Login throttling
 
 `/authenticate` (gateway) and `/auth/password` (ssh-gateway) share one in-memory `LoginThrottle`. Per 15 minutes

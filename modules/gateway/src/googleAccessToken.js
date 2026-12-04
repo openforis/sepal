@@ -57,8 +57,11 @@ const initializeGoogleAccessTokenRefresher = ({userStore, event$}) => {
     const refresh$ = username =>
         userStore.getUser$(username).pipe(
             tap(() => log.debug(`${userTag(username)} Google access token refreshing now`)),
-            switchMap(user => updateGoogleAccessToken$(user)),
-            switchMap(({username, googleTokens}) => userStore.updateGoogleTokens$({username, googleTokens}))
+            switchMap(user => updateGoogleAccessToken$(user).pipe(
+                switchMap(({username, googleTokens}) =>
+                    userStore.updateGoogleTokens$({username, googleTokens, replacing: user.googleTokens})
+                )
+            ))
         )
 
     monitor$.pipe(
