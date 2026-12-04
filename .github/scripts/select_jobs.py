@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Selects the jobs of the Test workflow that the triggering change affects.
 
-A module's tests run when its directory, a library its package.json links, the lock it is
+A module's tests run when its directory, another module named by testWith, a library its package.json links, the lock it is
 tested with or, for an entry that asks for Postgres, the SEPAL Postgres image changes. Everything runs when the change set is unknown (a manual run, a new branch,
 an unreachable previous push) or when the workflow itself changes. Writes the selection to
 $GITHUB_OUTPUT: `tests` holds the matrix entries to run, the other outputs are 'true' or 'false'.
@@ -25,7 +25,7 @@ TEST_MODULES = [
     {'module': 'modules/app-manager', 'libs': 'lib/js/shared'},
     {'module': 'modules/budget', 'libs': 'lib/js/shared', 'postgres': True},
     {'module': 'modules/email', 'libs': 'lib/js/shared'},
-    {'module': 'modules/gateway', 'libs': 'lib/js/shared'},
+    {'module': 'modules/gateway', 'libs': 'lib/js/shared', 'testWith': 'modules/user'},
     {'module': 'modules/message', 'libs': 'lib/js/shared', 'postgres': True},
     {'module': 'modules/r-proxy', 'libs': 'lib/js/shared'},
     {'module': 'modules/recipe', 'libs': 'lib/js/shared', 'postgres': True},
@@ -97,6 +97,7 @@ def trigger_paths(entry, root):
     return [
         module,
         *linked_libraries(module, root),
+        *([entry['testWith']] if entry.get('testWith') else []),
         *([entry['lock']] if 'lock' in entry else []),
         *([POSTGRES_IMAGE] if entry.get('postgres') else []),
     ]

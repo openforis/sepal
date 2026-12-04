@@ -22,7 +22,7 @@ export WORKSPACE=$WORK/workspace TEST_PROJECT=module-test-images-$$ DOCKER_REGIS
     SEPAL_VERSION=$$ BUILD_NUMBER=1 GIT_COMMIT=aaaaaaa
 mkdir "$WORKSPACE"
 tar -C "$REPO" --exclude=node_modules -c .dockerignore ci lib/js modules/docker-compose.logger.yml \
-    modules/gateway modules/gui modules/worker modules/gee | tar -C "$WORKSPACE" -x
+    modules/gateway modules/user modules/gui modules/worker modules/gee | tar -C "$WORKSPACE" -x
 trap '"$WORKSPACE/ci/test-images.sh" clean "$DOCKER_REGISTRY_HOST/openforis/*" > /dev/null' EXIT
 
 function test_image {  # suite → the ID of its test image, built as Jenkins builds it
@@ -61,6 +61,7 @@ done
 check "a code change changes the gateway test image" 'changes_test_image gateway modules/gateway/src/config.js'
 check "a library change changes the gateway test image" 'changes_test_image gateway lib/js/shared/src/log.js'
 check "a test change changes the gateway test image" 'changes_test_image gateway modules/gateway/src/authMiddleware.test.js'
+check "a User route change changes the composed Gateway test image" 'changes_test_image gateway modules/user/src/routes.js'
 check "a code change changes the GUI test image" 'changes_test_image gui modules/gui/src/apps.js'
 check "a library change changes the GUI test image" 'changes_test_image gui lib/js/shared/src/log.js'
 check "a test change changes the GUI test image" 'changes_test_image gui modules/gui/src/apps.test.js'

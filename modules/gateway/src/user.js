@@ -1,5 +1,6 @@
 import _ from 'lodash'
 
+import {ACCOUNT_MANAGEMENT_ROLE} from '#sepal/currentUser'
 import {getLogger} from '#sepal/log'
 import {storedUsername} from '#sepal/username'
 
@@ -49,11 +50,14 @@ const setRequestUser = (req, user) => {
         ..._.pick(user, ['id', 'username', 'googleTokens', 'status', 'roles', 'systemUser', 'admin']),
         username: storedUsername(user.username)
     }
-    // Apply the key's privilege limit on every injection, including after a Google token refresh.
+    // Account management is granted by this request's credentials, never by the cached account.
+    userInfo.roles = (userInfo.roles || []).filter(role => role !== ACCOUNT_MANAGEMENT_ROLE)
     if (req.authenticatedWithApiKey) {
-        userInfo.roles = userInfo.roles?.filter(role => role !== 'application_admin')
+        userInfo.roles = userInfo.roles.filter(role => role !== 'application_admin')
         userInfo.admin = false
         userInfo.systemUser = false
+    } else {
+        userInfo.roles.push(ACCOUNT_MANAGEMENT_ROLE)
     }
     log.isTrace()
         ? log.trace(`${usernameTag(user.username)} Injecting user into request headers:`, userInfo)

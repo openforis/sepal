@@ -1,6 +1,6 @@
 import {wsStream} from '#sepal/httpServer'
 
-import {requireAdmin, requireAuth} from './currentUser.js'
+import {requireAccountManagement, requireAdmin, requireAuth} from './currentUser.js'
 import ws$ from './ws.js'
 
 export const createRoutes = ({userApi, sshKeyApi}) => router => router
@@ -22,17 +22,18 @@ export const createRoutes = ({userApi, sshKeyApi}) => router => router
     // AUTH
     .post('/login', requireAuth, ctx => userApi.current(ctx))
     .get('/current', requireAuth, ctx => userApi.current(ctx))
-    .post('/current/password', requireAuth, ctx => userApi.changePassword(ctx))
-    .post('/current/details', requireAuth, ctx => userApi.updateCurrentDetails(ctx))
-    .post('/current/acceptPrivacyPolicy', requireAuth, ctx => userApi.acceptPrivacyPolicy(ctx))
-    .get('/current/ssh-keys', requireAuth, ctx => sshKeyApi.list(ctx))
-    .post('/current/ssh-keys', requireAuth, ctx => sshKeyApi.add(ctx))
-    .delete('/current/ssh-keys/:id', requireAuth, ctx => sshKeyApi.remove(ctx))
-    .get('/google/access-request-url', requireAuth, ctx => userApi.googleAccessRequestUrl(ctx))
-    .get('/google/associate-account', requireAuth, ctx => userApi.associateGoogleAccount(ctx))
     .post('/google/refresh-access-token', requireAuth, ctx => userApi.refreshGoogleAccessToken(ctx))
-    .post('/google/revoke-access', requireAuth, ctx => userApi.revokeGoogleAccess(ctx))
-    .post('/google/project', requireAuth, ctx => userApi.updateGoogleProject(ctx))
+    // ACCOUNT_MANAGEMENT
+    .post('/current/password', requireAccountManagement, ctx => userApi.changePassword(ctx))
+    .post('/current/details', requireAccountManagement, ctx => userApi.updateCurrentDetails(ctx))
+    .post('/current/acceptPrivacyPolicy', requireAccountManagement, ctx => userApi.acceptPrivacyPolicy(ctx))
+    .get('/current/ssh-keys', requireAccountManagement, ctx => sshKeyApi.list(ctx))
+    .post('/current/ssh-keys', requireAccountManagement, ctx => sshKeyApi.add(ctx))
+    .delete('/current/ssh-keys/:id', requireAccountManagement, ctx => sshKeyApi.remove(ctx))
+    .get('/google/access-request-url', requireAccountManagement, ctx => userApi.googleAccessRequestUrl(ctx))
+    .get('/google/associate-account', requireAccountManagement, ctx => userApi.associateGoogleAccount(ctx))
+    .post('/google/revoke-access', requireAccountManagement, ctx => userApi.revokeGoogleAccess(ctx))
+    .post('/google/project', requireAccountManagement, ctx => userApi.updateGoogleProject(ctx))
     // ADMIN
     .post('/details', requireAdmin, ctx => userApi.updateDetails(ctx))
     .post('/lock', requireAdmin, ctx => userApi.lock(ctx))

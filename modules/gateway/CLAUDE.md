@@ -9,6 +9,17 @@ npm test              # Node test runner
 npm run testWatch     # Node test runner watch mode
 ```
 
+The composed credential test imports the real User routes and SSH-key handler. For development, install both
+modules' dependencies in dev-env before running the Gateway suite:
+
+```bash
+sepal npm-install user gateway
+sepal npm-test gateway
+```
+
+Gateway's development override mounts `modules/user` read-only, including its installed dependencies. The CI test
+image installs that module separately; the Gateway production image does not include it.
+
 ## Key Architecture
 
 ### Entry Point
@@ -117,6 +128,11 @@ it with their own. GUIs from before this report a build number instead, and get 
   including after foreground Google-token refresh. Authentication sets this request-local flag only after
   successful key validation; the restriction does not depend on worker/task metadata. The cached account retains its full privileges;
   browser sessions and username/password authentication retain theirs.
+- **Account management**: `setRequestUser` grants `account_management` to browser-session and username/password
+  requests only. It strips that role from API-key requests on every injection, including Google-token refresh;
+  cached account roles cannot grant it. User-service sensitive routes use the shared `requireAccountManagement`
+  guard. Account management does not grant administrator access, and administrator identity alone does not grant
+  account management to a workload key.
 - `getApiKeyContext`/`setApiKeyContext`/`removeApiKeyContext` read, set and strip that key-derived metadata.
   `getBrowserSessionUsername`/`setBrowserSessionUsername` access the separate cookie-backed login session.
   `API_KEY_CONTEXT_HEADER` retains the `sepal-session` wire name because external sandbox apps may read it;

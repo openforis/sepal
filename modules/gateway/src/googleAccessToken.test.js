@@ -3,6 +3,7 @@ import {before, beforeEach, describe, mock, test} from 'node:test'
 
 import {filter, firstValueFrom, of, Subject} from 'rxjs'
 
+import {ACCOUNT_MANAGEMENT_ROLE} from '#sepal/currentUser'
 import {GOOGLE_ACCESS_TOKEN_ADDED, GOOGLE_ACCESS_TOKEN_REMOVED, GOOGLE_ACCESS_TOKEN_UPDATED, USER_DOWN, USER_UP} from '#sepal/event/definitions'
 import {configureNoLogging} from '#sepal/log'
 
@@ -226,7 +227,7 @@ for (const outcome of ['refreshed', 'revoked', 'refresh failed', 'cache write fa
         await pending
 
         assert.equal(next.mock.callCount(), 1)
-        assertCurrentIdentity(JSON.parse(req.headers['sepal-user']), googleTokens)
+        assertCurrentIdentity(JSON.parse(req.headers['sepal-user']), googleTokens, [])
         assert.equal(JSON.parse(req.headers['sepal-user']).systemUser, false)
         const cachedOwner = await firstValueFrom(store.getUser$(owner.username))
         assert.partialDeepStrictEqual(cachedOwner, {roles: owner.roles, admin: true, systemUser: true})
@@ -324,10 +325,10 @@ const completeRefresh = revoked => {
     return googleTokens
 }
 
-const assertCurrentIdentity = (user, googleTokens) => {
+const assertCurrentIdentity = (user, googleTokens, roles = [ACCOUNT_MANAGEMENT_ROLE]) => {
     assert.equal(user.username, 'alice')
     assert.equal(user.admin, false)
-    assert.deepEqual(user.roles, [])
+    assert.deepEqual(user.roles, roles)
     assert.deepEqual(user.googleTokens, googleTokens)
 }
 

@@ -35,6 +35,11 @@ USER node
 CMD start.sh
 
 FROM production AS test
+# The credential-boundary test runs Gateway against the production User routes and SSH-key handler.
+COPY --chown=node:node modules/user /usr/local/src/sepal/modules/user
+WORKDIR /usr/local/src/sepal/modules/user
+RUN npm ci
+WORKDIR ${MODULE}
 CMD ["npm", "test"]
 
 FROM production
