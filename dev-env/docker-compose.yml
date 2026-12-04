@@ -17,7 +17,6 @@ services:
     container_name: sepal-dev
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - /:/host:ro
       - ..:/home/sepal/sepal
       - ${SEPAL_CONFIG:-~/.sepal}:/etc/sepal/config
       - ~/.gitconfig:/home/sepal/.gitconfig
