@@ -15,7 +15,15 @@ const isFile = async path => {
     }
 }
 
-const getFiles = async path =>
-    await readdir(path)
+const getFiles = async path => {
+    try {
+        return await readdir(path)
+    } catch (error) {
+        if (error.code === 'ENOENT') {
+            return []
+        }
+        throw error
+    }
+}
 
 export {getFiles, isChildOf, isFile}
