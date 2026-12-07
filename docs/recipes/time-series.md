@@ -338,6 +338,21 @@ zeros and leaves the NaN Earth Engine writes for missing pixels unmasked. See
 
 Known limitations and follow-ups are tracked in the [workplan](../design/workplan.md#time-series).
 
+## ALOS-2 in CCDC and CCDC Slice
+
+CCDC can fit the ALOS-2 collection over the dates selected in the recipe. ALOS-2 uses the same band names and encoding
+as Time Series. Its Moderate preset uses 3 observations to flag a change, a chi-square probability of 0.95,
+a minimum-years scaler of 1, fractional-year dates and 10,000 iterations. Lambda is 30 in the stored backscatter
+units, equivalent to 0.3 for unscaled dB backscatter. The settings are based on the Global Wetland Watch ScanSAR
+CCDC product. Changing sensors carries the selected preset across and leaves custom settings intact.
+
+New radar CCDC recipes default to Dominant under Orbit overlap for both Sentinel-1 and ALOS-2. The fit uses the
+most frequent eligible path at each pixel to reduce breaks caused by changes in viewing geometry. The Preprocess
+panel still offers All and Adjacent, and saved orbit choices are preserved.
+
+CCDC Slice takes the sensor and fitted bands from its segments source. ALOS-2 previews use HH, HV and the ratio
+with their respective scales. Change Alerts continues to refuse ALOS-2 as a monitoring sensor or reference.
+
 ## Verification
 
 - `lib/js/shared/test/recipe/output/type/timeSeries.test.js` and `test/recipe/classifiedOutputTraining.test.js`:

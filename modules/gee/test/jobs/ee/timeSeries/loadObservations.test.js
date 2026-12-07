@@ -190,9 +190,20 @@ describe('loading the observations of a CCDC pixel', () => {
         const result = await load({recipe: CCDC, bands: ['ndvi']})
 
         assert.deepEqual(result, {features: OBSERVATIONS.map(([value, date]) => ({properties: {date: {value: date}, value}}))})
-        assert.deepEqual(state.collections, [{recipe: CCDC, bands: ['ndvi'], geometry: PIXEL, allowAlos2: false}])
+        assert.deepEqual(state.collections, [{recipe: CCDC, bands: ['ndvi'], geometry: PIXEL, allowAlos2: true}])
         assert.deepEqual(state.recipeImages, [])
         assert.deepEqual(state.recipeReads, [CLASSIFICATION])
+    })
+
+    it('reads the configured ALOS-2 ratio for the chart', async () => {
+        const recipe = {...CCDC, model: {...CCDC.model, sources: {
+            dataSets: {ALOS_2: ['ALOS_2']}, breakpointBands: ['HH']
+        }}}
+
+        const result = await load({recipe, bands: ['ratio_HH_HV']})
+
+        assert.equal(result.features.length, OBSERVATIONS.length)
+        assert.deepEqual(state.collections, [{recipe, bands: ['ratio_HH_HV'], geometry: PIXEL, allowAlos2: true}])
     })
 })
 

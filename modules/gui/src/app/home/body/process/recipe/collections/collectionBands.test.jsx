@@ -27,8 +27,9 @@ import toolbarButtonStyles from '~/widget/toolbar/toolbarButton.module.css'
 import * as tooltip from '~/widget/tooltip'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
 
+import {breakDetectionPresets} from '../ccdc/breakDetection'
 import ccdc from '../ccdc/ccdc'
-import {breakDetectionOptions, defaultModel as ccdcDefaults} from '../ccdc/ccdcRecipe'
+import {defaultModel as ccdcDefaults} from '../ccdc/ccdcRecipe'
 import {Sources as CcdcSources} from '../ccdc/panels/sources/sources'
 import * as aoiLayer from '../map/aoi'
 import * as layerSources from '../map/recipeImageLayerSource'
@@ -434,7 +435,7 @@ const recipeOf = (t, {chosen, corrections, sources, options, classification = nu
                 [t.field]: t.chosen(chosen)
             },
             options: {...defaults.options, ...(corrections && {corrections}), ...options},
-            ...(t.type === 'CCDC' && {ccdcOptions: breakDetectionOptions.moderate})
+            ...(t.type === 'CCDC' && {ccdcOptions: breakDetectionPresets(sources?.dataSets).moderate})
         },
         ui: {initialized}
     }

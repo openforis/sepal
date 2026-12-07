@@ -184,6 +184,47 @@ it('chooses a single radar sensor for Time Series in the setup wizard', async ()
     expect(applied().model.sources.dataSets).toEqual({ALOS_2: ['ALOS_2']})
 })
 
+it.each([
+    ['SENTINEL_1', 'VV', {minObservations: 6, chiSquareProbability: 0.9, minNumOfYearsScaler: 1.33, lambda: 20, maxIterations: 25000}],
+    ['ALOS_2', 'HH', {minObservations: 3, chiSquareProbability: 0.95, minNumOfYearsScaler: 1, lambda: 30, maxIterations: 10000}]
+])('starts a new %s CCDC on dominant orbits with the sensor\'s Moderate preset', async (sensor, band, preset) => {
+    const ccdc = TYPES.find(({type}) => type === 'CCDC')
+    await create(ccdc)
+    await setUpToSources(ccdc.datesFor(2018, 2024))
+
+    await press('process.ccdc.panel.sources.form.dataSetTypes.RADAR')
+    if (sensor === 'ALOS_2') {
+        await toggle(ccdc, sensor)
+    }
+    expect(chosenOf(ccdc)).toEqual([sensor])
+    await press('ndfi')
+    await press(band)
+    await press('button.done')
+
+    expect(applied().model.sources).toMatchObject({dataSets: {[sensor]: [sensor]}, breakpointBands: [band]})
+    expect(applied().model.options.orbitNumbers).toBe('DOMINANT')
+    expect(applied().model.ccdcOptions).toMatchObject({dateFormat: 1, ...preset})
+})
+
+it('keeps saved radar orbit choices when CCDC changes sensors', async () => {
+    const ccdc = TYPES.find(({type}) => type === 'CCDC')
+    const recipe = savedRecipe(ccdc, [L8], ccdc.datesFor(2018, 2024))
+    Object.assign(recipe.model.sources, {
+        dataSetType: 'RADAR', dataSets: {SENTINEL_1: ['SENTINEL_1']}, breakpointBands: ['VV']
+    })
+    const orbitChoices = {orbitNumbers: 'ALL', orbits: ['DESCENDING']}
+    Object.assign(recipe.model.options, orbitChoices)
+    await openSources(ccdc, recipe)
+
+    await toggle(ccdc, 'ALOS_2')
+    await press('VV')
+    await press('HH')
+    await press('button.apply')
+
+    expect(appliedDataSets()).toEqual(['ALOS_2'])
+    expect(applied().model.options).toMatchObject(orbitChoices)
+})
+
 describe.each(TYPES)('a new $type', t => {
     it('starts Sources over its default dates with the data sets it prefers', async () => {
         await create(t)

@@ -12,8 +12,8 @@ export const visualizationOptions = recipe =>
 
 // A point-in-time composite another recipe draws around a date of its own - BAYTS' first and last radar
 // observations - and the templates CCDC takes for its radar measures.
-export const pointInTimeVisualizations = () =>
-    configurationVisualizations(POINT_IN_TIME)
+export const pointInTimeVisualizations = sensor =>
+    configurationVisualizations(POINT_IN_TIME, sensor)
 
 export const pointInTimeOptions = () =>
     configurationOptions(POINT_IN_TIME)

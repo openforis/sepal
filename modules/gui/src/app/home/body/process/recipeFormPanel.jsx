@@ -233,7 +233,7 @@ export const recipeFormPanel = (
                 // no model yet implies nothing else.
                 submission(values) {
                     const {model, modelToApply} = this.props
-                    const panelModel = valuesToModel(values)
+                    const panelModel = valuesToModel(values, this.props)
                     return {
                         path: path(this.props),
                         model: modelToApply ? modelToApply(panelModel, model) : panelModel,

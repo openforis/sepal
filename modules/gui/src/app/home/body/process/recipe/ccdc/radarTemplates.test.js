@@ -20,6 +20,19 @@ describe('the templates a radar CCDC offers', () => {
             ...['VV', 'VH', 'ratio_VV_VH'].map(band => essentials(toHarmonicVisualization(band)))
         ])
     })
+
+    it('uses the ALOS-2 bands and scales its ratio separately from backscatter', () => {
+        const ccdc = {type: 'CCDC', model: {sources: {dataSets: {ALOS_2: ['ALOS_2']}}, options: {}}}
+
+        const styles = getAllVisualizations(ccdc)
+
+        expect(styles[0]).toMatchObject({
+            bands: ['HH', 'HV', 'ratio_HH_HV'], min: [-2000, -2500, 3000], max: [0, -500, 14000]
+        })
+        expect(styles.filter(({type}) => type === 'hsv').map(({bands}) => bands[0])).toEqual([
+            'HH_phase_1', 'HV_phase_1', 'ratio_HH_HV_phase_1'
+        ])
+    })
 })
 
 const essentials = ({type, bands, min, max, palette, baseBands}) =>

@@ -1,14 +1,13 @@
 import _ from 'lodash'
 import React from 'react'
 
-import {SENTINEL_1} from '#sepal/recipe/radar/sensors'
+import {RADAR_SENSORS} from '#sepal/recipe/radar/sensors'
 import {dataSetPeriod} from '#sepal/recipe/type/ccdc'
 import {draftSelection, withSelectedClassification} from '~/app/home/body/process/recipe/collections/selectedClassification'
-import {isOpticalDataSet} from '~/app/home/body/process/recipe/opticalMosaic/sources'
 import {RecipeInput} from '~/app/home/body/process/recipe/sources/recipeInput'
 import {RecipeFormPanel, recipeFormPanel} from '~/app/home/body/process/recipeFormPanel'
 import {compose} from '~/compose'
-import {dataSetOptions, defaultDataSet, groupedBandOptions, toDataSetIds, toSources, withChosenBands} from '~/sources'
+import {dataSetOptions, dataSetTypeOf, defaultDataSet, groupedBandOptions, toDataSetIds, toSources, withChosenBands} from '~/sources'
 import {selectFrom} from '~/stateUtils'
 import {msg} from '~/translate'
 import {Button} from '~/widget/button'
@@ -16,6 +15,7 @@ import {Form} from '~/widget/form'
 import {Layout} from '~/widget/layout'
 import {Panel} from '~/widget/panel/panel'
 
+import {breakDetectionForSourceChange} from '../../breakDetection'
 import styles from './sources.module.css'
 
 const fields = {
@@ -38,7 +38,9 @@ const fields = {
 
 const mapRecipeToProps = recipe => ({
     dates: selectFrom(recipe, 'model.dates'),
-    corrections: selectFrom(recipe, 'model.options.corrections')
+    corrections: selectFrom(recipe, 'model.options.corrections'),
+    savedDataSets: recipe.model?.sources?.dataSets,
+    ccdcOptions: recipe.model?.ccdcOptions
 })
 
 class _Sources extends React.Component {
@@ -54,6 +56,7 @@ class _Sources extends React.Component {
         return (
             <RecipeFormPanel
                 className={this.panelClassName()}
+                additionalUpdates={values => this.additionalUpdates(values)}
                 placement='bottom-right'>
                 <Panel.Header
                     icon='cog'
@@ -216,7 +219,7 @@ class _Sources extends React.Component {
 
     dataSetOptions() {
         const {inputs: {dataSetType, dataSets}} = this.props
-        return dataSetOptions({type: dataSetType.value, period: this.period(), chosen: dataSets.value})
+        return dataSetOptions({type: dataSetType.value, period: this.period(), chosen: dataSets.value, radarSensors: RADAR_SENSORS})
     }
 
     period() {
@@ -253,7 +256,7 @@ class _Sources extends React.Component {
             const options = this.dataSetOptions()
             const validDataSets = _.intersection(options.map(({value}) => value), dataSets.value)
             if (!validDataSets.length) {
-                const first = defaultDataSet(dataSetType, this.period())
+                const first = defaultDataSet(dataSetType, this.period(), RADAR_SENSORS)
                 dataSets.set(dataSetType === 'OPTICAL' ? [first].filter(Boolean) : first ?? null)
             }
             if (dataSetType !== 'PLANET') {
@@ -266,6 +269,16 @@ class _Sources extends React.Component {
         const {inputs: {advanced}} = this.props
         this.setState({advanced: enabled})
         advanced.set(enabled)
+    }
+
+    additionalUpdates(values) {
+        const {savedDataSets, ccdcOptions} = this.props
+        const options = breakDetectionForSourceChange({
+            options: ccdcOptions,
+            previous: savedDataSets,
+            next: valuesToModel(values).dataSets
+        })
+        return options ? [{path: 'model.ccdcOptions', value: options}] : []
     }
 }
 
@@ -281,14 +294,8 @@ const valuesToModel = ({dataSetType, asset, dataSets, cloudPercentageThreshold, 
 }
 
 const modelToValues = ({dataSetType, assets, dataSets, cloudPercentageThreshold, classification, breakpointBands}) => {
-    const dataSetIds = _.uniq(Object.values(dataSets || {}).flat())
-    const defaultedDataSetType = dataSetType
-        ? dataSetType
-        : dataSetIds.find(dataSetId => isOpticalDataSet(dataSetId))
-            ? 'OPTICAL'
-            : dataSetIds.includes(SENTINEL_1)
-                ? 'RADAR'
-                : 'PLANET'
+    const dataSetIds = _.uniq(toDataSetIds(dataSets))
+    const defaultedDataSetType = dataSetType || dataSetTypeOf(dataSetIds)
     return ({
         dataSetType: defaultedDataSetType,
         dataSets: defaultedDataSetType === 'OPTICAL' || !dataSetIds.length ? dataSetIds : dataSetIds[0],
