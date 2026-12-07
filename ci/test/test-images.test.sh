@@ -250,11 +250,17 @@ status=0; run_tests || status=$?
 check "passes from the interrupted build are reused and the remaining suite is recorded" \
     '[[ $status == 0 && $(ran) == budget && $(recorded "$TEST_CACHE") == "budget email shell" ]]' \
     "status $status, ran: $(ran), recorded: $(recorded "$TEST_CACHE"): $(tail -3 "$WORK/out")"
+check "a fresh run reports image readiness and a separate test pass" \
+    'grep -q "^budget: test image ready in " "$WORK/out" && grep -q "^budget: tests passed in " "$WORK/out"'
 
 status=0; run_tests || status=$?
 check "unchanged suites do not run again, and the record keeps them all" \
     '[[ $status == 0 && -z $(ran) && $(recorded "$TEST_CACHE") == "budget email shell" ]]' \
     "status $status, ran: $(ran), recorded: $(recorded "$TEST_CACHE")"
+check "a cache hit explicitly reports that the tests were skipped" \
+    'grep -q "^budget: test image ready in " "$WORK/out" &&
+        grep -qxF "budget: tests skipped (cached pass for identical test inputs)" "$WORK/out" &&
+        ! grep -q "^budget: tests passed in " "$WORK/out"'
 
 cache_dir=$(mktemp -d)
 cp "$TEST_CACHE" "$cache_dir/passes.sqlite"

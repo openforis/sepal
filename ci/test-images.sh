@@ -1,13 +1,11 @@
 #!/bin/bash
 # The tests of Jenkins builds, which test each module right after building it. For a module or check with a suite in
-# ci/tests.yml, this builds its test image and runs the suite, unless the images its run uses (its own and its
-# services') are those of its last successful test in this job. It stops at the first suite that fails. The suites
-# of a build go to a pending record, which becomes this job's record once every suite has passed.
+# ci/tests.yml, this prepares its test image. It reuses any passing fingerprint with the same images and runtime
+# settings, or runs the suite and records its pass immediately. It stops at the first suite that fails.
 #
-#   begin              starts this build's pending record
+#   begin              starts this build's suite checklist
 #   run name...        tests those of the named modules and checks that have a suite
 #   complete           checks that this build has tested every suite exactly once
-#   record             makes the pending record this job's record
 #   build suite...     builds the test images of the suites
 #   build-module name [options...] builds a module's production and test images together
 #   service-logs       keeps the logs of the test services in BUILD_LOGS
@@ -71,7 +69,7 @@ function complete {
     [[ -z $missing ]] || echo "${FAILED}Not tested in this build: $(xargs <<< "$missing")${PLAIN}"
     [[ -z $repeated ]] || echo "${FAILED}Tested more than once in this build: $(xargs <<< "$repeated")${PLAIN}"
     [[ -z $missing$repeated ]] || return 1
-    echo "${PASSED}Every suite has passed, or is unchanged since it passed${PLAIN}"
+    echo "${PASSED}Every suite passed or reused a cached pass${PLAIN}"
 }
 
 function build {
@@ -138,7 +136,7 @@ function test_suite {
     fingerprint=$(tests config --format json --no-path-resolution "$suite" |
         python3 "$CACHE_HELPER" fingerprint "${TEST_RUN[@]}") || return
     if ! clean_build && python3 "$CACHE_HELPER" contains "$TEST_CACHE" "$suite" "$fingerprint"; then
-        echo "$suite: tests unchanged"
+        echo "$suite: tests skipped (cached pass for identical test inputs)"
     else
         if logged "$suite" tests tests "${TEST_RUN[@]}" "$suite"; then
             if ! python3 "$CACHE_HELPER" record "$TEST_CACHE" "$suite" "$fingerprint"; then
