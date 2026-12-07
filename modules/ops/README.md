@@ -67,9 +67,12 @@ job at a time instead, stopping at the first failure, for output that reads in o
 
 ## Build tests
 
-The regular `Sepal`, `Sepal-test` and `Sepal-hotfix` jobs run tests by default. Each job reuses passing
-results only for unchanged test and service images. A failed suite blocks image publishing.
-`SKIP_TESTS=true` explicitly bypasses the gate and leaves the job's passing record unchanged.
+The regular `Sepal`, `Sepal-test` and `Sepal-hotfix` jobs run tests by default and share the passing history in
+`$JENKINS_HOME/sepal-test-passes.sqlite`. A suite can reuse any previous pass with the same test and service
+image IDs and effective runtime configuration. The first build with a new fingerprint runs that suite.
+Each pass is saved immediately, so it remains reusable if a later step fails. A failed suite invalidates any
+pass for its exact fingerprint and blocks image publishing. `SKIP_TESTS=true` explicitly bypasses the gate and
+adds no passes.
 
 Node and Vitest size their pools from the CPUs available to the test container, reserving one CPU when
 possible. On two-CPU hosts the GUI keeps two workers.
@@ -144,8 +147,8 @@ A clean build (`build-and-push-images.sh <version> --clean`):
   the local `openforis/sandbox-base`. Production and test targets build together so they share the same fresh
   layers; modules and their suites still run one at a time. Check images also build without cache.
   `--no-cache` bypasses the BuildKit cache without emptying it.
-- Runs every test suite, whatever the job's test record holds. `SKIP_TESTS`, cleared for this job, still skips
-  them. As in other builds, failed, cancelled and skipping builds leave the record unchanged.
+- Runs every test suite and saves each pass. `SKIP_TESTS`, cleared for this job, still skips them.
+  Completed passes from a failed or cancelled build remain reusable.
 - Restarts r-proxy and r-proxy-redis and waits until both are healthy. A failure stops the build before it
   pushes anything. The R package cache and build queue persist, so the rebuilt sandbox installs available
   compatible binaries and compiles packages on cache misses.
