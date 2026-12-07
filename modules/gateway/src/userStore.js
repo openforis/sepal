@@ -7,7 +7,7 @@ import {applyKeyNormalization} from '#sepal/redisKeyCase'
 import {isStoredUsername, storedUsername} from '#sepal/username'
 
 import {usernameTag, userTag} from './tag.js'
-import {forwardableGoogleTokens, getBrowserSessionUsername, removeApiKeyContext, removeRequestUser, setRequestUser, withRefreshedGoogleTokens} from './user.js'
+import {applyGoogleTokenRefresh, forwardableGoogleTokens, getBrowserSessionUsername, removeApiKeyContext, removeRequestUser, setRequestUser} from './user.js'
 import {loadUser$} from './userApi.js'
 
 const log = getLogger('userStore')
@@ -91,9 +91,9 @@ const UserStore = (redis, event$) => {
         )
     )
 
-    // A token refresh must preserve role changes made while it was in flight, and a grant cached meanwhile, by a
-    // reconnect or another refresh (see withRefreshedGoogleTokens).
-    const updateGoogleTokens$ = ({username, googleTokens, replacing}) => defer(async () => {
+    // A concurrent write can change the credentials as well as the rest of the user.
+    const updateGoogleTokens$ = refresh => defer(async () => {
+        const {username} = refresh
         const key = userKey(username)
         while (true) {
             const serializedUser = await redis.get(key)
@@ -101,7 +101,7 @@ const UserStore = (redis, event$) => {
                 return firstValueFrom(getUser$(username))
             }
             const prevUser = withoutRefreshToken(JSON.parse(serializedUser))
-            const user = withRefreshedGoogleTokens(prevUser, googleTokens, replacing)
+            const user = applyGoogleTokenRefresh(prevUser, refresh)
             if (user === prevUser) {
                 return prevUser
             }

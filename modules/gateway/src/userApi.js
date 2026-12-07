@@ -1,5 +1,5 @@
 import {formatDistanceStrict} from 'date-fns/formatDistanceStrict'
-import {catchError, map, of, switchMap, tap} from 'rxjs'
+import {catchError, map, tap} from 'rxjs'
 
 import {get$, postJson$} from '#sepal/httpClient'
 import {getLogger} from '#sepal/log'
@@ -40,25 +40,24 @@ const refreshGoogleAccessToken$ = ({username}) => {
 }
 
 const updateGoogleAccessToken$ = user => {
-    log.debug(`${userTag(user.username)} Google access token refreshing...`)
+    const {username, googleTokens: previousGoogleTokens} = user
+    log.debug(`${userTag(username)} Google access token refreshing...`)
     return refreshGoogleAccessToken$(user).pipe(
-        switchMap(({googleTokens, statusCode}) => {
-            if (statusCode !== 204) {
-                if (!googleTokens) {
-                    throw new Error(`${userTag(user.username)} Google access token refresh returned empty response`)
-                }
-                const expiration = formatDistanceStrict(googleTokens.accessTokenExpiryDate, Date.now(), {addSuffix: true})
-                log.info(`${userTag(user.username)} Google access token updated, expiring ${expiration}`)
-                return of({...user, googleTokens})
-            } else {
-                // The user module has cleared the grant Google rejected, and it alone revokes.
-                log.info(`${userTag(user.username)} Google access token invalidated`)
-                const {googleTokens: _revoked, ...disconnected} = user
-                return of(disconnected)
+        map(({googleTokens, statusCode}) => {
+            if (statusCode === 204) {
+                // User has already cleared any rejected credentials.
+                log.info(`${userTag(username)} Google access token invalidated`)
+                return {username, previousGoogleTokens, googleTokens: undefined}
             }
+            if (!googleTokens) {
+                throw new Error(`${userTag(username)} Google access token refresh returned empty response`)
+            }
+            const expiration = formatDistanceStrict(googleTokens.accessTokenExpiryDate, Date.now(), {addSuffix: true})
+            log.info(`${userTag(username)} Google access token updated, expiring ${expiration}`)
+            return {username, previousGoogleTokens, googleTokens}
         }),
         catchError(error => {
-            throw new Error(`${userTag(user.username)} Google access token update failed:`, {cause: error})
+            throw new Error(`${userTag(username)} Google access token update failed:`, {cause: error})
         })
     )
 }

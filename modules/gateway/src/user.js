@@ -1,5 +1,6 @@
 import _ from 'lodash'
 
+import {ACCOUNT_MANAGEMENT_ROLE} from '#sepal/currentUser'
 import {getLogger} from '#sepal/log'
 import {storedUsername} from '#sepal/username'
 
@@ -51,10 +52,9 @@ export const forwardableGoogleTokens = googleTokens =>
         ? _.pick(googleTokens, ['accessToken', 'accessTokenExpiryDate', 'projectId'])
         : googleTokens
 
-// A refresh answer describes the grant the refresh started from, `replacing`. It applies to a user only while that
-// user still holds that grant: one connected or refreshed meanwhile is newer.
-export const withRefreshedGoogleTokens = (user, googleTokens, replacing) =>
-    user.googleTokens?.accessToken === replacing?.accessToken
+// Compare the credentials visible to Gateway so old cache entries with private fields still match their refresh.
+export const applyGoogleTokenRefresh = (user, {previousGoogleTokens, googleTokens}) =>
+    _.isEqual(forwardableGoogleTokens(user.googleTokens), forwardableGoogleTokens(previousGoogleTokens))
         ? {...user, googleTokens: forwardableGoogleTokens(googleTokens)}
         : user
 
@@ -64,11 +64,14 @@ const setRequestUser = (req, user) => {
         googleTokens: forwardableGoogleTokens(user.googleTokens),
         username: storedUsername(user.username)
     }
-    // Apply the key's privilege limit on every injection, including after a Google token refresh.
+    // Account management is granted by this request's credentials, never by the cached account.
+    userInfo.roles = (userInfo.roles || []).filter(role => role !== ACCOUNT_MANAGEMENT_ROLE)
     if (req.authenticatedWithApiKey) {
-        userInfo.roles = userInfo.roles?.filter(role => role !== 'application_admin')
+        userInfo.roles = userInfo.roles.filter(role => role !== 'application_admin')
         userInfo.admin = false
         userInfo.systemUser = false
+    } else {
+        userInfo.roles.push(ACCOUNT_MANAGEMENT_ROLE)
     }
     log.isTrace()
         ? log.trace(`${usernameTag(user.username)} Injecting user into request headers:`, userInfo)

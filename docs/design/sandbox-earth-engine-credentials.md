@@ -120,12 +120,13 @@ ee-client reads the file's token. Phase 2 needs the releases above.
 
 **Phase 1: the new mechanism.** One deploy:
 - The user module stops handing out refresh tokens and orders refreshes.
-- The gateway serves the exchange.
+- The gateway serves the exchange. Starting sandboxes with managed credentials requires the new Gateway.
 - Sandboxes start with managed credentials and stock Earth Engine.
 - App-manager resolves stock `earthengine-api` with the requirements for new pip venvs. Apps can still specify
   an exact version or a fork. Existing venvs keep their installed version until rebuilt.
-- The worker's sandbox lookup moves from `/sandbox-public-key` to `/sandbox-user`. A lookup that fails while the worker
-  and user modules are swapped is retried with the pending session.
+- The worker's sandbox lookup moves from `/sandbox-public-key` to `/sandbox-user`. A lookup during the User–Worker
+  upgrade window can return 404. Worker retries provisioning for pending sessions. Existing sandboxes keep their
+  installed SSH keys.
 
 The legacy file is still published and refreshed, so pysepal and ee-client keep working unchanged. Rolling back is
 rolling back the images.
