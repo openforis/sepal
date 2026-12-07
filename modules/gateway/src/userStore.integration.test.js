@@ -180,6 +180,15 @@ describe('user cache', () => {
         })
     })
 
+    // A gateway from before refresh tokens were kept out of the cache left them in its entries.
+    test('the startup scan removes Google refresh tokens from cached users, leaving the rest', async () => {
+        await redis.set(`user:${username}`, JSON.stringify({...admin(), googleTokens: {...oldTokens, refreshToken: 'refresh'}}))
+
+        await store.normalizeCache()
+
+        assert.deepEqual(await cached(), admin())
+    })
+
     const storeOver = client => {
         const event$ = new Subject()
         event$.subscribe(event => events.push(event))

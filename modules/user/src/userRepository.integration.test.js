@@ -310,6 +310,102 @@ describe('UserRepository', () => {
         })
     })
 
+    describe('updateGoogleTokensIfUnchanged', () => {
+        test('stores a refreshed access token on the grant it was refreshed from, keeping the rest', async () => {
+            const grant = await givenGoogleGrant()
+
+            const written = await repository.updateGoogleTokensIfUnchanged(USERNAME, grant, REFRESHED)
+
+            const stored = await repository.findByUsername(USERNAME)
+            assert.equal(written, true)
+            assert.deepEqual(stored.googleTokens, {
+                ...grant,
+                accessToken: REFRESHED.accessToken,
+                accessTokenExpiryDate: REFRESHED.accessTokenExpiryDate
+            })
+        })
+
+        test('leaves a grant alone once a competing refresh has replaced its access token', async () => {
+            const grant = await givenGoogleGrant()
+            await repository.updateGoogleTokensIfUnchanged(USERNAME, grant, REFRESHED)
+            const competing = await repository.findByUsername(USERNAME)
+
+            const written = await repository.updateGoogleTokensIfUnchanged(USERNAME, grant, {
+                ...REFRESHED, accessToken: 'late'
+            })
+
+            const stored = await repository.findByUsername(USERNAME)
+            assert.equal(written, false)
+            assert.deepEqual(stored.googleTokens, competing.googleTokens)
+        })
+
+        test('clears the grant a rejected refresh started from', async () => {
+            const grant = await givenGoogleGrant()
+
+            const written = await repository.updateGoogleTokensIfUnchanged(USERNAME, grant, null)
+
+            const stored = await repository.findByUsername(USERNAME)
+            assert.equal(written, true)
+            assert.equal(stored.googleTokens, null)
+        })
+
+        test('keeps a grant connected again after the rejected refresh started', async () => {
+            const grant = await givenGoogleGrant()
+            await repository.updateGoogleTokens(USERNAME, null)
+            await repository.updateGoogleTokens(USERNAME, {...GOOGLE_TOKENS, refreshToken: 'reconnected'})
+            const reconnected = await repository.findByUsername(USERNAME)
+
+            const written = await repository.updateGoogleTokensIfUnchanged(USERNAME, grant, null)
+
+            const stored = await repository.findByUsername(USERNAME)
+            assert.equal(written, false)
+            assert.deepEqual(stored.googleTokens, reconnected.googleTokens)
+        })
+
+        test('does not restore a grant disconnected while the refresh was in flight', async () => {
+            const grant = await givenGoogleGrant()
+            await repository.updateGoogleTokens(USERNAME, null)
+
+            const written = await repository.updateGoogleTokensIfUnchanged(USERNAME, grant, REFRESHED)
+
+            const stored = await repository.findByUsername(USERNAME)
+            assert.equal(written, false)
+            assert.equal(stored.googleTokens, null)
+        })
+
+        test('matches a grant stored without an access token', async () => {
+            const grant = await givenGoogleGrant({accessToken: null, accessTokenExpiryDate: null})
+
+            const written = await repository.updateGoogleTokensIfUnchanged(USERNAME, grant, REFRESHED)
+
+            const stored = await repository.findByUsername(USERNAME)
+            assert.equal(written, true)
+            assert.equal(stored.googleTokens.accessToken, REFRESHED.accessToken)
+        })
+    })
+
+    describe('updateGoogleProject', () => {
+        test('changes only the project of a connected account', async () => {
+            const grant = await givenGoogleGrant()
+
+            const written = await repository.updateGoogleProject(USERNAME, {projectId: 'another-project', legacyProject: false})
+
+            const stored = await repository.findByUsername(USERNAME)
+            assert.equal(written, true)
+            assert.deepEqual(stored.googleTokens, {...grant, projectId: 'another-project', legacyProject: false})
+        })
+
+        test('does not reconnect a disconnected account', async () => {
+            await repository.insertUser(aUser())
+
+            const written = await repository.updateGoogleProject(USERNAME, {projectId: 'a-project', legacyProject: false})
+
+            const stored = await repository.findByUsername(USERNAME)
+            assert.equal(written, false)
+            assert.equal(stored.googleTokens, null)
+        })
+    })
+
     describe('updateUserDetails', () => {
         test('replaces the details of the named user', async () => {
             await repository.insertUser(aUser())
@@ -558,6 +654,8 @@ describe('UserRepository', () => {
             await assert.rejects(repository.updateUserDetails(details({username: NOT_A_STRING})), REFUSED)
             await assert.rejects(repository.acceptPrivacyPolicy(NOT_A_STRING), REFUSED)
             await assert.rejects(repository.updateGoogleTokens(NOT_A_STRING, GOOGLE_TOKENS), REFUSED)
+            await assert.rejects(repository.updateGoogleTokensIfUnchanged(NOT_A_STRING, GOOGLE_TOKENS, null), REFUSED)
+            await assert.rejects(repository.updateGoogleProject(NOT_A_STRING, {projectId: null}), REFUSED)
             await assert.rejects(repository.updateSshPublicKey(NOT_A_STRING, 'ssh-ed25519 AAAA'), REFUSED)
 
             const after = await repository.findByUsername(USERNAME)
@@ -608,6 +706,12 @@ describe('UserRepository', () => {
         emailNotificationsEnabled: true, manualMapRenderingEnabled: false, admin: false, ...over
     })
 
+    const givenGoogleGrant = async (over = {}) => {
+        await repository.insertUser(aUser())
+        await repository.updateGoogleTokens(USERNAME, {...GOOGLE_TOKENS, ...over})
+        return (await repository.findByUsername(USERNAME)).googleTokens
+    }
+
     // Rows as the legacy import left them. Their POSIX identities, system accounts and creation times
     // predate this database, and no operation here can write any of the three.
     const givenImportedUser = async row => {
@@ -642,6 +746,7 @@ describe('UserRepository', () => {
         accessToken: 'access', refreshToken: 'refresh', projectId: 'a-project',
         accessTokenExpiryDate: new Date('2026-06-01T00:00:00Z').getTime(), legacyProject: true
     }
+    const REFRESHED = {accessToken: 'refreshed', accessTokenExpiryDate: new Date('2026-06-01T01:00:00Z').getTime()}
 
     const MIGRATIONS_PATH = join(dirName(import.meta.url), '../migrations')
 })

@@ -7,7 +7,7 @@ import {applyKeyNormalization} from '#sepal/redisKeyCase'
 import {isStoredUsername, storedUsername} from '#sepal/username'
 
 import {usernameTag, userTag} from './tag.js'
-import {getBrowserSessionUsername, removeApiKeyContext, removeRequestUser, setRequestUser} from './user.js'
+import {applyGoogleTokenRefresh, forwardableGoogleTokens, getBrowserSessionUsername, removeApiKeyContext, removeRequestUser, setRequestUser} from './user.js'
 import {loadUser$} from './userApi.js'
 
 const log = getLogger('userStore')
@@ -32,13 +32,13 @@ const UserStore = (redis, event$) => {
     // The cached user is keyed by the stored spelling and carries it too, so that the `sepal-user`
     // header this store feeds every other module names the user the same way the database does.
     const storedUser = user =>
-        ({...user, username: storedUsername(user.username)})
+        withoutRefreshToken({...user, username: storedUsername(user.username)})
 
     const getUser$ = username =>
         from(redis.get(userKey(username))).pipe(
             switchMap(serializedUser =>
                 serializedUser
-                    ? defer(() => of(JSON.parse(serializedUser))).pipe(
+                    ? defer(() => of(withoutRefreshToken(JSON.parse(serializedUser)))).pipe(
                         tap(() => log.debug(`${userTag(username)} retrieved`)),
                         catchError(error =>
                             throwError(() => new Error(`${userTag(username)} could not be deserialized`, {cause: error}))
@@ -100,7 +100,7 @@ const UserStore = (redis, event$) => {
             if (!serializedUser) {
                 return firstValueFrom(getUser$(username))
             }
-            const prevUser = JSON.parse(serializedUser)
+            const prevUser = withoutRefreshToken(JSON.parse(serializedUser))
             const user = applyGoogleTokenRefresh(prevUser, refresh)
             if (user === prevUser) {
                 return prevUser
@@ -188,12 +188,13 @@ const UserStore = (redis, event$) => {
     // key, written before it was normalized here, and the username inside the value, copied verbatim
     // from whatever the backend returned. A key in any other spelling is unreachable — userKey()
     // normalizes every lookup — so it is dropped rather than renamed, while a reachable entry keeps
-    // its value and has only the username corrected.
+    // its value and has only the username corrected. An entry written before Google refresh tokens were
+    // kept out of the cache loses its refresh token too: reads already hide it, and it must not stay at rest.
     //
     // The correction deliberately bypasses setUser$: that publishes USER_UPDATED and the Google token
     // events on every change, which at startup would mean thousands of events describing no change at
-    // all. Nothing here alters what a user IS, only how the store spells them.
-    const normalizeCase = async () => {
+    // all. Nothing here alters what a user IS, only how the store keeps them.
+    const normalizeCache = async () => {
         const {removed} = await applyKeyNormalization(await scanUserKeys(), {
             prefix: USER_PREFIX,
             orphans: 'remove',
@@ -205,20 +206,20 @@ const UserStore = (redis, event$) => {
             const users = await redis.mGet(keys)
             for (const [index, key] of keys.entries()) {
                 const user = parseUser(key, users[index])
-                if (user && !isStoredUsername(user.username)) {
+                if (user && (!isStoredUsername(user.username) || carriesRefreshToken(users[index]))) {
                     await redis.set(key, JSON.stringify(storedUser(user)), {KEEPTTL: true})
                     corrected++
                 }
             }
         }
 
-        log.info(`Normalized user cache: ${removed} unreachable key(s) removed, ${corrected} username(s) corrected`)
+        log.info(`Normalized user cache: ${removed} unreachable key(s) removed, ${corrected} entr(ies) corrected`)
         return {removed, corrected}
     }
 
     const parseUser = (key, serializedUser) => {
         try {
-            return serializedUser ? JSON.parse(serializedUser) : null
+            return serializedUser ? withoutRefreshToken(JSON.parse(serializedUser)) : null
         } catch (error) {
             log.warn(`Cannot deserialize ${key}, leaving it untouched`, error)
             return null
@@ -226,7 +227,7 @@ const UserStore = (redis, event$) => {
     }
 
     return {
-        getUser$, normalizeCase, setUser$, updateGoogleTokens$, updateUser$, userMiddleware
+        getUser$, normalizeCache, setUser$, updateGoogleTokens$, updateUser$, userMiddleware
     }
 }
 
@@ -235,11 +236,14 @@ const UserStore = (redis, event$) => {
 const isNewer = (user, cachedUser) =>
     (user.revision ?? -1) > (cachedUser.revision ?? -1)
 
-const applyGoogleTokenRefresh = (user, {previousGoogleTokens, googleTokens}) =>
-    _.isEqual(user.googleTokens, previousGoogleTokens) ? {...user, googleTokens} : user
+const carriesRefreshToken = serializedUser =>
+    JSON.parse(serializedUser).googleTokens?.refreshToken !== undefined
+
+// What the store keeps and hands out, also of an entry written before refresh tokens were kept out of it.
+const withoutRefreshToken = user =>
+    user.googleTokens ? {...user, googleTokens: forwardableGoogleTokens(user.googleTokens)} : user
 
 export {
-    applyGoogleTokenRefresh,
     SEPAL_USER_HEADER,
     UserStore
 }

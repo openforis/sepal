@@ -13,6 +13,7 @@ let backendUser
 let backendResponse$
 let backendLoadStarted
 let refreshRequests
+let revokeRequests
 
 mock.module('#sepal/httpClient', {
     exports: {
@@ -21,6 +22,10 @@ mock.module('#sepal/httpClient', {
             return backendResponse$ ?? of({body: backendUser})
         },
         postJson$: url => {
+            if (url.endsWith('/google/revoke-access')) {
+                revokeRequests++
+                return of({body: backendUser})
+            }
             assert.ok(url.endsWith('/google/refresh-access-token'), `Unexpected POST: ${url}`)
             refreshRequests++
             refreshStarted.resolve()
@@ -40,9 +45,7 @@ const admin = () => ({
     name: 'Alice', revision: 1, googleTokens: oldTokens
 })
 const demoted = () => ({...admin(), admin: false, roles: [], name: 'Updated Alice', revision: 2})
-const reconnected = () => ({
-    ...demoted(), googleTokens: {...newTokens(), refreshToken: 'new-grant'}
-})
+const reconnected = () => ({...demoted(), googleTokens: newTokens()})
 
 before(() => configureNoLogging())
 
@@ -53,7 +56,28 @@ beforeEach(() => {
     backendResponse$ = undefined
     backendLoadStarted = Promise.withResolvers()
     refreshRequests = 0
+    revokeRequests = 0
 })
+
+// A refresh answer describes the grant the refresh started from. A reconnect that reached the cache meanwhile is newer
+// and is kept, even at the revision it was cached with.
+for (const revoked of [false, true]) {
+    test(`a late ${revoked ? 'revoked' : 'refreshed'} answer keeps a grant connected meanwhile`, async () => {
+        const {store} = fixture()
+        const req = {headers: {'sepal-user': JSON.stringify(admin())}, originalUrl: '/api/gee/job'}
+        const {googleAccessTokenMiddleware} = GoogleAccessTokenMiddleware(store)
+        const reconnected = {accessToken: 'reconnected', accessTokenExpiryDate: Date.now() + 3600000}
+
+        const pending = googleAccessTokenMiddleware(req, response(), mock.fn())
+        await refreshStarted.promise
+        await firstValueFrom(store.setUser$({...demoted(), googleTokens: reconnected}))
+        completeRefresh(revoked)
+        await pending
+
+        assert.deepEqual((await firstValueFrom(store.getUser$('alice'))).googleTokens, reconnected)
+        assert.deepEqual(JSON.parse(req.headers['sepal-user']).googleTokens, reconnected)
+    })
+}
 
 for (const revoked of [false, true]) {
     const result = revoked ? 'revoked' : 'refreshed'
@@ -319,6 +343,24 @@ for (const revoked of [false, true]) {
         assertCurrentIdentity(JSON.parse(req.headers['sepal-user']), googleTokens)
         assert.deepEqual(await firstValueFrom(store.getUser$('alice')), demoted())
     })
+
+    test(`a failed cache write forwards a grant connected meanwhile instead of the late ${revoked ? 'revoked' : 'refreshed'} answer`, async () => {
+        const {store, redis} = fixture()
+        const req = {headers: {'sepal-user': JSON.stringify(admin())}, originalUrl: '/api/gee/job'}
+        const {googleAccessTokenMiddleware} = GoogleAccessTokenMiddleware(store)
+        const reconnected = {accessToken: 'reconnected', accessTokenExpiryDate: Date.now() + 3600000}
+
+        const pending = googleAccessTokenMiddleware(req, response(), mock.fn())
+        await refreshStarted.promise
+        redis.eval = async () => {
+            redis.values.set('user:alice', JSON.stringify({...demoted(), googleTokens: reconnected}))
+            throw new Error('Redis write failed')
+        }
+        completeRefresh(revoked)
+        await pending
+
+        assert.deepEqual(JSON.parse(req.headers['sepal-user']).googleTokens, reconnected)
+    })
 }
 
 for (const temporary of [false, true]) {
@@ -366,6 +408,22 @@ test('a refresh failure with unavailable current identity does not forward the r
     assert.equal(next.mock.callCount(), 0)
     assert.deepEqual(res.status.mock.calls[0].arguments, [500])
     assert.equal(res.end.mock.callCount(), 1)
+})
+
+// The user module has already cleared the grant Google rejected. Revoking afterwards would revoke whatever grant is
+// current by then, which can be one the user connected since.
+test('a refresh the user module answers without tokens revokes nothing more', async () => {
+    const {store} = fixture()
+    const req = {headers: {'sepal-user': JSON.stringify(admin())}, originalUrl: '/api/gee/job'}
+    const {googleAccessTokenMiddleware} = GoogleAccessTokenMiddleware(store)
+
+    const pending = googleAccessTokenMiddleware(req, response(), mock.fn())
+    await refreshStarted.promise
+    completeRefresh(true)
+    await pending
+
+    assert.equal(revokeRequests, 0)
+    assert.equal((await firstValueFrom(store.getUser$('alice'))).googleTokens, undefined)
 })
 
 test('a request with valid Google tokens needs no refresh', async () => {

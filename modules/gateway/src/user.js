@@ -45,9 +45,23 @@ const setBrowserSessionUsername = (req, username) =>
 const getRequestUser = req =>
     deserialize(req.headers[SEPAL_USER_HEADER])
 
+// Of a Google grant, only what a module or sandbox may use: the refresh token stays with the user module. An entry
+// cached before the user module stopped handing it out can still carry it.
+export const forwardableGoogleTokens = googleTokens =>
+    googleTokens
+        ? _.pick(googleTokens, ['accessToken', 'accessTokenExpiryDate', 'projectId'])
+        : googleTokens
+
+// Compare the credentials visible to Gateway so old cache entries with private fields still match their refresh.
+export const applyGoogleTokenRefresh = (user, {previousGoogleTokens, googleTokens}) =>
+    _.isEqual(forwardableGoogleTokens(user.googleTokens), forwardableGoogleTokens(previousGoogleTokens))
+        ? {...user, googleTokens: forwardableGoogleTokens(googleTokens)}
+        : user
+
 const setRequestUser = (req, user) => {
     const userInfo = {
-        ..._.pick(user, ['id', 'username', 'googleTokens', 'status', 'roles', 'systemUser', 'admin']),
+        ..._.pick(user, ['id', 'username', 'status', 'roles', 'systemUser', 'admin']),
+        googleTokens: forwardableGoogleTokens(user.googleTokens),
         username: storedUsername(user.username)
     }
     // Account management is granted by this request's credentials, never by the cached account.

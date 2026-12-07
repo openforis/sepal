@@ -4,9 +4,8 @@ import {getLogger} from '#sepal/log'
 
 import {isRefreshRequired} from './googleAccessToken.js'
 import {urlTag, usernameTag} from './tag.js'
-import {getRequestUser, removeRequestUser, setRequestUser} from './user.js'
+import {applyGoogleTokenRefresh, getRequestUser, removeRequestUser, setRequestUser} from './user.js'
 import {updateGoogleAccessToken$} from './userApi.js'
-import {applyGoogleTokenRefresh} from './userStore.js'
 
 const log = getLogger('googleAccessTokenMiddleware')
 

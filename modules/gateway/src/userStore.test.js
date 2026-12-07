@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {describe, mock, test} from 'node:test'
 
-import {Subject} from 'rxjs'
+import {firstValueFrom, Subject} from 'rxjs'
 
 import {UserStore} from './userStore.js'
 
@@ -27,6 +27,19 @@ describe('userMiddleware', () => {
         await run(userMiddleware, req)
 
         assert.equal(req.headers['sepal-user'], undefined)
+    })
+})
+
+describe('getUser$', () => {
+    // Modules learn of users from these answers, over the gateway websocket as well as in request headers.
+    test('hands out an entry cached before refresh tokens were kept out without its refresh token', async () => {
+        const googleTokens = {accessToken: 'access', accessTokenExpiryDate: 123, projectId: 'a-project'}
+        const user = {...aUser({status: 'ACTIVE'}), googleTokens: {...googleTokens, refreshToken: 'refresh'}}
+        const {getUser$} = UserStore(redisHolding(user), new Subject())
+
+        const cached = await firstValueFrom(getUser$(user.username))
+
+        assert.deepEqual(cached.googleTokens, googleTokens)
     })
 })
 

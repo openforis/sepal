@@ -56,6 +56,17 @@ const rowToUser = row => {
     }
 }
 
+// What leaves this module of a Google grant: the refresh token, with the client secret, is the grant itself, so it
+// stays here. Callers use the access token until it expires, then ask this module for another.
+const toPublicGoogleTokens = tokens =>
+    tokens
+        ? {
+            accessToken: tokens.accessToken,
+            accessTokenExpiryDate: tokens.accessTokenExpiryDate,
+            projectId: tokens.projectId
+        }
+        : null
+
 // The exact public API shape (matches Java UserEndpoint.userToMap).
 const userToMap = (user, withGoogleTokens = true) => ({
     id: user.id,
@@ -65,14 +76,7 @@ const userToMap = (user, withGoogleTokens = true) => ({
     organization: user.organization,
     intendedUse: user.intendedUse,
     googleUser: user.googleTokens != null,
-    googleTokens: withGoogleTokens && user.googleTokens
-        ? {
-            accessToken: user.googleTokens.accessToken,
-            accessTokenExpiryDate: user.googleTokens.accessTokenExpiryDate,
-            refreshToken: user.googleTokens.refreshToken,
-            projectId: user.googleTokens.projectId
-        }
-        : null,
+    googleTokens: withGoogleTokens ? toPublicGoogleTokens(user.googleTokens) : null,
     emailNotificationsEnabled: user.emailNotificationsEnabled,
     manualMapRenderingEnabled: user.manualMapRenderingEnabled,
     privacyPolicyAccepted: user.privacyPolicyAccepted,
@@ -85,4 +89,4 @@ const userToMap = (user, withGoogleTokens = true) => ({
     admin: user.admin
 })
 
-export {rowToUser, toISOString, userToMap}
+export {rowToUser, toISOString, toPublicGoogleTokens, userToMap}

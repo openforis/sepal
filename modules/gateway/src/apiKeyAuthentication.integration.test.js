@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {after, before, beforeEach, describe, mock, test} from 'node:test'
+import {isDeepStrictEqual} from 'node:util'
 
 import express from 'express'
 import Session from 'express-session'
@@ -401,8 +402,12 @@ async function startUpstream() {
     const sshKeys = []
     const repository = {
         findByUsername: async username => usersByName[username],
-        updateGoogleTokens: async (username, googleTokens) => {
+        updateGoogleTokensIfUnchanged: async (username, expected, googleTokens) => {
+            if (!isDeepStrictEqual(usersByName[username].googleTokens, expected)) {
+                return false
+            }
             usersByName[username] = {...usersByName[username], googleTokens}
+            return true
         }
     }
     const googleOAuth = {refreshAccessToken: async () => { throw new InvalidTokenError() }}

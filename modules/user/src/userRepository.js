@@ -121,7 +121,7 @@ export class UserRepository {
         })
     }
 
-    // A null `tokens` clears the stored credentials — that is how a revoke is written.
+    // Replaces the whole grant: connecting an account starts a new one, and a null `tokens` disconnects it.
     async updateGoogleTokens(username, tokens) {
         requireSelector(username)
         return this.#db.withConnection(async connection => {
@@ -139,6 +139,49 @@ export class UserRepository {
                     username
                 ]
             )
+        })
+    }
+
+    // The outcome of a refresh, written only while the grant is still the snapshot the refresh started from, so a late
+    // answer from Google cannot undo a disconnect, a reconnect or a competing refresh. `tokens` carries the new access
+    // token and expiry; null clears the grant Google rejected. Returns whether the row was written.
+    async updateGoogleTokensIfUnchanged(username, expected, tokens) {
+        requireSelector(username)
+        const assignments = tokens
+            ? 'google_access_token = $5, google_access_token_expiration = $6'
+            : `google_refresh_token = NULL, google_access_token = NULL, google_access_token_expiration = NULL,
+               google_project_id = NULL, google_legacy_project = FALSE`
+        return this.#db.withConnection(async connection => {
+            const {rowCount} = await connection.query(
+                `UPDATE sepal_user
+                 SET ${assignments}, ${BUMP}
+                 WHERE username = $1
+                   AND google_refresh_token IS NOT DISTINCT FROM $2
+                   AND google_access_token IS NOT DISTINCT FROM $3
+                   AND google_access_token_expiration IS NOT DISTINCT FROM $4::timestamptz`,
+                [
+                    username,
+                    expected.refreshToken ?? null,
+                    expected.accessToken ?? null,
+                    toDate(expected.accessTokenExpiryDate),
+                    ...(tokens ? [tokens.accessToken, toDate(tokens.accessTokenExpiryDate)] : [])
+                ]
+            )
+            return rowCount > 0
+        })
+    }
+
+    // Leaves the tokens alone, so a refresh in flight keeps its grant, and a disconnected account stays disconnected.
+    // Returns whether a connected account was updated.
+    async updateGoogleProject(username, {projectId, legacyProject}) {
+        requireSelector(username)
+        return this.#db.withConnection(async connection => {
+            const {rowCount} = await connection.query(
+                `UPDATE sepal_user SET google_project_id = $1, google_legacy_project = $2, ${BUMP}
+                 WHERE username = $3 AND (google_refresh_token IS NOT NULL OR google_access_token IS NOT NULL)`,
+                [projectId ?? null, !!legacyProject, username]
+            )
+            return rowCount > 0
         })
     }
 
@@ -291,6 +334,9 @@ const requireSelector = selector => {
         throw new Error('Invalid selector')
     }
 }
+
+const toDate = millis =>
+    millis == null ? null : new Date(millis)
 
 const rethrowDuplicate = error => {
     throw isUniqueViolation(error) ? new DuplicateUserError(error.message) : error

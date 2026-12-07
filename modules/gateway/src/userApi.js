@@ -24,11 +24,12 @@ const loadUser$ = username => {
     )
 }
 
-const refreshGoogleAccessToken$ = ({username, googleTokens}) => {
+// The user module refreshes the grant it holds, so the caller's copy of the tokens is not sent.
+const refreshGoogleAccessToken$ = ({username}) => {
     log.trace(`${userTag(username)} Refreshing Google access token...`)
     return postJson$(REFRESH_GOOGLE_ACCESS_TOKEN_URL, {
         headers: {
-            [SEPAL_USER_HEADER]: JSON.stringify({username, googleTokens})
+            [SEPAL_USER_HEADER]: JSON.stringify({username})
         },
         responseType: 'json'
     }).pipe(
