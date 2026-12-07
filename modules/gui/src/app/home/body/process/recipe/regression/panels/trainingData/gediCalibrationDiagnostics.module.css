@@ -1,0 +1,28 @@
+.stale {
+    opacity: .6;
+}
+
+.summary {
+    font-size: .9rem;
+}
+
+.coefficients {
+    width: 100%;
+    font-size: .85rem;
+    border-collapse: collapse;
+}
+
+.coefficients th,
+.coefficients td {
+    padding: .1rem .4rem;
+    text-align: right;
+}
+
+.coefficients th:first-child,
+.coefficients td:first-child {
+    text-align: left;
+}
+
+.insignificant {
+    color: var(--warning-color);
+}
