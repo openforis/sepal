@@ -1,0 +1,13 @@
+.twoColumns {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem;
+}
+
+.label {
+    font-size: .9rem;
+}
+
+.band {
+    flex-grow: 1;
+}
