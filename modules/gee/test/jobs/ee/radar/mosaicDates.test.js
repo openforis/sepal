@@ -15,8 +15,10 @@ mock.module('#sepal/ee/aoi', {exports: {
     geometryAoi: geometry => ({type: 'GEOMETRY', geometry})
 }})
 mock.module('#sepal/ee/radar/collection', {exports: {
-    createCollection,
-    hasImagery: () => assert.fail('Historical imagery is not needed for a contextual radar observation')
+    createCollection
+}})
+mock.module('#sepal/ee/radar/sentinel1Collection', {exports: {
+    hasSentinel1Imagery: () => assert.fail('Historical imagery is not needed for a contextual radar observation')
 }})
 mock.module('#sepal/ee/radar/composite', {exports: {
     toDateComposite: () => image,
@@ -61,6 +63,25 @@ describe('the interval a Radar Mosaic passes to collection construction', () => 
     }
 })
 
+it('uses the same 60 calendar days either side of an ALOS-2 target with or without outlier removal', async () => {
+    for (const outlierRemoval of ['NONE', 'MODERATE']) {
+        const recipe = radarRecipe({targetDate: '2024-01-01'}, {outlierRemoval}, 'ALOS_2')
+
+        await firstValueFrom(imageFactory(recipe, {selection: ['HH']}).getImage$())
+    }
+
+    const dates = {startDate: '2023-11-02', endDate: '2024-03-02', targetDate: '2024-01-01'}
+    assert.deepEqual(collectionDates(), [dates, dates])
+})
+
+it('uses an explicit ALOS-2 bound instead of deriving it from the target', async () => {
+    const recipe = radarRecipe({targetDate: '2024-01-01', toDate: '2024-01-09'}, {}, 'ALOS_2')
+
+    await firstValueFrom(imageFactory(recipe, {selection: ['HH']}).getImage$())
+
+    assert.deepEqual(collectionDates(), [{startDate: '2023-11-02', endDate: '2024-01-09', targetDate: '2024-01-01'}])
+})
+
 it('BAYTS first radar observation uses the shared NONE window despite a saved aggressive setting', async () => {
     const recipe = {
         type: 'BAYTS_ALERTS',
@@ -97,7 +118,9 @@ it('Change Alerts latest radar mosaic uses the shared window around the monitori
 
 const aoi = () => ({type: 'GEOMETRY', geometry: {type: 'Point', coordinates: [0, 0]}})
 
-const radarRecipe = (dates, options) => ({type: 'RADAR_MOSAIC', model: {aoi: aoi(), dates, options}})
+const radarRecipe = (dates, options, sensor) => ({
+    type: 'RADAR_MOSAIC', model: {aoi: aoi(), dates, options, ...sensor && {sources: {sensor}}}
+})
 
 const collectionDates = () => createCollection.mock.calls.map(({arguments: [args]}) => ({
     startDate: args.startDate, endDate: args.endDate, targetDate: args.targetDate

@@ -1,13 +1,14 @@
-import {POINT_IN_TIME, radarMosaicConfiguration, TIME_SCAN} from '#sepal/recipe/type/radarMosaic'
+import {RADAR_SENSORS, radarPolarisations, radarRatioBand, SENTINEL_1} from '#sepal/recipe/radar/sensors'
+import {POINT_IN_TIME, radarMosaicConfiguration, radarMosaicSensor, TIME_SCAN} from '#sepal/recipe/type/radarMosaic'
 import {normalize} from '~/app/home/map/visParams/visParams'
 import {msg} from '~/translate'
 
 // The presets of each configuration: its band combinations and, for a point in time, its date metadata.
 export const getPreSetVisualizations = recipe =>
-    configurationVisualizations(radarMosaicConfiguration(recipe.model))
+    configurationVisualizations(radarMosaicConfiguration(recipe.model), radarMosaicSensor(recipe.model))
 
 export const visualizationOptions = recipe =>
-    configurationOptions(radarMosaicConfiguration(recipe.model))
+    configurationOptions(radarMosaicConfiguration(recipe.model), radarMosaicSensor(recipe.model))
 
 // A point-in-time composite another recipe draws around a date of its own - BAYTS' first and last radar
 // observations - and the templates CCDC takes for its radar measures.
@@ -17,12 +18,15 @@ export const pointInTimeVisualizations = () =>
 export const pointInTimeOptions = () =>
     configurationOptions(POINT_IN_TIME)
 
-const configurationVisualizations = configuration =>
-    configuration === TIME_SCAN
-        ? visualizations.TIME_SCAN
-        : [...visualizations.POINT_IN_TIME, ...visualizations.METADATA]
+const configurationVisualizations = (configuration, sensor = SENTINEL_1) => {
+    const presets = sensorPresets.get(sensor)
+    return configuration === TIME_SCAN
+        ? presets.TIME_SCAN
+        : [...presets.POINT_IN_TIME, ...presets.METADATA]
+}
 
-const configurationOptions = configuration => {
+const configurationOptions = (configuration, sensor = SENTINEL_1) => {
+    const presets = sensorPresets.get(sensor)
     const visParamsToOption = visParams => ({
         value: visParams.bands.join(','),
         label: visParams.bands.join(', '),
@@ -30,22 +34,22 @@ const configurationOptions = configuration => {
     })
     const bandCombinationOptions = {
         label: msg('process.mosaic.bands.combinations'),
-        options: visualizations[configuration].map(visParamsToOption),
+        options: presets[configuration].map(visParamsToOption),
     }
     const metadataOptions = {
         label: msg('process.mosaic.bands.metadata'),
-        options: visualizations.METADATA.map(visParamsToOption)
+        options: presets.METADATA.map(visParamsToOption)
     }
     return configuration === TIME_SCAN
         ? [bandCombinationOptions]
         : [bandCombinationOptions, metadataOptions]
 }
 
-export const visualizations = {
+const presetsFor = ([co, cross]) => ({
     POINT_IN_TIME: [
         normalize({
             type: 'rgb',
-            bands: ['VV', 'VH', 'ratio_VV_VH'],
+            bands: [co, cross, radarRatioBand(co, cross)],
             min: [-20, -25, 3],
             max: [0, -5, 14]
         })
@@ -53,48 +57,41 @@ export const visualizations = {
     TIME_SCAN: [
         normalize({
             type: 'rgb',
-            bands: ['VV_max', 'VH_min', 'NDCV'],
+            bands: [`${co}_max`, `${cross}_min`, 'NDCV'],
             min: [-17, -25, -1],
             max: [10, 2, 1]
         }),
         normalize({
             type: 'rgb',
-            bands: ['VV_med', 'VH_med', 'VV_std'],
+            bands: [`${co}_med`, `${cross}_med`, `${co}_std`],
             min: [-20, -25, 0],
             max: [0, -5, 5]
         }),
         normalize({
             type: 'rgb',
-            bands: ['VV_med', 'VH_med', 'ratio_VV_med_VH_med'],
+            bands: [`${co}_med`, `${cross}_med`, radarRatioBand(`${co}_med`, `${cross}_med`)],
             min: [-20, -25, 3],
             max: [0, -5, 14]
         }),
         normalize({
             type: 'rgb',
-            bands: ['VV_max', 'VV_min', 'VV_std'],
+            bands: [`${co}_max`, `${co}_min`, `${co}_std`],
             min: [-17, -25, 0],
             max: [10, 2, 5]
         }),
         normalize({
             type: 'rgb',
-            bands: ['VV_min', 'VH_min', 'VV_std'],
+            bands: [`${co}_min`, `${cross}_min`, `${co}_std`],
             min: [-25, -34, 0],
             max: [0, -5, 5]
         }),
-        normalize({
+        ...[co, cross].map(band => normalize({
             type: 'hsv',
-            bands: ['VV_phase', 'VV_amp', 'VV_res'],
+            bands: [`${band}_phase`, `${band}_amp`, `${band}_res`],
             min: [-3.14, 0.5, 0.35],
             max: [3.14, 5, 5],
             inverted: [false, false, true]
-        }),
-        normalize({
-            type: 'hsv',
-            bands: ['VH_phase', 'VH_amp', 'VH_res'],
-            min: [-3.14, 0.5, 0.35],
-            max: [3.14, 5, 5],
-            inverted: [false, false, true]
-        }),
+        })),
     ],
     METADATA: [
         normalize({
@@ -112,4 +109,10 @@ export const visualizations = {
             palette: ['00FF00', 'FF0000']
         })
     ]
-}
+})
+
+const sensorPresets = new Map(
+    RADAR_SENSORS.map(sensor => [sensor, presetsFor(radarPolarisations(sensor))])
+)
+
+export const visualizations = sensorPresets.get(SENTINEL_1)

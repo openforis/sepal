@@ -430,7 +430,7 @@ class Image {
     }
 
     subtract(value) {
-        return this.#arithmetic(x => x - valueOf(value))
+        return this.#binary(value, (left, right) => left - right)
     }
 
     divide(value) {
@@ -438,13 +438,7 @@ class Image {
     }
 
     multiply(value) {
-        if (value instanceof Image) {
-            const factors = Object.values(value.bands)
-            return this.#withBands(Object.fromEntries(Object.entries(this.bands).map(([name, values], i) => [name,
-                values.map((x, p) => x === null || factors[i]?.[p] === null ? null : x * factors[i][p])
-            ])))
-        }
-        return this.#arithmetic(x => x * valueOf(value))
+        return this.#binary(value, (left, right) => left * right)
     }
 
     arrayGet(index) {
@@ -476,6 +470,10 @@ class Image {
 
     int16() {
         return this.cast(Object.fromEntries(Object.keys(this.bands).map(name => [name, {precision: 'int', min: -32768, max: 32767}])))
+    }
+
+    int32() {
+        return this.cast(Object.fromEntries(Object.keys(this.bands).map(name => [name, {precision: 'int', min: -2147483648, max: 2147483647}])))
     }
 
     float() {
@@ -558,6 +556,17 @@ class Image {
             return failed('Image.divide: If one image has no bands, the other must also have no bands. Got 0 and 1.')
         }
         return this.#map(value => value === null ? null : Array.isArray(value) ? value.map(operation) : operation(value))
+    }
+
+    #binary(other, operation) {
+        if (!(other instanceof Image)) {
+            return this.#arithmetic(value => operation(value, valueOf(other)))
+        }
+        const rightBands = Object.values(other.bands)
+        return this.#withBands(Object.fromEntries(Object.entries(this.bands).map(([name, left], index) => {
+            const right = rightBands[index]
+            return [name, left.map((value, pixel) => value === null || right[pixel] === null ? null : operation(value, right[pixel]))]
+        })))
     }
 
     #withBands(bands) {

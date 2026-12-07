@@ -1,10 +1,10 @@
 import _ from 'lodash'
 import React from 'react'
 
+import {RADAR_SENSORS} from '#sepal/recipe/radar/sensors'
 import {dataSetPeriod} from '#sepal/recipe/type/timeSeries'
 import {draftSelection, withSelectedClassification} from '~/app/home/body/process/recipe/collections/selectedClassification'
 import {isOpticalDataSet} from '~/app/home/body/process/recipe/opticalMosaic/sources'
-import {isRadarDataSet} from '~/app/home/body/process/recipe/radarMosaic/sources'
 import {RecipeInput} from '~/app/home/body/process/recipe/sources/recipeInput'
 import {RecipeFormPanel, recipeFormPanel} from '~/app/home/body/process/recipeFormPanel'
 import {compose} from '~/compose'
@@ -175,7 +175,7 @@ class _Sources extends React.Component {
             const options = this.dataSetOptions()
             const validDataSets = _.intersection(options.map(({value}) => value), dataSets.value)
             if (!validDataSets.length) {
-                const first = defaultDataSet(dataSetType, this.period())
+                const first = defaultDataSet(dataSetType, this.period(), RADAR_SENSORS)
                 dataSets.set(dataSetType === 'OPTICAL' ? [first].filter(Boolean) : first ?? null)
             }
             if (dataSetType !== 'PLANET') {
@@ -186,7 +186,7 @@ class _Sources extends React.Component {
 
     dataSetOptions() {
         const {inputs: {dataSetType, dataSets}} = this.props
-        return dataSetOptions({type: dataSetType.value, period: this.period(), chosen: dataSets.value})
+        return dataSetOptions({type: dataSetType.value, period: this.period(), chosen: dataSets.value, radarSensors: RADAR_SENSORS})
     }
 
     period() {
@@ -216,7 +216,7 @@ const modelToValues = ({dataSetType, assets, dataSets, classification}) => {
         ? dataSetType
         : dataSetIds.find(dataSetId => isOpticalDataSet(dataSetId))
             ? 'OPTICAL'
-            : dataSetIds.find(dataSetId => isRadarDataSet(dataSetId))
+            : dataSetIds.some(dataSetId => RADAR_SENSORS.includes(dataSetId))
                 ? 'RADAR'
                 : 'PLANET'
     return ({

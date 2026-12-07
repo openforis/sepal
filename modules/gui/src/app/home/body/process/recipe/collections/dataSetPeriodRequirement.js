@@ -1,5 +1,6 @@
 import moment from 'moment'
 
+import {INVALID_RADAR_DATA_SETS} from '#sepal/recipe/collectionType'
 import {NO_PERIOD_OVERLAP} from '#sepal/recipe/dataSetAvailability'
 import format from '~/format'
 import {msg} from '~/translate'
@@ -20,10 +21,15 @@ export const dataSetPeriodRequirement = (sources, {windowLabel} = {}) => ({
         id: `${sources.id}.dataSets.period`,
         section: sources,
         field: 'dataSets',
-        code: NO_PERIOD_OVERLAP,
-        message: ({windows, ...period} = {}) => windows
-            ? msg('process.source.dataSets.noWindowOverlap', {windows: windows.map(windowLabel).join(', ')})
-            : msg('process.source.dataSets.noPeriodOverlap', {period: periodLabel(period)})
+        codes: [NO_PERIOD_OVERLAP, INVALID_RADAR_DATA_SETS],
+        message: ({code, mixed, windows, ...period} = {}) => {
+            if (code === INVALID_RADAR_DATA_SETS) {
+                return msg(mixed ? 'process.source.dataSets.oneRadarSource' : 'process.source.dataSets.alos2Unavailable')
+            }
+            return windows
+                ? msg('process.source.dataSets.noWindowOverlap', {windows: windows.map(windowLabel).join(', ')})
+                : msg('process.source.dataSets.noPeriodOverlap', {period: periodLabel(period)})
+        }
     }),
     outputState: false
 })

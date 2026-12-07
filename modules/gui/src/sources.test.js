@@ -1,11 +1,14 @@
 import {describe, expect, it} from 'vitest'
 
+import {classifiedImageFeatures} from '#sepal/recipe/classifierInputs'
 import {collectionMeasures} from '#sepal/recipe/collectionBands'
+import {periodOfDates} from '#sepal/recipe/dataSetAvailability'
+import {RADAR_SENSORS} from '#sepal/recipe/radar/sensors'
 import {stubMessages} from '~/stubMessages.test.fixtures'
 
 stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 
-const {getAvailableBands, groupedBandOptions, toSources, withChosenBands} = await import('./sources')
+const {dataSetOptions, getAvailableBands, groupedBandOptions, toSources, withChosenBands} = await import('./sources')
 
 // What a Sentinel-1 collection offers a temporal consumer - CCDC's base bands, the time-series and change-alerts
 // charts - one value per image: not what a Radar Mosaic composites it into.
@@ -24,6 +27,33 @@ describe('the measures of a Sentinel-1 collection', () => {
             [{value: 'orbit', label: 'orbit', dataType: {precision: 'int'}}],
             []
         ])
+    })
+})
+
+describe('ALOS-2 time series', () => {
+    it('offers the two radar sensors only where the recipe supports both, subject to their imagery dates', () => {
+        const period = periodOfDates('2024-01-01', '2025-01-01')
+        const choices = {type: 'RADAR', period}
+        expect(dataSetOptions(choices).map(({value}) => value)).toEqual(['SENTINEL_1'])
+        expect(dataSetOptions({...choices, radarSensors: RADAR_SENSORS}).map(({value}) => value))
+            .toEqual(['SENTINEL_1', 'ALOS_2'])
+
+        const early = periodOfDates('2014-08-01', '2014-09-01')
+        expect(dataSetOptions({...choices, period: early, radarSensors: RADAR_SENSORS})
+            .filter(({neverSelected}) => !neverSelected).map(({value}) => value))
+            .toEqual(['ALOS_2'])
+    })
+
+    it('uses HH and HV for charts and exports and computes the ratio after classification', () => {
+        const dataSets = toSources(['ALOS_2'])
+        const model = {sources: {dataSets}}
+        const measures = ['HH', 'HV', 'ratio_HH_HV', 'orbit']
+
+        expect(dataSets).toEqual({ALOS_2: ['ALOS_2']})
+        expect(collectionMeasures(model)).toEqual(measures)
+        expect(getAvailableBands({dataSets: ['ALOS_2']})).toEqual(measures)
+        expect(groupedBandOptions({dataSets: ['ALOS_2']}).flat().map(({value}) => value)).toEqual(measures)
+        expect(classifiedImageFeatures(model)).toEqual(['HH', 'HV', 'orbit'])
     })
 })
 

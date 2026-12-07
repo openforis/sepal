@@ -1,4 +1,3 @@
-import _ from 'lodash'
 import moment from 'moment'
 import {map, switchMap} from 'rxjs'
 
@@ -7,11 +6,12 @@ import {toFeatureCollection$} from '#sepal/ee/aoi'
 import ee from '#sepal/ee/ee'
 import {hasImagery as hasOpticalImagery} from '#sepal/ee/optical/collection'
 import {hasImagery as hasPlanetImagery} from '#sepal/ee/planet/collection'
-import {hasImagery as hasRadarImagery} from '#sepal/ee/radar/collection'
+import {hasRadarImagery} from '#sepal/ee/radar/collection'
 import tile from '#sepal/ee/tile'
 import {getCollection$} from '#sepal/ee/timeSeries/collection'
 import {ClientException} from '#sepal/exception'
-import {planetSource} from '#sepal/recipe/collectionType'
+import {collectionType, OPTICAL, planetSource, RADAR, radarCollectionSensor} from '#sepal/recipe/collectionType'
+import {radarMeasureNoData} from '#sepal/recipe/radar/collectionMeasures'
 import timeSeriesType from '#sepal/recipe/type/timeSeries'
 
 import {resolveImageOutput$} from './imageOutput.js'
@@ -61,8 +61,11 @@ export const startTimeSeriesChunkExport$ = ({description, image: {recipe, indica
             const chunkDescription = `${filenamePrefix || description}_${tileIndex}_${startDate}_${endDate}`
             // Concurrent runs of one recipe must not share, or clean up, each other's folder.
             const folder = `${chunkDescription}_${moment().format('YYYY-MM-DD_HH:mm:ss.SSS')}`
+            const noData = radarMeasureNoData(recipe.model.sources?.dataSets, indicator)
             return startImageToWorkspaceExport$({
-                image: timeSeries, folder, description: chunkDescription, scale, crs, crsTransform, shardSize, fileDimensions
+                image: noData === undefined ? timeSeries : timeSeries.unmask({value: noData, sameFootprint: false}),
+                ...noData !== undefined && {region: timeSeries.geometry(), fileFormat: 'GeoTIFF', formatOptions: {noData}},
+                folder, description: chunkDescription, scale, crs, crsTransform, shardSize, fileDimensions
             }, {sepalUser})
         })
     )
@@ -100,7 +103,8 @@ const timeSeries$ = ({recipe, indicator, aoiGeometry, feature, startDate, endDat
         geometry: aoiGeometry,
         bands: [indicator],
         startDate,
-        endDate
+        endDate,
+        allowAlos2: true
     }).pipe(
         map(images => {
             images = images.select(indicator)
@@ -129,17 +133,20 @@ const timeSeries$ = ({recipe, indicator, aoiGeometry, feature, startDate, endDat
 const hasImagery = (recipe, geometry, startDate, endDate) => {
     const sources = recipe.model.sources
     const dataSets = sources.dataSets
-    const reflectance = recipe.model.options.corrections.includes('SR') ? 'SR' : 'TOA'
-    return isRadar(dataSets)
-        ? hasRadarImagery({geometry, startDate, endDate, orbits: recipe.model.options.orbits})
-        : isOptical(dataSets)
-            ? hasOpticalImagery({dataSets: extractDataSets(dataSets), reflectance, geometry, startDate, endDate})
-            : hasPlanetImagery({sources: {...sources, source: planetSource(sources.dataSets)}, geometry, startDate, endDate})
+    const {corrections, orbits} = recipe.model.options
+    switch (collectionType(dataSets)) {
+        case RADAR:
+            return hasRadarImagery({sensor: radarCollectionSensor(dataSets), geometry, startDate, endDate, orbits})
+        case OPTICAL:
+            return hasOpticalImagery({
+                dataSets: extractDataSets(dataSets),
+                reflectance: corrections?.includes('SR') ? 'SR' : 'TOA',
+                geometry, startDate, endDate
+            })
+        default:
+            return hasPlanetImagery({sources: {...sources, source: planetSource(dataSets)}, geometry, startDate, endDate})
+    }
 }
-
-const isRadar = dataSets => _.isEqual(Object.values(dataSets).flat(), ['SENTINEL_1'])
-
-const isOptical = dataSets => Object.keys(dataSets).find(type => ['LANDSAT', 'SENTINEL_2'].includes(type))
 
 const extractDataSets = sources =>
     Object.values(sources)

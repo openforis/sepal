@@ -1072,6 +1072,22 @@ describe('a Radar Mosaic', () => {
             .toEqual([['VV', 'VH', 'ratio_VV_VH'], ['dayOfYear'], ['daysFromTarget']])
     })
 
+    it('presents, styles and exports the bands of an ALOS-2 point in time', () => {
+        const recipe = radarMosaicOf({dates: {targetDate: '2024-06-01'}, sensor: 'ALOS_2'})
+        const output = readDisplay(recipe)
+        const backscatter = ['HH', 'HV', 'ratio_HH_HV']
+        const metadata = ['orbit', 'dayOfYear', 'daysFromTarget']
+
+        expect(Object.keys(displayTypes(output))).toEqual([...backscatter, ...metadata])
+        expect(recipeVisualizations(recipe, output.availableBands).map(({bands}) => bands))
+            .toEqual([backscatter, ['dayOfYear'], ['daysFromTarget']])
+        expect(radarMosaicRetrieveGroups(recipe).map(group => group.map(({value}) => value)))
+            .toEqual([backscatter, metadata])
+
+        retrieve(read(recipe), 'GEE', radarMosaicTask, {bands: ['orbit', 'HV']})
+        expect(submitted[0].params.image.bands.selection).toEqual(['HV', 'orbit'])
+    })
+
     it('is presented as a time scan with a whole orbit, and offers its combination and harmonic styles', () => {
         const recipe = radarMosaicOf()
         const output = readDisplay(recipe)
@@ -1389,11 +1405,11 @@ const RADAR_TIME_SCAN = [
 const TIME_SCAN_DATES = {fromDate: '2024-01-01', toDate: '2025-01-01'}
 
 // An AOI drawn on the map unless told otherwise, so that nothing it reads has to be loaded.
-const radarMosaicOf = ({dates = TIME_SCAN_DATES, aoi = AOI} = {}) => ({
+const radarMosaicOf = ({dates = TIME_SCAN_DATES, aoi = AOI, sensor} = {}) => ({
     id: ID,
     type: 'RADAR_MOSAIC',
     title: 'Radar',
-    model: {aoi, dates, options: {orbits: ['ASCENDING', 'DESCENDING']}}
+    model: {aoi, dates, options: {orbits: ['ASCENDING', 'DESCENDING']}, ...sensor && {sources: {sensor}}}
 })
 
 // An AOI drawn on the map unless told otherwise, so that nothing it reads has to be loaded.

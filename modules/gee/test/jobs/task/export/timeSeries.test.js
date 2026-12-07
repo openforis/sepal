@@ -22,7 +22,7 @@ const timeSeries = {
     toBands: () => timeSeries,
     regexpRename: () => timeSeries,
     clip: () => timeSeries,
-    select: () => 'time-series image',
+    select: () => state.chunkImage,
     bandNames: () => ({sort: () => 'sorted'})
 }
 const images = {select: () => images, distinct: () => 'distinct'}
@@ -81,7 +81,7 @@ mock.module('#sepal/ee/planet/collection', {
 })
 mock.module('#sepal/ee/radar/collection', {
     exports: {
-        hasImagery: imagery
+        hasRadarImagery: args => (state.radarCoverage = args, imagery(args))
     }
 })
 mock.module('#sepal/ee/recipe', {
@@ -175,10 +175,65 @@ const assertNothingExported = () => {
 beforeEach(() => {
     Object.assign(state, {
         catalogue: {}, aois: [], getInfoCalls: [], tilesLookedUp: [], tile: undefined, getCollection: undefined, export: undefined,
-        observed: [], unreadable: []
+        observed: [], unreadable: [], radarCoverage: undefined, chunkImage: 'time-series image'
     })
     tileIds = ['tile-0', 'tile-1']
     rangesWithImagery = []
+})
+
+it('uses ALOS-2 coverage to plan the requested radar export ranges', async () => {
+    const radarImage = {
+        ...image,
+        indicator: 'HH',
+        recipe: {
+            ...recipe,
+            model: {
+                ...recipe.model,
+                sources: {dataSets: {ALOS_2: ['ALOS_2']}},
+                options: {orbits: ['DESCENDING']}
+            }
+        }
+    }
+    const dateRanges = [
+        {startDate: '2020-01-01', endDate: '2020-02-01'},
+        {startDate: '2020-02-01', endDate: '2020-03-01'}
+    ]
+    rangesWithImagery = ['2020-02-01']
+
+    const planned = await lastValueFrom(timeSeriesChunks$({description: 'ts', image: radarImage, tileId: 'tile-1', dateRanges}))
+
+    assert.deepEqual(planned, {dateRanges: [dateRanges[1]]})
+    assertMatches(state.radarCoverage, {sensor: 'ALOS_2', orbits: ['DESCENDING']})
+})
+
+it('exports missing ALOS-2 ratio pixels with the GeoTIFF NoData marker and the original export region', async () => {
+    const region = {originalGeometry: true}
+    const masked = {
+        unmask: ({value, sameFootprint}) => ({filled: value, sameFootprint}),
+        geometry: () => region
+    }
+    state.chunkImage = masked
+    const ratio = 'ratio_HH_HV'
+    const radarImage = {
+        ...image,
+        indicator: ratio,
+        recipe: {
+            ...recipe,
+            model: {...recipe.model, sources: {dataSets: {ALOS_2: ['ALOS_2']}}}
+        }
+    }
+
+    await lastValueFrom(startTimeSeriesChunkExport$({
+        description: 'ts', image: radarImage, tileId: 'tile-1', tileIndex: 1,
+        startDate: '2020-01-01', endDate: '2020-02-01'
+    }, {sepalUser: {username: 'alice'}}))
+
+    assert.partialDeepStrictEqual(state.export.args, {
+        image: {filled: -2147483648, sameFootprint: false},
+        formatOptions: {noData: -2147483648},
+        fileFormat: 'GeoTIFF',
+        region
+    })
 })
 
 // The download reads an indicator of the collection, not the time series' image, but what that image requires concerns

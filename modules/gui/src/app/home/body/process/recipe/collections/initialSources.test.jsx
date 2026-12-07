@@ -132,7 +132,14 @@ const TYPES = [
         preferred: [L9, L8, L7, TM, S2], firstStep: 'reference', created: [L9, L8, S2]
     }
 ]
-registerPanelRecipeTypes(() => TYPES.map(({registration}) => registration.default()))
+const radarMosaic = {
+    type: 'RADAR_MOSAIC',
+    registration: await import('../radarMosaic/radarMosaic'),
+    defaults: await import('../radarMosaic/radarMosaicRecipe'),
+    panel: await import('../radarMosaic/panels/sources/sources'),
+    dataSets: 'process.radarMosaic.panel.sources.form.sensor.label'
+}
+registerPanelRecipeTypes(() => [...TYPES, radarMosaic].map(({registration}) => registration.default()))
 
 const ID = 'recipe-1'
 const AOI = {type: 'POLYGON', path: [[0, 0], [0, 1], [1, 1]]}
@@ -145,6 +152,36 @@ afterEach(async () => {
     container?.remove()
     fake.dates = null
     disposeInstalledSessions()
+})
+
+it('replaces the implicit Sentinel-1 source of a saved Radar Mosaic with ALOS-2', async () => {
+    const {dates, options} = _.cloneDeep(radarMosaic.defaults.defaultModel)
+    const recipe = {
+        id: ID, type: radarMosaic.type, title: 'Radar Mosaic', revision: 1,
+        model: {aoi: AOI, dates, options}
+    }
+    await openSources(radarMosaic, recipe)
+
+    expect(chosenOf(radarMosaic)).toEqual(['SENTINEL_1'])
+    await toggle(radarMosaic, 'ALOS_2')
+    expect(chosenOf(radarMosaic)).toEqual(['ALOS_2'])
+    await press('button.apply')
+
+    expect(applied().model.sources).toEqual({sensor: 'ALOS_2'})
+})
+
+it('chooses a single radar sensor for Time Series in the setup wizard', async () => {
+    const timeSeries = TYPES.find(({type}) => type === 'TIME_SERIES')
+    await create(timeSeries)
+    await setUpToSources(timeSeries.datesFor(2024, 2024))
+
+    await press('process.ccdc.panel.sources.form.dataSetTypes.RADAR')
+    expect(chosenOf(timeSeries)).toEqual(['SENTINEL_1'])
+    await toggle(timeSeries, 'ALOS_2')
+    expect(chosenOf(timeSeries)).toEqual(['ALOS_2'])
+    await press('button.done')
+
+    expect(applied().model.sources.dataSets).toEqual({ALOS_2: ['ALOS_2']})
 })
 
 describe.each(TYPES)('a new $type', t => {

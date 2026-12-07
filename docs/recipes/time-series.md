@@ -8,7 +8,12 @@ Retrieve downloads one to SEPAL, and its map shows how many observations each pi
 
 `aoi` bounds the collection, `dates` its period, and `sources` - the submodel every collection-backed recipe shares -
 its data sets and an optional Classification (`sources.classification`). `options` configure how each image is
-processed. The AOI, when taken from a recipe or an asset, and the Classification are its dependencies.
+processed. Radar Sources selects one sensor. Sentinel-1 offers `VV`, `VH`, and `ratio_VV_VH`. ALOS-2 offers
+`HH`, `HV`, and `ratio_HH_HV`. Both offer orbit number and use the selected sensor for charting and export.
+ALOS-2 imagery is already terrain-flattened, so the Sentinel-1 geometric and border corrections are unavailable.
+The ALOS-2 ratio uses a 32-bit integer so the existing 1,000× encoding preserves values outside the 16-bit range.
+
+The AOI, when taken from a recipe or an asset, and the Classification are its dependencies.
 
 Its data sets, like CCDC's and Phenology's, are judged against the days its dates read, under the correction its options
 select, as the shared [data-set availability](../design/recipes/data-sources.md#data-set-availability) describes: one
@@ -18,7 +23,7 @@ contribute its image and pixel observations are held.
 A selected Classification must be one the collection's images can feed. Its classifier reads the features its input's
 band sets include, and readiness requires each image to carry them where `lib/js/ee/src/timeSeries/collection.js`
 classifies it (`collectionClassifierRequirement` in `lib/js/shared/src/recipe/source/collectionSources.js`, the rule in
-`classifierInputs.js`): an optical scene's common bands, tasseled cap and indexes; a radar scene's `VV`, `VH` and
+`classifierInputs.js`): an optical scene's common bands, tasseled cap and indexes; a radar scene's two polarisations and
 `orbit`, the ratio derived only afterwards; a Planet image's renamed bands, with the `dayOfYear`, `daysFromTarget`,
 `targetDayCloseness` and `unixTimeDays` its collection adds to every image (`PLANET_DATE_BANDS`) - and any index the
 classifier computes from them. The RGB `brightness` a Planet collection also adds is an internal working band, not the
@@ -269,6 +274,10 @@ additional output is chosen: thin VRTs over each indicator's `stack.vrt`, throug
 move, named for a sits `local_cube` with `parse_info = c("X1", "tile", "band", "date")`. It has a folder per tile
 because chip names repeat across tiles; load one tile folder as a cube.
 
+ALOS-2 `ratio_HH_HV` GeoTIFFs use `-2147483648` for NoData. Both the stack and SITS files honor that marker
+and preserve valid zero ratios. Use a fresh workspace destination when switching sensors: the stacker can
+pick up chunks from earlier runs in the same folder.
+
 The GUI registration states a time series is no image source (`imageSource: false`), which keeps it out of other
 recipes' source pickers; declaring the image does not make it an input. Reached through the API or a saved model anyway,
 the count is exported with `mean`, directly and through Masking or Stack, and an image export checks the recipe's
@@ -323,8 +332,8 @@ regression chunk exports from runners that have not acknowledged destination res
 must be restarted with the updated runner and a fresh destination. Submitted numeric metadata is not compatibility
 evidence. Stacking these regression downloads checks every TIFF band/chip/chunk for one floating type
 (`--require-floating-point`); mixed types or integer chunks fail before VRTs are written. Existing files are never
-removed by these guards. The VRTs declare 0 as NoData, including a legitimate regression zero, and do not declare the
-NaN Earth Engine writes for masked floating pixels; see
+removed by these guards. When regression TIFFs have no NoData marker, their VRTs fall back to 0. That masks legitimate
+zeros and leaves the NaN Earth Engine writes for missing pixels unmasked. See
 [time-series download NoData](../design/workplan.md#time-series-download-nodata).
 
 Known limitations and follow-ups are tracked in the [workplan](../design/workplan.md#time-series).

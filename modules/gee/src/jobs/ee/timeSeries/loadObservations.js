@@ -44,7 +44,7 @@ const worker$ = ({
     return defer(() => observed$(requested)).pipe(
         switchMap(recipe => ready$(recipe, aoi, bands).pipe(map(() => recipe))),
         switchMap(recipe => toGeometry$(aoi).pipe(map(geometry => ({recipe, geometry})))),
-        switchMap(({recipe, geometry}) => getCollection$({recipe, bands, geometry}).pipe(
+        switchMap(({recipe, geometry}) => getCollection$({recipe, bands, geometry, allowAlos2: requested.type === 'TIME_SERIES'}).pipe(
             switchMap(collection => ee.getInfo$(collection.aggregate_array('system:index')).pipe(
                 switchMap(indexes => of(..._.chunk(indexes, CHUNK_SIZE))),
                 mergeMap(indexChunk =>

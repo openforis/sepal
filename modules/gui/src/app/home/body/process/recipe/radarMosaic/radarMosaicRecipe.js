@@ -1,10 +1,12 @@
 import moment from 'moment'
 
+import {SENTINEL_1} from '#sepal/recipe/radar/sensors'
 import {recipeActionBuilder} from '~/app/home/body/process/recipe'
 
 const DATE_FORMAT = 'YYYY-MM-DD'
 
 export const defaultModel = {
+    sources: {sensor: SENTINEL_1},
     dates: {
         fromDate: moment().startOf('year').format(DATE_FORMAT),
         toDate: moment().add(1, 'years').startOf('year').format(DATE_FORMAT)

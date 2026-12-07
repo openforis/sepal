@@ -1,10 +1,6 @@
 import {IMAGE_OUTPUT} from '#sepal/recipe/output/product'
-import {
-    POINT_IN_TIME,
-    radarMosaicBands,
-    radarMosaicConfiguration,
-    TIME_SCAN
-} from '#sepal/recipe/type/radarMosaic'
+import {radarPolarisations, radarRatioBand} from '#sepal/recipe/radar/sensors'
+import {POINT_IN_TIME, radarMosaicBands, radarMosaicConfiguration, radarMosaicSensor} from '#sepal/recipe/type/radarMosaic'
 
 const typeFloat = {precision: 'float'}
 const typeInt = {precision: 'int'}
@@ -27,21 +23,20 @@ export const bandPresentation = (recipe, {name} = {}) =>
     name === IMAGE_OUTPUT ? radarBandTable(radarMosaicBands(recipe.model)) : {}
 
 // The groups Retrieve offers each configuration's bands in.
-const BAND_GROUPS = {
-    [POINT_IN_TIME]: [
-        ['VV', 'VH', 'ratio_VV_VH'],
-        ['orbit', 'dayOfYear', 'daysFromTarget']
-    ],
-    [TIME_SCAN]: [
-        ['VV_min', 'VV_mean', 'VV_med', 'VV_max', 'VV_std', 'VV_cv'],
-        ['VH_min', 'VH_mean', 'VH_med', 'VH_max', 'VH_std', 'VH_cv'],
-        ['ratio_VV_med_VH_med', 'NDCV'],
-        ['VV_const', 'VV_t', 'VV_phase', 'VV_amp', 'VV_res'],
-        ['VH_const', 'VH_t', 'VH_phase', 'VH_amp', 'VH_res'],
-        ['orbit']
-    ]
+const bandGroups = model => {
+    const polarisations = radarPolarisations(radarMosaicSensor(model))
+    const [co, cross] = polarisations
+    const groupsFor = suffixes => polarisations.map(band => suffixes.map(suffix => `${band}_${suffix}`))
+    return radarMosaicConfiguration(model) === POINT_IN_TIME
+        ? [[co, cross, radarRatioBand(co, cross)], ['orbit', 'dayOfYear', 'daysFromTarget']]
+        : [
+            ...groupsFor(['min', 'mean', 'med', 'max', 'std', 'cv']),
+            [radarRatioBand(`${co}_med`, `${cross}_med`), 'NDCV'],
+            ...groupsFor(['const', 't', 'phase', 'amp', 'res']),
+            ['orbit']
+        ]
 }
 
 export const groupedBandPresentation = recipe =>
-    BAND_GROUPS[radarMosaicConfiguration(recipe.model)]
+    bandGroups(recipe.model)
         .map(group => group.map(band => ({value: band, label: band, ...radarBandPresentation(band)})))

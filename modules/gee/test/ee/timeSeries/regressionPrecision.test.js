@@ -44,6 +44,37 @@ beforeEach(() => {
     }
 })
 
+it('preserves ALOS-2 ratios beyond the int16 limits at the existing download scale', async () => {
+    const powerDb = dn => 20 * Math.log10(dn) - 83
+    state.source = image({
+        HH: [powerDb(10000), powerDb(200), powerDb(200), null],
+        HV: [powerDb(200), powerDb(10000), powerDb(200), powerDb(200)]
+    })
+    const recipe = {type: 'TIME_SERIES', model: {sources: {dataSets: {ALOS_2: ['ALOS_2']}}, dates: {}, options: {}}}
+
+    const collection = await firstValueFrom(getCollection$({recipe, geometry: 'aoi', bands: ['ratio_HH_HV'], allowAlos2: true}))
+
+    const stored = collection.images[0]
+    assert.deepEqual(stored.bands.ratio_HH_HV, [33979, -33979, 0, null])
+    assert.equal(stored.types.ratio_HH_HV.max, 2147483647)
+    assert.equal(stored.types.HH.max, 32767)
+    assert.equal(stored.types.HV.max, 32767)
+    assert.deepEqual(castToLargest(stored).bands, stored.bands)
+})
+
+it('refuses mixed radar data sets and ALOS-2 models for unsupported producers before reading their AOI', async () => {
+    for (const [type, dataSets] of [
+        ['TIME_SERIES', {SENTINEL_1: ['SENTINEL_1'], ALOS_2: ['ALOS_2']}],
+        ['CCDC', {ALOS_2: ['ALOS_2']}],
+        ['PHENOLOGY', {ALOS_2: ['ALOS_2']}]
+    ]) {
+        await assert.rejects(firstValueFrom(getCollection$({
+            recipe: {type, model: {sources: {dataSets}}},
+            allowAlos2: type === 'TIME_SERIES'
+        })), error => error.errorCode === 'INVALID_RADAR_DATA_SETS')
+    }
+})
+
 for (const [family, dataSets, nativeBand, native, expectedNative, expectedRegression, probability, scales] of [
     ['Optical', {LANDSAT: ['LANDSAT_8']}, 'red', 1234.75, 1234, [125, -1875.5, 40000.75, null], [3700, 6200, 10000, null], [1000]],
     ['Radar', {SENTINEL_1: ['SENTINEL_1']}, 'VV', -12.345, -1234, [0.125, -1.875499963760376, 40.00075149536133, null], [37, 62, 100, null], [1]],

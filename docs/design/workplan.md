@@ -111,7 +111,7 @@ explicit and tested. The operation-coverage audit below remains separate work fo
 - **CCDC Slice.** Validate the configured break-analysis band and assess server checks against the segment structure
   actually consumed. Preserve structurally compatible existing assets and legacy templates.
 - **Radar DEM assessment.** The terrain-correction implementation currently reads `COPERNICUS/DEM/GLO30`
-  (`lib/js/ee/src/radar/terrainCorrection.js`). Investigate the suspected outdated DEM against actual coverage,
+  (`lib/js/ee/src/radar/sentinel1TerrainCorrection.js`). Investigate the suspected outdated DEM against actual coverage,
   product/version and correction requirements before selecting a replacement; compare resulting pixels and masks.
   Dataset age alone does not establish that this processing input is wrong.
 
@@ -802,14 +802,20 @@ already freeze their dependency graph or resume durable steps.
   do not promise added spatial detail from an export-scale change alone. Define validation and compatibility
   before choosing an implementation.
 
+### Time-series download chunk ownership
+
+Reusing a workspace destination and indicator can include chunks from an earlier Time Series export in the stack.
+This applies across sensors and recipe edits. For example, switching from Sentinel-1 to ALOS-2 and exporting
+`orbit` to the same folder can retain dates from Sentinel-1. Assemble stacks and SITS files from the chunks
+produced by the current run. Account for failed, canceled and overlapping runs. Use a fresh destination when
+switching sensors until this is fixed.
+
 ### Time-series download NoData
 
-Pre-existing, outside the regression-precision slice. The workspace stacker (`lib/python/shared/stack_time_series.py`)
-declares NoData 0 on every VRT it writes: each tile's `stack.vrt`, the per-date stacks and the SITS files. A
-legitimate zero, including a regression or index value of exactly 0, therefore reads as missing. Earth Engine writes
-masked Float32 pixels as NaN with no nodata value (seen in a live Float32 Drive export), and the VRTs do not declare
-NaN, so masked floating pixels read as valid NaN values. Reproduce by stacking a floating chunk holding both an exact
-zero and a masked pixel and reading both through the VRT with GDAL.
+The workspace stacker uses the NoData marker declared in the GeoTIFF and falls back to 0 for older exports
+without one. ALOS-2 ratio exports declare their own marker. Other indicators can still lose a legitimate zero
+when their TIFFs declare no marker. Earth Engine writes masked Float32 pixels as NaN with no NoData value,
+as seen in a live Float32 Drive export, so those masked pixels can read as valid NaN values.
 
 Decide the NoData policy per data type before changing it: a floating stack could declare NaN, while an integer
 stack needs a value outside its valid range or an explicit mask. Downloads already written, and readers that treat

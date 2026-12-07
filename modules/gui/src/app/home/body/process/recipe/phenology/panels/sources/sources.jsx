@@ -1,10 +1,10 @@
 import _ from 'lodash'
 import React from 'react'
 
+import {SENTINEL_1} from '#sepal/recipe/radar/sensors'
 import {dataSetPeriod} from '#sepal/recipe/type/phenology'
 import {draftSelection, withSelectedClassification} from '~/app/home/body/process/recipe/collections/selectedClassification'
 import {isOpticalDataSet} from '~/app/home/body/process/recipe/opticalMosaic/sources'
-import {isRadarDataSet} from '~/app/home/body/process/recipe/radarMosaic/sources'
 import {RecipeInput} from '~/app/home/body/process/recipe/sources/recipeInput'
 import {RecipeFormPanel, recipeFormPanel} from '~/app/home/body/process/recipeFormPanel'
 import {compose} from '~/compose'
@@ -244,7 +244,7 @@ const modelToValues = ({dataSetType, assets, dataSets, cloudPercentageThreshold,
         ? dataSetType
         : dataSetIds.find(dataSetId => isOpticalDataSet(dataSetId))
             ? 'OPTICAL'
-            : dataSetIds.find(dataSetId => isRadarDataSet(dataSetId))
+            : dataSetIds.includes(SENTINEL_1)
                 ? 'RADAR'
                 : 'PLANET'
     return ({

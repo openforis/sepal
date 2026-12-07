@@ -113,6 +113,37 @@ class StackTimeSeriesTest(unittest.TestCase):
 
         self.assertFalse((self.directory / 'stack.vrt').exists())
 
+    def test_preserves_valid_zero_and_masks_only_nodata_in_ratio_stacks_and_sits(self):
+        nodata = -(2 ** 31)
+        pixels = (0, nodata, 33979, -33979.5)
+        self.write_chunks(separators=(None, None), data_type=gdal.GDT_Float64, values=[pixels] * 4,
+                          nodata_values=[nodata, nodata])
+        sits_dir = self.directory / 'sits'
+
+        stacker.stack_time_series(str(self.directory), 'ratio_HH_HV', str(sits_dir), expected_nodata=nodata)
+
+        for path, index in [
+                (self.directory / 'tile-0000000000-0000000000' / 'stack.vrt', 4),
+                (self.directory / 'stack.vrt', 4),
+                (sits_dir / 'SEPAL_0000000000-0000000000_RATIO-HH-HV_2026-10-10.vrt', 1)]:
+            with self.subTest(path=path):
+                dataset = gdal.Open(str(path))
+                band = dataset.GetRasterBand(index)
+                self.assertEqual(band.DataType, gdal.GDT_Float64)
+                self.assertEqual(band.GetNoDataValue(), nodata)
+                self.assertEqual(struct.unpack('=4d', band.ReadRaster()), pixels)
+                self.assertEqual(band.GetMaskBand().ReadRaster(), bytes((255, 0, 255, 255)))
+
+    def test_refuses_legacy_ratio_chunks_with_no_nodata_when_the_marker_is_required(self):
+        nodata = -(2 ** 31)
+        self.write_chunks(separators=(None, None), data_type=gdal.GDT_Int32, nodata_values=[nodata, None])
+
+        with self.assertRaisesRegex(ValueError, 'Expected NoData -2147483648'):
+            stacker.stack_time_series(str(self.directory), expected_nodata=nodata)
+
+        self.assertFalse(list(self.directory.glob('tile-*')))
+        self.assertFalse((self.directory / 'stack.vrt').exists())
+
     def move_export(self):
         moved = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, moved)
@@ -151,10 +182,11 @@ class StackTimeSeriesTest(unittest.TestCase):
         for index, (date, expected) in enumerate(zip(dates, pixels), start=1):
             band = dataset.GetRasterBand(index)
             self.assertEqual(band.GetDescription(), date)
+            self.assertEqual(band.GetNoDataValue(), 0)
             actual = struct.unpack('=' + 'H' * width * height, band.ReadRaster())
             self.assertEqual(actual, expected)
 
-    def write_chunks(self, separators, data_type=gdal.GDT_UInt16, data_types=None, values=None):
+    def write_chunks(self, separators, data_type=gdal.GDT_UInt16, data_types=None, values=None, nodata_values=None):
         chunks = [
             ('2026-07-01_2026-10-01', ['2026-07-01', '2026-08-01']),
             ('2026-10-01_2026-10-20', ['2026-10-01', '2026-10-10'])
@@ -175,9 +207,12 @@ class StackTimeSeriesTest(unittest.TestCase):
                 for band_index, date in enumerate(dates, start=1):
                     band = dataset.GetRasterBand(band_index)
                     band.SetDescription(date)
+                    if nodata_values and nodata_values[chunk_index] is not None:
+                        band.SetNoDataValue(nodata_values[chunk_index])
                     value = values[chunk_index * 2 + band_index - 1] if values else chunk_index * 100 + (chip_index + 1) * 10 + band_index
-                    fmt = 'f' if current_type == gdal.GDT_Float32 else 'd' if current_type == gdal.GDT_Float64 else 'H'
-                    band.WriteRaster(0, 0, 2, 2, struct.pack('=4' + fmt, *([value] * 4)))
+                    pixels = value if isinstance(value, tuple) else (value,) * 4
+                    fmt = {gdal.GDT_Float32: 'f', gdal.GDT_Float64: 'd', gdal.GDT_Int32: 'i', gdal.GDT_UInt16: 'H'}[current_type]
+                    band.WriteRaster(0, 0, 2, 2, struct.pack('=4' + fmt, *pixels))
                 dataset = None
 
 

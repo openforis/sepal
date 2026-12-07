@@ -1,5 +1,6 @@
 import React from 'react'
 
+import {radarMosaicSensor} from '#sepal/recipe/type/radarMosaic'
 import {Aoi} from '~/app/home/body/process/recipe/mosaic/panels/aoi/aoi'
 import {Options} from '~/app/home/body/process/recipe/mosaic/panels/radarMosaicOptions/options'
 import {withRecipe} from '~/app/home/body/process/recipeContext'
@@ -14,18 +15,20 @@ import {RetrieveButton} from '../../retrieve/retrieveButton'
 import {Dates} from './dates/dates'
 import styles from './radarMosaicToolbar.module.css'
 import {Retrieve} from './retrieve/retrieve'
+import {Sources} from './sources/sources'
 
 const mapRecipeToProps = recipe => ({
     recipeId: recipe.id,
-    initialized: selectFrom(recipe, 'ui.initialized')
+    initialized: selectFrom(recipe, 'ui.initialized'),
+    sensor: radarMosaicSensor(recipe.model)
 })
 
 class _RadarMosaicToolbar extends React.Component {
     render() {
-        const {recipeId, initialized} = this.props
+        const {recipeId, initialized, sensor} = this.props
         return (
             <PanelWizard
-                panels={['aoi', 'dates']}
+                panels={['aoi', 'dates', 'sources']}
                 initialized={initialized}
                 onDone={() => setInitialized(recipeId)}>
 
@@ -33,7 +36,8 @@ class _RadarMosaicToolbar extends React.Component {
 
                 <Aoi/>
                 <Dates/>
-                <Options/>
+                <Sources/>
+                <Options sensor={sensor}/>
 
                 <Toolbar
                     vertical
@@ -55,6 +59,12 @@ class _RadarMosaicToolbar extends React.Component {
                         id='dates'
                         label={msg('process.radarMosaic.panel.dates.button')}
                         tooltip={msg('process.radarMosaic.panel.dates.tooltip')}
+                        disabled={!initialized}
+                        panel/>
+                    <Toolbar.ActivationButton
+                        id='sources'
+                        label={msg('process.radarMosaic.panel.sources.button')}
+                        tooltip={msg('process.radarMosaic.panel.sources.tooltip')}
                         disabled={!initialized}
                         panel/>
                     <Toolbar.ActivationButton
