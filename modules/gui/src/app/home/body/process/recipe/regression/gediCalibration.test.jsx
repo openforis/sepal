@@ -112,7 +112,7 @@ describe('a new GEDI calibration', () => {
         await open([])
 
         await click(button('button.add'))
-        await click(button('process.regression.panel.trainingData.type.GEDI_CALIBRATED.label'))
+        await click(button('process.regression.panel.trainingData.type.GEDI_CALIBRATED.labelwidget.experimental.label'))
 
         expect(predictorBands()).toEqual(['rh5', 'rh45', 'rh91'])
     })

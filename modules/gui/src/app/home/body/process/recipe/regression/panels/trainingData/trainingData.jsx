@@ -1,6 +1,7 @@
 import React from 'react'
 import {Subject} from 'rxjs'
 
+import {GEDI_CALIBRATED} from '#sepal/recipe/regression/gediCalibration'
 import {RecipeActions} from '~/app/home/body/process/recipe/classification/classificationRecipe'
 import {RecipeFormPanel, recipeFormPanel} from '~/app/home/body/process/recipeFormPanel'
 import {compose} from '~/compose'
@@ -11,6 +12,7 @@ import {withActivators} from '~/widget/activation/activator'
 import {ButtonSelect} from '~/widget/buttonSelect'
 import {CrudItem} from '~/widget/crudItem'
 import {downloadCsv} from '~/widget/download'
+import {ExperimentalLabel} from '~/widget/experimentalLabel'
 import {Form} from '~/widget/form'
 import {Layout} from '~/widget/layout'
 import {ListItem} from '~/widget/listItem'
@@ -121,7 +123,7 @@ class _TrainingData extends React.Component {
                 key={`${dataSet.type}-${dataSet.dataSetId}`}
                 onClick={() => this.editDataSet(dataSet)}>
                 <CrudItem
-                    title={msg(`process.regression.panel.trainingData.type.${dataSet.type}.label`)}
+                    title={this.renderTitle(dataSet)}
                     error={itemProblems[dataSet.dataSetId]}
                     description={name}
                     removeMessage={msg('process.classification.panel.trainingData.remove.confirmationMessage', {name})}
@@ -132,6 +134,18 @@ class _TrainingData extends React.Component {
                 />
             </ListItem>
         )
+    }
+
+    renderTitle(dataSet) {
+        const label = msg(`process.regression.panel.trainingData.type.${dataSet.type}.label`)
+        return dataSet.type === GEDI_CALIBRATED
+            ? (
+                <ExperimentalLabel
+                    label={label}
+                    tooltip={msg('process.regression.panel.trainingData.type.GEDI_CALIBRATED.experimental')}
+                />
+            )
+            : label
     }
 
     renderNoDataSetMessage() {

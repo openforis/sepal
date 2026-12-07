@@ -10,13 +10,15 @@ import styles from './tag.module.css'
 
 class _Tag extends React.Component {
     render() {
-        const {shape, look, size, upperCase, tooltip, tooltipPlacement, tooltipOnVisible} = this.props
+        const {shape, look, size, air, upperCase, color, tooltip, tooltipPlacement, tooltipOnVisible} = this.props
         // A tag is no button of its own: it lets clicks reach its container and can sit inside another button.
         return (
             <Button
                 shape={shape}
                 look={look}
                 size={size}
+                air={air}
+                style={color ? {color, borderColor: color, backgroundColor: 'transparent'} : null}
                 tooltip={tooltip}
                 tooltipPlacement={tooltipPlacement}
                 tooltipOnVisible={tooltipOnVisible}
@@ -58,6 +60,9 @@ export const Tag = compose(
 
 Tag.propTypes = {
     children: PropTypes.any,
+    air: PropTypes.string,
+    // Outlines the tag in this color, with no fill, in place of its look's colors.
+    color: PropTypes.string,
     shape: PropTypes.any,
     icon: PropTypes.any,
     iconType: PropTypes.string,

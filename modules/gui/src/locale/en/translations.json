@@ -3102,7 +3102,8 @@
             "GEDI_CALIBRATED": {
               "label": "GEDI calibrated with field plots",
               "tooltip": "Train on GEDI footprints valued by a model fitted to field plots, such as a national forest inventory",
-              "title": "GEDI calibration"
+              "title": "GEDI calibration",
+              "experimental": "This option is experimental: it might change in future releases"
             }
           }
         }
@@ -7183,6 +7184,9 @@
     }
   },
   "widget": {
+    "experimental": {
+      "label": "Experimental"
+    },
     "assetDestination": {
       "exists": {
         "notReplaceable": "This asset already exists, but isn't an image or image collection, so you cannot overwrite it",

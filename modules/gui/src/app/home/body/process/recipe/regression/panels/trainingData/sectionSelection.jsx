@@ -3,6 +3,7 @@ import React from 'react'
 
 import {GEDI_CALIBRATED} from '#sepal/recipe/regression/gediCalibration'
 import {msg} from '~/translate'
+import {ExperimentalLabel} from '~/widget/experimentalLabel'
 import {Form} from '~/widget/form'
 
 export class SectionSelection extends React.Component {
@@ -27,8 +28,16 @@ export class SectionSelection extends React.Component {
             },
             {
                 value: GEDI_CALIBRATED,
-                label: msg('process.regression.panel.trainingData.type.GEDI_CALIBRATED.label'),
-                tooltip: msg('process.regression.panel.trainingData.type.GEDI_CALIBRATED.tooltip'),
+                label: (
+                    <ExperimentalLabel
+                        label={msg('process.regression.panel.trainingData.type.GEDI_CALIBRATED.label')}
+                        alignment='center'
+                    />
+                ),
+                tooltip: [
+                    msg('process.regression.panel.trainingData.type.GEDI_CALIBRATED.tooltip'),
+                    msg('process.regression.panel.trainingData.type.GEDI_CALIBRATED.experimental')
+                ],
             }
         ]
         return (
