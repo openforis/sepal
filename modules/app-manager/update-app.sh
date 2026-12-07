@@ -149,7 +149,7 @@ function update_venv {
             "$venv_path"/bin/python3 -m pip install --no-cache-dir ipykernel wheel >> "$venv_log_file"
             "$venv_path"/bin/python3 -m pip install --no-cache-dir numpy >> "$venv_log_file"
             "$venv_path"/bin/python3 -m pip install --no-cache-dir gdal==3.11.4 >> "$venv_log_file"
-            "$venv_path"/bin/python3 -m pip install --no-cache-dir -r "$app_path"/requirements.txt >> "$venv_log_file"
+            "$venv_path"/bin/python3 -m pip install --no-cache-dir -r "$app_path"/requirements.txt earthengine-api >> "$venv_log_file"
         fi
 
         if [[ -d $current_venv_path ]] 

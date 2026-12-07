@@ -37,5 +37,6 @@ npm run testWatch     # Node test runner watch mode
 ## Non-Obvious Conventions
 
 - **No database or message queue** - purely filesystem-based app discovery
-- **Earth Engine in app venvs**: SEPAL installs none; an app that uses Earth Engine declares `earthengine-api`, directly
-  or through pysepal. See [sandbox Earth Engine credentials](../../docs/design/sandbox-earth-engine-credentials.md).
+- **Earth Engine in app venvs** — Phase 1 adds unpinned `earthengine-api` to the pip install for fresh app venvs.
+  Pip resolves it with the app requirements, including any explicit version or fork. Apps that use Earth Engine
+  should declare it directly or through a dependency. See [sandbox Earth Engine credentials](../../docs/design/sandbox-earth-engine-credentials.md).

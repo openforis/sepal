@@ -98,7 +98,7 @@ variable at it.
 | Client | Today | With managed credentials |
 | --- | --- | --- |
 | Terminal, Jupyter, R in a sandbox | SEPAL's fork reads the legacy file | Stock `earthengine-api` in the sandbox image reads ADC |
-| App venvs (app-manager) | SEPAL installs the fork in each pip venv | SEPAL installs none; apps declare `earthengine-api`. A venv keeps the fork until its requirements change |
+| App venvs (app-manager) | SEPAL installs the fork in each pip venv | New pip venvs default to stock `earthengine-api` and honor app pins or forks. Existing venvs keep their installed version until rebuilt |
 | pysepal 4.2.0 `init_ee()` | Reads the legacy file's project, then `ee.Initialize(project=…)`; does nothing without the file | Needs a release that falls through to `ee.Initialize()`, and drops its pin to the fork in `module_venv.py` |
 | ee-client 3.4.0, sandbox | `SepalFileProvider` reads the legacy file; fails closed without it | Needs a release that resolves ADC before the SEPAL file, taking the project from the credentials' `quota_project_id` |
 | ee-client 3.4.0, app-launcher apps | `SepalSessionProvider` renews by downloading the legacy file through `/api/user-files/download` with the browser's session cookie | Needs a release that renews from `GET /api/user/current` with the same cookie: the gateway refreshes the token before proxying, and the user module answers `googleTokens` from the database. The cookie keeps the per-user boundary in shared app processes |
@@ -110,8 +110,8 @@ ee-client reads the file's token. Phase 2 needs the releases above.
 
 ## What apps must change
 
-- Declare `earthengine-api`, directly or through pysepal, in `requirements.txt` or `sepal_environment.yml`. SEPAL no
-  longer installs Earth Engine into app environments.
+- Declare `earthengine-api`, directly or through a dependency such as pysepal, in `requirements.txt` or
+  `sepal_environment.yml`. Phase 1 supplies a default for pip venvs while apps migrate.
 - Initialize Earth Engine with `ee.Initialize()`, or with an explicit project. Code that reads
   `~/.config/earthengine/credentials` itself stops working in phase 2.
 - Before phase 2, move to pysepal and ee-client releases that use the managed credentials.
@@ -122,7 +122,8 @@ ee-client reads the file's token. Phase 2 needs the releases above.
 - The user module stops handing out refresh tokens and orders refreshes.
 - The gateway serves the exchange.
 - Sandboxes start with managed credentials and stock Earth Engine.
-- App-manager stops installing the fork. Existing pip venvs keep it until their app's requirements change.
+- App-manager resolves stock `earthengine-api` with the requirements for new pip venvs. Apps can still specify
+  an exact version or a fork. Existing venvs keep their installed version until rebuilt.
 - The worker's sandbox lookup moves from `/sandbox-public-key` to `/sandbox-user`. A lookup that fails while the worker
   and user modules are swapped is retried with the pending session.
 
@@ -176,8 +177,8 @@ Done:
 Before release, verify live on the test server:
 
 - A terminal, Jupyter kernel, sandbox app and app-launcher app each run `ee.Initialize()` and a small real computation,
-  again after access-token expiry, plus a read-only Drive call. Rebuilt pip venvs and published app kernels use stock
-  Earth Engine, from their own requirements.
+  again after access-token expiry, plus a read-only Drive call. Rebuild a pip venv for an app that relies on the
+  default and confirm that its published kernel uses stock Earth Engine.
 - A sandbox with no linked account starts and explains the missing account when a token is requested. A closed session
   and a locked or disconnected account get no further token. Disconnect and reconnect during a refresh.
 - A personal Earth Engine login and its project take precedence. A changed project applies in a fresh sandbox.
