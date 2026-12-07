@@ -91,8 +91,9 @@ const UserStore = (redis, event$) => {
         )
     )
 
-    // A token refresh must preserve role changes made while it was in flight.
-    const updateGoogleTokens$ = ({username, googleTokens}) => defer(async () => {
+    // A concurrent write can change the credentials as well as the rest of the user.
+    const updateGoogleTokens$ = refresh => defer(async () => {
+        const {username} = refresh
         const key = userKey(username)
         while (true) {
             const serializedUser = await redis.get(key)
@@ -100,7 +101,10 @@ const UserStore = (redis, event$) => {
                 return firstValueFrom(getUser$(username))
             }
             const prevUser = JSON.parse(serializedUser)
-            const user = {...prevUser, googleTokens}
+            const user = applyGoogleTokenRefresh(prevUser, refresh)
+            if (user === prevUser) {
+                return prevUser
+            }
             const updated = await redis.eval(UPDATE_IF_UNCHANGED, {
                 keys: [key],
                 arguments: [serializedUser, JSON.stringify(user)]
@@ -231,7 +235,11 @@ const UserStore = (redis, event$) => {
 const isNewer = (user, cachedUser) =>
     (user.revision ?? -1) > (cachedUser.revision ?? -1)
 
+const applyGoogleTokenRefresh = (user, {previousGoogleTokens, googleTokens}) =>
+    _.isEqual(user.googleTokens, previousGoogleTokens) ? {...user, googleTokens} : user
+
 export {
+    applyGoogleTokenRefresh,
     SEPAL_USER_HEADER,
     UserStore
 }

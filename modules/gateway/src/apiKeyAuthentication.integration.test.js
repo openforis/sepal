@@ -9,13 +9,15 @@ import {firstValueFrom, Subject} from 'rxjs'
 import {ACCOUNT_MANAGEMENT_ROLE} from '#sepal/currentUser'
 import {start as startHttpServer} from '#sepal/httpServer'
 
+import {InvalidTokenError} from '../../user/src/googleOAuth.js'
+import {GoogleService} from '../../user/src/googleService.js'
 import {createRoutes as createUserRoutes} from '../../user/src/routes.js'
 import {SshKeyApi} from '../../user/src/sshKeyApi.js'
 import {MemoryRedis} from './testSupport/memoryRedis.js'
 
 // What a module downstream of the gateway is told about who is calling: over real HTTP, through the
-// real user middleware, authentication middleware and proxy. User routes and SSH-key handling are real;
-// account lookups and persistence are held in memory, and the worker echoes the headers it was sent.
+// real user middleware, authentication middleware and proxy. User routes, SSH-key handling and token refresh
+// are real; account lookups, persistence and OAuth are faked, and upstream echoes the headers it was sent.
 
 const ALICE = {id: 1, username: 'alice', roles: [], status: 'ACTIVE'}
 const BOB = {id: 2, username: 'bob', roles: [], status: 'ACTIVE'}
@@ -47,6 +49,19 @@ const listen = app => new Promise(resolve => {
     server.listen(0, '127.0.0.1', () => resolve(server))
 })
 
+// UserApi imports settings whose real module requires command-line options.
+mock.module('../../user/src/config.js', {
+    exports: {
+        googleProjectId: '',
+        recaptchaApiKey: '',
+        recaptchaMinScore: 0.7,
+        recaptchaOptional: true,
+        recaptchaSiteKey: '',
+        sepalHost: 'sepal.test'
+    }
+})
+
+const {UserApi} = await import('../../user/src/userApi.js')
 const upstream = await startUpstream()
 
 mock.module('../config/modules.json', {
@@ -164,6 +179,24 @@ describe('an administrator authenticated with an api key', () => {
             assert.equal(browser.body.apiKeyContext, null)
         })
     }
+
+    test('forwards a workload request without Google tokens when User invalidates them', async t => {
+        upstream.usersByName.dave = {
+            ...DAVE, googleTokens: {accessToken: 'expired', refreshToken: 'invalid', accessTokenExpiryDate: 1}
+        }
+        t.after(() => {
+            upstream.usersByName.dave = DAVE
+            gateway.redis.values.delete('user:dave')
+        })
+
+        const {status, body} = await probe({apiKey: DAVE_SESSION_KEY})
+
+        assert.equal(status, 200)
+        assert.equal(upstream.usersByName.dave.googleTokens, null)
+        assert.equal(body.user.googleTokens, undefined)
+        assert.deepEqual(body.user.roles, [])
+        assert.equal((await firstValueFrom(gateway.userStore.getUser$('dave'))).googleTokens, undefined)
+    })
 
     for (const browser of [false, true]) {
         test(`${browser ? 'browser' : 'non-browser'} password authentication retains administrator privileges despite a forged session header`, async () => {
@@ -366,6 +399,18 @@ async function startUpstream() {
     const usersByName = {alice: ALICE, bob: BOB, carol: CAROL, dave: DAVE}
     const passwords = {alice: 'alices-password', dave: 'daves-password'}
     const sshKeys = []
+    const repository = {
+        findByUsername: async username => usersByName[username],
+        updateGoogleTokens: async (username, googleTokens) => {
+            usersByName[username] = {...usersByName[username], googleTokens}
+        }
+    }
+    const googleOAuth = {refreshAccessToken: async () => { throw new InvalidTokenError() }}
+    const googleService = new GoogleService({
+        repository, googleOAuth, clock: () => new Date(),
+        saveCredentials: async () => {}, publishUserUpdated: () => {}
+    })
+    const userApi = new UserApi({repository, googleOAuth, googleService})
     // A held lookup answers once released.
     const holds = {}
     const hold = lookup => {
@@ -409,10 +454,12 @@ async function startUpstream() {
                     const user = usersByName[ctx.query.username]
                     ctx.status = user ? 200 : 401
                     ctx.body = user || {}
-                }
+                },
+                refreshGoogleAccessToken: ctx => userApi.refreshGoogleAccessToken(ctx),
+                revokeGoogleAccess: ctx => userApi.revokeGoogleAccess(ctx)
             },
             sshKeyApi: new SshKeyApi({
-                userRepository: {findByUsername: async username => usersByName[username]},
+                userRepository: repository,
                 sshKeyRepository: {
                     count: async username => sshKeys.filter(key => key.username === username).length,
                     add: async (username, key) => {
@@ -438,6 +485,7 @@ async function startUpstream() {
         address: `127.0.0.1:${server.address().port}`,
         userAddress: `127.0.0.1:${userServer.address().port}`,
         sshKeys,
+        usersByName,
         hold,
         close: () => Promise.all([
             new Promise(resolve => server.close(resolve)),

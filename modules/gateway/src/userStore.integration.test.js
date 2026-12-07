@@ -119,7 +119,7 @@ describe('user cache', () => {
 
     test('a reload older than a token refresh keeps the refreshed tokens', async () => {
         await firstValueFrom(store.setUser$(admin()))
-        await firstValueFrom(store.updateGoogleTokens$({username, googleTokens: newTokens}))
+        await firstValueFrom(store.updateGoogleTokens$({username, previousGoogleTokens: oldTokens, googleTokens: newTokens}))
         events.length = 0
 
         await firstValueFrom(store.setUser$(admin()))
@@ -133,10 +133,27 @@ describe('user cache', () => {
         const competitor = storeOver(redis)
         const refreshing = storeOver(withFirstReadFollowedBy(redis, () => firstValueFrom(competitor.setUser$(demoted()))))
 
-        const answered = await firstValueFrom(refreshing.updateGoogleTokens$({username, googleTokens: newTokens}))
+        const answered = await firstValueFrom(refreshing.updateGoogleTokens$({username, previousGoogleTokens: oldTokens, googleTokens: newTokens}))
 
         assert.deepEqual(answered, {...demoted(), googleTokens: newTokens})
         assert.deepEqual(await cached(), {...demoted(), googleTokens: newTokens})
+    })
+
+    test('a token refresh rechecks its credentials after a concurrent cache write', async () => {
+        await firstValueFrom(store.setUser$(admin()))
+        const reconnected = {...admin(), revision: 2, googleTokens: newTokens}
+        const refreshing = storeOver(withFirstReadFollowedBy(redis, async () => {
+            await firstValueFrom(store.setUser$(reconnected))
+            events.length = 0
+        }))
+
+        const answered = await firstValueFrom(refreshing.updateGoogleTokens$({
+            username, previousGoogleTokens: oldTokens, googleTokens: undefined
+        }))
+
+        assert.deepEqual(answered, reconnected)
+        assert.deepEqual(await cached(), reconnected)
+        assert.deepEqual(events, [])
     })
 
     describe('a write that fails', () => {

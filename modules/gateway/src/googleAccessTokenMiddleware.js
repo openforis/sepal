@@ -1,4 +1,4 @@
-import {catchError, firstValueFrom, map, of, switchMap, tap} from 'rxjs'
+import {catchError, firstValueFrom, map, of, switchMap} from 'rxjs'
 
 import {getLogger} from '#sepal/log'
 
@@ -6,6 +6,7 @@ import {isRefreshRequired} from './googleAccessToken.js'
 import {urlTag, usernameTag} from './tag.js'
 import {getRequestUser, removeRequestUser, setRequestUser} from './user.js'
 import {updateGoogleAccessToken$} from './userApi.js'
+import {applyGoogleTokenRefresh} from './userStore.js'
 
 const log = getLogger('googleAccessTokenMiddleware')
 
@@ -24,20 +25,17 @@ const GoogleAccessTokenMiddleware = userStore => {
                         log.warn(`${usernameTag(user.username)} Failed to refresh Google tokens`, error)
                         return of(null)
                     }),
-                    switchMap(refreshedUser => {
-                        if (!refreshedUser) {
+                    switchMap(refresh => {
+                        if (!refresh) {
                             return userStore.getUser$(user.username)
                         }
-                        const {username, googleTokens} = refreshedUser
-                        return userStore.updateGoogleTokens$({username, googleTokens}).pipe(
+                        const {username} = refresh
+                        return userStore.updateGoogleTokens$(refresh).pipe(
                             catchError(error => {
                                 log.warn(`${usernameTag(username)} Failed to cache refreshed Google tokens`, error)
                                 return userStore.getUser$(username).pipe(
-                                    map(currentUser => ({...currentUser, googleTokens}))
+                                    map(currentUser => applyGoogleTokenRefresh(currentUser, refresh))
                                 )
-                            }),
-                            tap(updatedUser => {
-                                log.info(`${usernameTag(updatedUser.username)} ${urlTag(req.originalUrl)} Google tokens refreshed`)
                             })
                         )
                     }),
