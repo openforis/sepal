@@ -128,8 +128,12 @@ ee-client reads the file's token. Phase 2 needs the releases above.
   upgrade window can return 404. Worker retries provisioning for pending sessions. Existing sandboxes keep their
   installed SSH keys.
 
-The legacy file is still published and refreshed, so pysepal and ee-client keep working unchanged. Rolling back is
-rolling back the images.
+The legacy file is still published and refreshed for pysepal and ee-client. A rebuilt pip app using stock Earth Engine
+can fail to initialize in an old sandbox that relies on the legacy file. Restart the sandbox to pick up managed
+credentials.
+
+If a rollback removes the gateway exchange, restart managed sandboxes with the previous sandbox image. Shared pip
+venvs survive an image rollback. Rebuild any switched venvs that need the former Earth Engine default.
 
 A known limitation lasts until phase 2. Writes of the legacy file are not ordered, so a delayed write can restore a
 file holding a grant that was disconnected or replaced meanwhile. Google revocation can fail, and connecting another
@@ -163,7 +167,7 @@ Done:
   - the refresh token missing from responses, events and forwarded users, including from pre-upgrade cache entries,
     over HTTP and WebSocket;
   - the exchange's authorization and rechecks;
-  - the project lookup in both formats;
+  - the sandbox lookup with and without a selected Google project;
 - A probe in a throwaway container of the sandbox image, with stock `earthengine-api` 1.6.14, google-auth 2.63.1 and
   stand-ins for the exchange and the Earth Engine API:
   - The credentials file is unreadable to other users.
