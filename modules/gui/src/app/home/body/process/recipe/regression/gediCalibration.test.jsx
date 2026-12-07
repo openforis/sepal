@@ -2,10 +2,25 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {asapScheduler, NEVER, observeOn, of, Subject} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
+import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as events from '~/eventPublisher'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {EventShield} from '~/widget/eventShield'
+import {Notifications} from '~/widget/notifications'
+import {PortalContainer, PortalContext} from '~/widget/portal'
+import {stubTooltipTexts} from '~/widget/tooltipTexts.test.fixtures'
+
+import {retrieveAvailability} from '../requirements/operationAvailability'
+import {sourceProblemsOfState} from '../requirements/selectedSourceStatus'
+import {TrainingData} from './panels/trainingData/trainingData'
+import regression from './regression'
 
 // A Regression training on GEDI footprints calibrated with a forest inventory's biomass plots, through Regression's real
 // Training data list and data set editor, over the real store, source runtime and recipe types. The editor calibrates
@@ -14,81 +29,36 @@ import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage
 // and stores them as the data set's points: an edited draft must be calibrated and valued again, and a calibration
 // answered after the draft changed is not the draft's. Earth Engine is faked: a request answers when a test answers it.
 
-const fake = vi.hoisted(() => ({calibrations: [], footprints: []}))
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', async () => {
-    const {asapScheduler, NEVER, observeOn, of, Subject} = await import('rxjs')
-    return {default: {
-        recipe: {save$: request => io.storage.save$(request), load$: () => NEVER, loadAll$: () => of(LISTING)},
-        gee: {
-            loadEETableColumns$: () => of(['agbd', 'year', 'plot_id']).pipe(observeOn(asapScheduler)),
-            // A draft's calibration, answered when a test answers it.
-            gediCalibration$: dataSet => {
-                const result$ = new Subject()
-                fake.calibrations.push({dataSet, result$})
-                return result$
-            },
-            // A draft's footprints within an image, answered when a test answers them.
-            gediFootprints$: (dataSet, image) => {
-                const result$ = new Subject()
-                fake.footprints.push({dataSet, image, result$})
-                return result$
-            },
-            assetMetadata$: ({asset}) => of({type: 'Table', id: asset, properties: {}}),
-            assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'TABLE', version: 'v1'}))}),
-            datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}})
-        }
-    }}
-})
-vi.mock('~/translate', () => ({msg: (key, values) => {
+const fake = {calibrations: [], footprints: [], storage: null}
+stubPanelApi(() => ({
+    recipe: {save$: request => fake.storage.save$(request), load$: () => NEVER, loadAll$: () => of(LISTING)},
+    gee: {
+        loadEETableColumns$: () => of(['agbd', 'year', 'plot_id']).pipe(observeOn(asapScheduler)),
+        // A draft's calibration, answered when a test answers it.
+        gediCalibration$: dataSet => {
+            const result$ = new Subject()
+            fake.calibrations.push({dataSet, result$})
+            return result$
+        },
+        // A draft's footprints within an image, answered when a test answers them.
+        gediFootprints$: (dataSet, image) => {
+            const result$ = new Subject()
+            fake.footprints.push({dataSet, image, result$})
+            return result$
+        },
+        assetMetadata$: ({asset}) => of({type: 'Table', id: asset, properties: {}}),
+        assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'TABLE', version: 'v1'}))}),
+        datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}})
+    }
+}))
+stubMessages((key, values) => {
     const name = Array.isArray(key) ? key.join('.') : key
     return values ? `${name} ${JSON.stringify(values)}` : name
-}}))
-vi.mock('~/user', () => ({isServiceAccount: () => false}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/app/home/user/userDetails', () => ({userDetailsHint: () => {}}))
-vi.mock('~/widget/tooltip', () => ({Tooltip: ({children}) => children}))
-// The data set list is open; a data set's editor opens for the data set chosen in it, until it closes.
-const editor = vi.hoisted(() => ({open: () => {}}))
-vi.mock('~/widget/activation/activatable', async () => {
-    const {useEffect, useState} = await import('react')
-    return {
-        withActivatable: ({id}) => Component => props => {
-            const [dataSetId, setDataSetId] = useState(null)
-            useEffect(() => {
-                if (id === 'trainingDataSet') {
-                    editor.open = setDataSetId
-                }
-            }, [])
-            if (id === 'trainingDataSet') {
-                return dataSetId
-                    ? <Component {...props} activatable={{active: true, dataSetId, activate: () => {}, deactivate: () => setDataSetId(null)}}/>
-                    : null
-            }
-            return <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-        }
-    }
 })
-vi.mock('~/widget/activation/activator', () => ({
-    withActivators: () => Component => props =>
-        <Component {...props} activator={{activatables: {
-            trainingDataSet: {activate: ({dataSetId}) => editor.open(dataSetId)},
-            button: {active: false, canActivate: true, toggle: () => {}}
-        }}}/>
-}))
-
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
-const {default: regression} = await import('./regression')
-const {Recipe} = await import('~/app/home/body/process/recipeContext')
-const {SourceRuntimeProvider, withSourceRuntime} = await import('~/app/home/body/process/sourceRuntime/sourceRuntimeContext')
-const {TrainingData} = await import('./panels/trainingData/trainingData')
-const {retrieveAvailability} = await import('../requirements/operationAvailability')
-const {sourceProblemsOfState} = await import('../requirements/selectedSourceStatus')
-const {EventShield} = await import('~/widget/eventShield')
-const {PortalContainer, PortalContext} = await import('~/widget/portal')
-
-addRecipeType(regression())
+stubPanelFunctions(events, {publishEvent: () => {}})
+stubPanelFunctions(Notifications, {error: () => {}})
+stubTooltipTexts()
+registerPanelRecipeTypes(() => [regression()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -311,8 +281,8 @@ async function open(dataSets) {
         assets: {user: [{id: 'users/x/nfi_plots', type: 'Table', updateTime: 'T1'}], other: []},
         dimensions: {width: 1024, height: 768}
     }
-    io.storage = recipeStorage()
-    const opening = storedOpenRecipes(initialState, io.storage)
+    fake.storage = recipeStorage()
+    const opening = storedOpenRecipes(initialState, fake.storage)
     store = createStore((state = opening.state, action) => action.reduce ? action.reduce(state) : state)
     installStore(store)
     opening.openIn(store)
@@ -323,7 +293,7 @@ async function open(dataSets) {
         <Provider store={store}>
             <SourceRuntimeProvider>
                 <Runtime/>
-                <Recipe id={REGRESSION}>
+                <PanelRecipe id={REGRESSION}>
                     <EventShield>
                         <PortalContainer/>
                         <PortalContainer id='panels'/>
@@ -331,10 +301,11 @@ async function open(dataSets) {
                             <TrainingData/>
                         </PortalContext>
                     </EventShield>
-                </Recipe>
+                </PanelRecipe>
             </SourceRuntimeProvider>
         </Provider>
     ))
+    await openPanel(REGRESSION, 'trainingData')
     await settled()
 }
 
