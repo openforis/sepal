@@ -4,6 +4,8 @@ import {MemoryRouter} from 'react-router'
 import {of} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
 // Launching from the intro must not ask for credentials the browser already has: a tab left on the
 // landing page while another tab logged in should go straight in. The session check is the same
 // `loadUser$` the app runs at start-up, which reports the outcome through the store rather than
@@ -23,7 +25,7 @@ vi.mock('./tagline', () => ({Tagline: () => null}))
 vi.mock('./title', () => ({Title: () => null}))
 vi.mock('~/app/preferences/themeSelector', () => ({ThemeSelector: () => null}))
 vi.mock('~/widget/button', () => ({Button: () => null}))
-vi.mock('~/translate', () => ({msg: key => key}))
+stubMessages(key => key)
 
 const {Landing} = await import('./landing')
 

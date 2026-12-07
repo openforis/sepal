@@ -1,16 +1,43 @@
-import {Subject} from 'rxjs'
-import {beforeEach, describe, expect, it, vi} from 'vitest'
-
-import {setApi} from '~/apiRegistry'
+import {finalize, Subject} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {UserFilesMonitor} from './userFilesMonitor'
 
 describe('UserFilesMonitor', () => {
     let ws
+    const subscriptions = []
 
     beforeEach(() => {
         ws = fakeUserFilesWs()
-        setApi({userFiles: {ws: () => ws}})
+    })
+
+    afterEach(() => subscriptions.splice(0).forEach(subscription => subscription.unsubscribe()))
+
+    it('opens the connection only when subscribed, including folders requested beforehand', () => {
+        const openWebSocket = vi.fn(() => ws)
+        const monitor = new UserFilesMonitor(openWebSocket)
+        monitor.watch(['downloads'])
+        expect(openWebSocket).not.toHaveBeenCalled()
+
+        subscriptions.push(monitor.subscribe(() => {}))
+        ws.ready(true)
+
+        expect(openWebSocket).toHaveBeenCalledTimes(1)
+        expect(ws.sent).toEqual([{monitor: ['downloads'], reset: true}])
+    })
+
+    it('releases the connection and stops reporting updates when unsubscribed', () => {
+        const monitor = new UserFilesMonitor(() => ws)
+        const onUpdate = vi.fn()
+        const subscription = monitor.subscribe(onUpdate)
+        subscriptions.push(subscription)
+        monitor.watch(['downloads'])
+
+        subscription.unsubscribe()
+        ws.update({path: 'downloads', items: {}})
+
+        expect(ws.closed).toBe(true)
+        expect(onUpdate).not.toHaveBeenCalled()
     })
 
     describe('watch', () => {
@@ -108,8 +135,8 @@ describe('UserFilesMonitor', () => {
     })
 
     const subscribed = (onUpdate = () => {}) => {
-        const monitor = new UserFilesMonitor()
-        monitor.subscribe(onUpdate)
+        const monitor = new UserFilesMonitor(() => ws)
+        subscriptions.push(monitor.subscribe(onUpdate))
         return monitor
     }
 })
@@ -118,11 +145,15 @@ const fakeUserFilesWs = () => {
     const upstream$ = new Subject()
     const downstream$ = new Subject()
     const sent = []
+    let closed = false
     upstream$.subscribe(message => sent.push(message))
     return {
         upstream$,
-        downstream$,
+        downstream$: downstream$.pipe(finalize(() => closed = true)),
         sent,
+        get closed() {
+            return closed
+        },
         ready: ready => downstream$.next({ready}),
         update: data => downstream$.next({data})
     }

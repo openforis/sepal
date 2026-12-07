@@ -12,6 +12,7 @@ services:
           hard: 65536
     image: "${DOCKER_REGISTRY_HOST:-localhost}/openforis/prometheus:${SEPAL_VERSION:-latest}"
     container_name: prometheus
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     ports:
     - "${SEPAL_IP}:9090:9090"
     environment:
@@ -32,6 +33,7 @@ services:
       service: logger
     image: gcr.io/cadvisor/cadvisor:latest
     container_name: cadvisor
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     ports:
       - "${SEPAL_IP}:8080:8080"
     volumes:

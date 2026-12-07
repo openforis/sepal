@@ -28,6 +28,13 @@ S3 lifecycle rules, set by `hosting-services/aws/sepal/provision-sepal.yml`, exp
 `weekly` after 35 and `monthly` after 365; `yearly` is kept. The local copy in `SEPAL_BACKUP_DIR` holds the
 last run only.
 
+## Monitoring
+
+Monit on the main host runs `hosting-services/aws/sepal/monit/sepal/check/backupcheck` hourly. It alerts when the
+newest `COMPLETE` object in S3 is more than 28 hours old, or when the bucket cannot be listed. A newly created
+`backup` container gets 28 hours for its first run. The container's own health check only shows that cron is
+running.
+
 ## Restore
 
 Restoring is always manual. Stop the modules using Postgres, then:

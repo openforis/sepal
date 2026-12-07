@@ -5,6 +5,7 @@ services:
       service: logger
     image: "redis:6"
     container_name: storage-redis
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     # Holds per-user storage accounting and session flags: evicting a key yields wrong quotas with no
     # indication anything was lost.
     # maxmemory is a guard rail, not a cache budget: with noeviction, reaching it makes writes fail.
@@ -34,8 +35,9 @@ services:
         nofile:
           soft: 65536
           hard: 65536
-    image: "${DOCKER_REGISTRY_HOST:-localhost}/openforis/storage:${SEPAL_VERSION:-latest}"
+    image: "${STORAGE_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/storage:${SEPAL_VERSION:-latest}}"
     container_name: storage
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     init: true
     volumes:
       - "${SEPAL_DATA_DIR}/sepal/home:/sepalUsers"

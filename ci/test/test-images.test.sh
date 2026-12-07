@@ -103,7 +103,7 @@ function workspace {
     WORKSPACES=$((${WORKSPACES:-0} + 1))
     WORKSPACE=$WORK/workspace-$WORKSPACES; export WORKSPACE
     mkdir -p "$WORKSPACE/ci" "$WORKSPACE/modules/ops/script"
-    cp "$REPO/ci/test-images.sh" "$REPO/ci/console.sh" "$REPO/ci/console.py" "$WORKSPACE/ci/"
+    cp "$REPO/ci/test-images.sh" "$REPO/ci/test-cache.py" "$REPO/ci/console.sh" "$REPO/ci/console.py" "$WORKSPACE/ci/"
     cp "$REPO/$BUILD_SCRIPT" "$WORKSPACE/$BUILD_SCRIPT"
     for module in $(awk '$1 ~ /^(build|push|start|restart)$/ && NF == 2 {print $2}' "$REPO/$BUILD_SCRIPT" | sort -u); do
         mkdir -p "$WORKSPACE/modules/$module"
@@ -111,14 +111,13 @@ function workspace {
         suite "$module" 'exit 0'
         printf '%s\n' "FROM $BASE AS production" "COPY modules/$module/content /content" \
             'FROM production AS test' "COPY modules/$module/test /test" 'CMD ["sh", "/test"]' \
-            'FROM production' 'ARG BUILD_NUMBER' 'ENV BUILD_NUMBER=$BUILD_NUMBER' > "$WORKSPACE/modules/$module/Dockerfile"
+            'FROM production' > "$WORKSPACE/modules/$module/Dockerfile"
         cat > "$WORKSPACE/modules/$module/docker-compose.yml" <<EOF
 services:
   $module:
     build:
       context: ../..
       dockerfile: ./modules/$module/Dockerfile
-      args: {BUILD_NUMBER: "\${BUILD_NUMBER:-}"}
     image: "\${DOCKER_REGISTRY_HOST:-localhost}/openforis/$module:\${SEPAL_VERSION:-latest}"
     command: ["sleep", "3600"]
 EOF
@@ -196,7 +195,7 @@ services:
     image: "${COMPOSE_PROJECT_NAME}/shell"
     build: {context: .., dockerfile: ci/checks.dockerfile, target: shell}
 EOF
-    export TEST_PROJECT=project-$WORKSPACES TEST_RECORD=$WORKSPACE/record SEPAL_VERSION=1 \
+    export TEST_PROJECT=project-$WORKSPACES TEST_CACHE=$WORKSPACE/passes.sqlite SEPAL_VERSION=1 \
         DOCKER_REGISTRY_HOST=localhost:5000 BUILD_NUMBER=1
 }
 
@@ -210,15 +209,26 @@ function build_postgres { docker compose --file "$WORKSPACE/modules/postgres/doc
 
 function helper { "$WORKSPACE/ci/test-images.sh" "$@"; }
 
-# The tests of a build of the fixture workspace: those needing no Postgres, then budget, then the record
+# The tests of a build of the fixture workspace: those needing no Postgres, then budget.
 function run_tests {
-    { helper begin && helper run shell email && helper run budget && helper complete && helper record; } > "$WORK/out" 2>&1
+    { helper begin && helper run shell email && helper run budget && helper complete; } > "$WORK/out" 2>&1
 }
 
 # The suites the last run ran, by their results
 function ran { awk '/^[a-z-]+: tests (passed|FAILED) / {sub(":", "", $1); print $1}' "$WORK/out" | sort | xargs; }
 
-function recorded { cut -d' ' -f1 "$1" | sort | xargs; }
+function passes {
+    python3 - "$1" <<'PY_DB'
+import sqlite3
+import sys
+
+with sqlite3.connect(sys.argv[1]) as db:
+    for suite, fingerprint in db.execute('SELECT suite, hex(fingerprint) FROM passes ORDER BY suite, fingerprint'):
+        print(suite, fingerprint)
+PY_DB
+}
+
+function recorded { passes "$1" | cut -d' ' -f1 | sort -u | xargs; }
 
 function project_resources {
     docker ps --all --quiet --filter "label=com.docker.compose.project=$1"
@@ -237,27 +247,64 @@ check "a suite whose service image is missing fails without running" '[[ $status
 
 build_postgres
 status=0; run_tests || status=$?
-check "without a record, every suite runs and passing records them all" \
-    '[[ $status == 0 && $(ran) == "budget email shell" && $(recorded "$TEST_RECORD") == "budget email shell" ]]' \
-    "status $status, ran: $(ran), recorded: $(recorded "$TEST_RECORD"): $(tail -3 "$WORK/out")"
+check "passes from the interrupted build are reused and the remaining suite is recorded" \
+    '[[ $status == 0 && $(ran) == budget && $(recorded "$TEST_CACHE") == "budget email shell" ]]' \
+    "status $status, ran: $(ran), recorded: $(recorded "$TEST_CACHE"): $(tail -3 "$WORK/out")"
+check "a fresh run reports image readiness and a separate test pass" \
+    'grep -q "^budget: test image ready in " "$WORK/out" && grep -q "^budget: tests passed in " "$WORK/out"'
 
 status=0; run_tests || status=$?
 check "unchanged suites do not run again, and the record keeps them all" \
-    '[[ $status == 0 && -z $(ran) && $(recorded "$TEST_RECORD") == "budget email shell" ]]' \
-    "status $status, ran: $(ran), recorded: $(recorded "$TEST_RECORD")"
+    '[[ $status == 0 && -z $(ran) && $(recorded "$TEST_CACHE") == "budget email shell" ]]' \
+    "status $status, ran: $(ran), recorded: $(recorded "$TEST_CACHE")"
+check "a cache hit explicitly reports that the tests were skipped" \
+    'grep -q "^budget: test image ready in " "$WORK/out" &&
+        grep -qxF "budget: tests skipped (cached pass for identical test inputs)" "$WORK/out" &&
+        ! grep -q "^budget: tests passed in " "$WORK/out"'
 
-cp "$TEST_RECORD" "$WORK/record-before"
+cache_dir=$(mktemp -d)
+cp "$TEST_CACHE" "$cache_dir/passes.sqlite"
+cp "$WORKSPACE/ci/test-cache.py" "$cache_dir/"
+chown jenkins "$cache_dir" "$cache_dir/passes.sqlite"
+email_pass=$(passes "$TEST_CACHE" | awk '$1 == "email" {print $2}')
+cache_lookup=(sudo -u jenkins python3 "$cache_dir/test-cache.py" contains "$cache_dir/passes.sqlite" email "$email_pass")
+status=0; "${cache_lookup[@]}" || status=$?
+check "Jenkins can reuse a matching pass from a writable cache" '[[ $status == 0 ]]' "status $status"
+for protected in "$cache_dir/passes.sqlite" "$cache_dir"; do
+    chmod u-w "$protected"
+    status=0; "${cache_lookup[@]}" || status=$?
+    check "a matching pass is a miss with unwritable $(basename "$protected")" '[[ $status == 1 ]]' "status $status"
+    chmod u+w "$protected"
+done
+
+passes "$TEST_CACHE" > "$WORK/record-before"
 status=0; CLEAN=true run_tests || status=$?
 check "a clean build runs every suite, also one whose images are those of its last successful test" \
-    '[[ $status == 0 && $(ran) == "budget email shell" ]] && grep -qxF "$(grep "^email " "$WORK/record-before")" "$TEST_RECORD"' \
-    "status $status, ran: $(ran): $(diff "$WORK/record-before" "$TEST_RECORD")"
+    '[[ $status == 0 && $(ran) == "budget email shell" ]] && passes "$TEST_CACHE" | grep -qxF "$(grep "^email " "$WORK/record-before")"' \
+    "status $status, ran: $(ran): $(diff "$WORK/record-before" <(passes "$TEST_CACHE"))"
 
 status=0; BUILD_NUMBER=2 run_tests || status=$?
 check "release metadata leaves test images unchanged" '[[ $status == 0 && -z $(ran) ]]' "status $status, ran: $(ran)"
 
+cp "$WORKSPACE/modules/email/test" "$WORK/original-email-test"
 suite email 'echo changed'
 status=0; run_tests || status=$?
 check "a changed test input runs only its suite" '[[ $status == 0 && $(ran) == email ]]' "status $status, ran: $(ran)"
+cp "$WORK/original-email-test" "$WORKSPACE/modules/email/test"
+status=0; run_tests || status=$?
+check "returning to older inputs reuses their passing fingerprint" '[[ $status == 0 && -z $(ran) ]]' "status $status, ran: $(ran)"
+
+mkdir "$WORK/failed-rerun"
+printf '%s\n' '#!/bin/sh' 'case " $* " in *" run --rm --no-TTY --env NO_COLOR=1 email ") exit 23 ;; esac' \
+    "exec $(command -v docker) \"\$@\"" > "$WORK/failed-rerun/docker"
+chmod +x "$WORK/failed-rerun/docker"
+passes "$TEST_CACHE" > "$WORK/before-failed-rerun"
+status=0; CLEAN=true TEST_IMAGE_BUILT=true PATH=$WORK/failed-rerun:$PATH helper run email > "$WORK/out" 2>&1 || status=$?
+check "a failed forced rerun invalidates only the matching pass" \
+    '[[ $status == 23 && $(ran) == email && $(comm -23 "$WORK/before-failed-rerun" <(passes "$TEST_CACHE") | cut -d" " -f1) == email ]]' \
+    "status $status, ran: $(ran)"
+status=0; run_tests || status=$?
+check "an ordinary build retries a failed forced rerun" '[[ $status == 0 && $(ran) == email ]]' "status $status, ran: $(ran)"
 
 suite email 'if [ -z "$NO_COLOR" ]; then printf "\033[31mcoloured\033[0m\n"; fi'
 status=0; NO_COLOR='' run_tests || status=$?
@@ -270,17 +317,17 @@ status=0; run_tests || status=$?
 check "a changed service image runs the suites that use it" '[[ $status == 0 && $(ran) == budget ]]' \
     "status $status, ran: $(ran)"
 
-echo '# changed' >> "$WORKSPACE/ci/tests.yml"
+sed -i '/depends_on: {postgres:/a\    environment: {FIXTURE_CONFIG: changed}' "$WORKSPACE/ci/tests.yml"
 status=0; run_tests || status=$?
-check "changed test configuration runs every suite" '[[ $status == 0 && $(ran) == "budget email shell" ]]' \
+check "changed runtime configuration runs only the affected suite" '[[ $status == 0 && $(ran) == budget ]]' \
     "status $status, ran: $(ran)"
 
-cp "$TEST_RECORD" "$WORK/record-before"
+passes "$TEST_CACHE" > "$WORK/record-before"
 echo 'exit 1' > "$WORKSPACE/ci/check-test"; suite email 'echo changed again'; suite budget 'echo changed'
 status=0; run_tests || status=$?
 check "a failing suite stops the tests: no later suite runs" '[[ $status != 0 && $(ran) == shell ]]' \
     "status $status, ran: $(ran)"
-check "a failed run leaves the record alone" 'cmp -s "$TEST_RECORD" "$WORK/record-before"'
+check "a failed run leaves the record alone" 'cmp -s <(passes "$TEST_CACHE") "$WORK/record-before"'
 
 echo 'echo "check ran"' > "$WORKSPACE/ci/check-test"
 status=0; { helper begin && helper run shell email && helper complete; } > "$WORK/out" 2>&1 || status=$?
@@ -291,10 +338,12 @@ check "tests that test a suite twice do not complete" \
     '[[ $status != 0 ]] && grep -q "Tested more than once in this build: email" "$WORK/out"' \
     "status $status: $(tail -3 "$WORK/out")"
 
-rm "$TEST_RECORD"; mkdir "$TEST_RECORD"
+mv "$TEST_CACHE" "$WORK/valid-cache.sqlite"; mkdir "$TEST_CACHE"
 status=0; { helper begin && helper run shell email budget; } > "$WORK/out" 2>&1 || status=$?
-check "an unreadable record runs every suite" '[[ $status == 0 && $(ran) == "budget email shell" ]]' \
+check "an unusable cache runs every suite and warns when it cannot save passes" \
+    '[[ $status == 0 && $(ran) == "budget email shell" ]] && grep -q "cannot save email" "$WORK/out"' \
     "status $status, ran: $(ran)"
+rmdir "$TEST_CACHE"; mv "$WORK/valid-cache.sqlite" "$TEST_CACHE"
 
 docker tag alpine:3 fixture-ci/unused:1; docker tag alpine:3 fixture-ci/also-unused:1
 printf '%s\n' 'FROM alpine:3' 'LABEL used=yes' | docker build --quiet --tag fixture-ci/used:1 - > /dev/null
@@ -318,8 +367,9 @@ check "a configuration without suites fails" \
     '[[ $status != 0 ]] && grep -q "Cannot find the test suites" "$WORK/out"' "status $status: $(tail -3 "$WORK/out")"
 
 # The build script, as Jenkins runs it, with the suites and services of the real test configuration
-export SKIP_TESTS=false
-JENKINS=(JENKINS_HOME="$WORK/jenkins" JOB_NAME=Sepal-test JOB_URL=https://jenkins.example/job/Sepal-test/ REGISTRY_API_URL=http://localhost:5000
+unset SKIP_TESTS
+export JOB_NAME=Sepal-test
+JENKINS=(JENKINS_HOME="$WORK/jenkins" JOB_URL=https://jenkins.example/job/Sepal-test/ REGISTRY_API_URL=http://localhost:5000
     DOCKER_REGISTRY_USERNAME=user DOCKER_REGISTRY_PASSWORD=password GIT_COMMIT=0123abc)
 # In a process group of its own, as Jenkins runs a build; $build is its ID
 function jenkins_build {
@@ -397,25 +447,26 @@ function on_host { docker run --rm --volume /data:/data "$BASE" sh -c "$1"; }
 
 # R package caches with nested and hidden files, and files beside them
 function seed_data {
-    on_host 'mkdir -p /data/r-proxy/repo/src/contrib /data/r-proxy/repo/.partial /data/r-proxy/site-library/pkg/R \
+    on_host 'set -e
+        mkdir -p /data/r-proxy/repo/cranroot/bin/contrib /data/r-proxy/site-library/pkg/R \
             /data/r-proxy-redis /data/r-proxy-redis-old
-        echo index > /data/r-proxy/repo/src/contrib/PACKAGES; touch /data/r-proxy/repo/.partial/pkg.tar.gz
-        touch /data/r-proxy/site-library/pkg/DESCRIPTION /data/r-proxy/site-library/pkg/R/pkg /data/r-proxy/site-library/.lock
+        echo binary > /data/r-proxy/repo/cranroot/bin/contrib/pkg_1.0.tar.gz
+        echo installed > /data/r-proxy/site-library/pkg/DESCRIPTION; touch /data/r-proxy/site-library/pkg/R/pkg
         echo queue > /data/r-proxy-redis/dump.rdb; touch /data/r-proxy-redis/.hidden
         for kept in /data/kept /data/r-proxy/kept /data/r-proxy-redis-old/kept; do echo kept > "$kept"; done
         chmod 2775 /data/r-proxy/repo; chown 999:999 /data/r-proxy-redis; chmod 750 /data/r-proxy-redis'
 }
 
-function data_files { on_host 'find /data | sort'; }
+function data_files { on_host 'find /data -type f -exec sha256sum {} +' | sort; }
 
 function cache_dirs { on_host 'stat -c "%n %u:%g %a" /data/r-proxy/repo /data/r-proxy/site-library /data/r-proxy-redis'; }
 
-workspace; unset TEST_PROJECT TEST_RECORD
+workspace; unset TEST_PROJECT TEST_CACHE
 cp "$REPO/ci/tests.yml" "$WORKSPACE/ci/tests.yml"
 # The services that merge the suite anchor
 # shellcheck disable=SC2034  # read by the conditions check evaluates
 SUITES=$(awk '/^  [a-z-]+:$/ {name = $1} /<<: .*\*suite/ {sub(":", "", name); print name}' "$WORKSPACE/ci/tests.yml" | sort | xargs)
-RECORD=$WORK/jenkins/sepal-tests/Sepal-test
+RECORD=$WORK/jenkins/sepal-test-passes.sqlite
 # shellcheck disable=SC2034  # read by the conditions check evaluates
 LOGS=$WORKSPACE/build-logs/1
 PUSH_COUNT=$(awk '$1 == "push"' "$WORKSPACE/$BUILD_SCRIPT" | wc -l)
@@ -436,8 +487,9 @@ check "a build with wrong arguments changes nothing" \
 
 seed_data
 SEEDED=$(data_files)
+[[ -n $SEEDED ]] || { echo "R cache fixture is empty" >&2; exit 1; }
 status=0; PATH=$WORK/spy:$PATH jenkins_build 1-test || status=$?
-check "a build tests every suite once, then pushes and verifies every image" \
+check "a build tests every suite once by default, then pushes and verifies every image" \
     '[[ -n $SUITES && $status == 0 && $(ran) == "$SUITES" && $(pushed 1-test | wc -l) == "$PUSH_COUNT" ]]' \
     "status $status, ran: $(ran), pushed $(pushed 1-test | wc -l) of $PUSH_COUNT: $(tail -5 "$WORK/out")"
 check "a build records every suite once" '[[ $(recorded "$RECORD") == "$SUITES" ]]' "recorded: $(recorded "$RECORD")"
@@ -458,29 +510,36 @@ check "an ordinary build builds every image with the cache and the base images t
 check "an ordinary build keeps the R package caches" '[[ -z $(comm -23 <(echo "$SEEDED") <(data_files)) ]]' \
     "lost: $(comm -23 <(echo "$SEEDED") <(data_files) | xargs)"
 
-status=0; BUILD_NUMBER=2 jenkins_build 2-test || status=$?
-check "a build with unchanged images runs no suite, pushes every image and records every suite" \
+status=0; JOB_NAME=Sepal-other BUILD_NUMBER=2 jenkins_build 2-test || status=$?
+check "a different job reuses passing fingerprints and pushes every image" \
     '[[ $status == 0 && -z $(ran) && $(pushed 2-test | wc -l) == "$PUSH_COUNT" && $(recorded "$RECORD") == "$SUITES" ]]' \
     "status $status, ran: $(ran), recorded: $(recorded "$RECORD"): $(tail -3 "$WORK/out")"
+check "a build from unchanged sources reports every image identical to the previous build's" \
+    'grep -qx "Identical to build 1-test: $(awk '"'"'$1 == "push" {print $2}'"'"' "$WORKSPACE/$BUILD_SCRIPT" | xargs)" "$WORK/out" \
+        && grep -qx "Changed: none" "$WORK/out"' "$(grep -E "^(Identical|Changed)" "$WORK/out")"
 check "the next build has a new live log path and removes the old path instead of reusing it" \
     'grep -q "ws/build-logs/2/" "$WORK/out" && [[ ! -e $WORKSPACE/build-logs/1 && -f $WORKSPACE/build-logs/2/email.build.log ]]'
 
-cp "$RECORD" "$WORK/record-before"
+passes "$RECORD" > "$WORK/record-before"
 suite email 'echo "email assertion failed"; exit 1'
 status=0; jenkins_build 3-test || status=$?
 check "an early failing suite stops the build: no later module is built and nothing is pushed" \
     '[[ $status != 0 && $(ran) == email && -z $(pushed 3-test) ]] && built email && ! built gateway' \
     "status $status, ran: $(ran), pushed: $(pushed 3-test | xargs)"
 check "a failed build leaves the record alone and cleans up" \
-    'cmp -s "$RECORD" "$WORK/record-before" && [[ -z $(project_resources sepal-jenkins-tests) ]]'
+    'cmp -s <(passes "$RECORD") "$WORK/record-before" && [[ -z $(project_resources sepal-jenkins-tests) ]]'
 check "a failed suite shows the end of its log, after the sections, and where its log is" \
     'grep -q "^email: tests FAILED" "$WORK/out" && grep -qx "email assertion failed" "$WORK/out" \
         && grep -qx "Full log: https://jenkins.example/job/Sepal-test/ws/build-logs/1/email.tests.log" "$WORK/out" && sections_closed' "$(grep -A3 -B1 "email: tests" "$WORK/out")"
 
-status=0; (unset SKIP_TESTS; jenkins_build 4-test) || status=$?
-check "a build skips tests by default and pushes every image" \
-    '[[ $status == 0 && -z $(ran) && $(pushed 4-test | wc -l) == "$PUSH_COUNT" ]]' "status $status, ran: $(ran)"
-check "skipping tests by default leaves the record alone" 'cmp -s "$RECORD" "$WORK/record-before"'
+echo changed >> "$WORKSPACE/modules/gateway/content"
+status=0; SKIP_TESTS=true jenkins_build 4-test || status=$?
+check "a build reports the images whose sources changed since the previous build" \
+    'grep -qx "Changed: gateway" "$WORK/out"' "$(grep -E "^(Identical|Changed)" "$WORK/out")"
+check "a build with SKIP_TESTS=true warns, skips tests and pushes every image" \
+    '[[ $status == 0 && -z $(ran) && $(pushed 4-test | wc -l) == "$PUSH_COUNT" ]] && grep -q "^WARNING: SKIP_TESTS" "$WORK/out"' \
+    "status $status, ran: $(ran)"
+check "skipping tests explicitly leaves the record alone" 'cmp -s <(passes "$RECORD") "$WORK/record-before"'
 
 suite email 'exit 0'
 docker run --detach --publish 127.0.0.1:5001:5000 registry:3 > /dev/null
@@ -489,9 +548,13 @@ docker tag alpine:3 localhost:5001/openforis/logger:5-test
 docker push --quiet localhost:5001/openforis/logger:5-test > /dev/null
 status=0; env "${JENKINS[@]}" REGISTRY_API_URL=http://localhost:5001 "$WORKSPACE/$BUILD_SCRIPT" 5-test > "$WORK/out" 2>&1 \
     || status=$?
-check "a build fails when the registry serves another image under a pushed tag, and keeps the record" \
-    '[[ $status != 0 ]] && grep -q "does not serve localhost:5000/openforis/logger:5-test" "$WORK/out" && cmp -s "$RECORD" "$WORK/record-before"' \
+check "a build fails when the registry serves another image under a pushed tag" \
+    '[[ $status != 0 ]] && grep -q "does not serve localhost:5000/openforis/logger:5-test" "$WORK/out"' \
     "status $status: $(tail -3 "$WORK/out")"
+check "a publishing failure keeps the suites that passed earlier in the build" \
+    '[[ $(ran) == gateway && $(comm -13 "$WORK/record-before" <(passes "$RECORD") | cut -d" " -f1 | xargs) == gateway ]]' \
+    "ran: $(ran)"
+passes "$RECORD" > "$WORK/record-before"
 
 # A docker whose Compose cannot list the services of a configuration
 mkdir "$WORK/bin"
@@ -500,7 +563,7 @@ printf '%s\n' '#!/bin/sh' 'case " $* " in *" config --services "*) exit 1 ;; esa
 chmod +x "$WORK/bin/docker"
 status=0; PATH=$WORK/bin:$PATH jenkins_build 6-test || status=$?
 check "a build whose suites cannot be listed builds and pushes nothing and keeps the record" \
-    '[[ $status != 0 && -z $(pushed 6-test) ]] && grep -q "Cannot find the test suites" "$WORK/out" && ! built sandbox-base && cmp -s "$RECORD" "$WORK/record-before"' \
+    '[[ $status != 0 && -z $(pushed 6-test) ]] && grep -q "Cannot find the test suites" "$WORK/out" && ! built sandbox-base && cmp -s <(passes "$RECORD") "$WORK/record-before"' \
     "status $status, pushed: $(pushed 6-test | xargs): $(tail -3 "$WORK/out")"
 
 # Once the services are up, and with progress every second
@@ -515,7 +578,7 @@ kill -TERM -- "-$build"; status=0; wait "$build" || status=$?
 check "a cancelled build stops and pushes nothing" '[[ $status == 143 && -z $(pushed 7-test) ]]' \
     "status $status, pushed: $(pushed 7-test | xargs)"
 check "a cancelled build cleans up and leaves the record alone" \
-    'cmp -s "$RECORD" "$WORK/record-before" && [[ -z $(project_resources sepal-jenkins-tests) ]]' \
+    'cmp -s <(passes "$RECORD") "$WORK/record-before" && [[ -z $(project_resources sepal-jenkins-tests) ]]' \
     "left: $(project_resources sepal-jenkins-tests | xargs)"
 check "a cancelled build keeps the log of its test service before cleanup removes it" \
     'grep -q " postgres fixture ready$" "$LOGS/postgres.service.log"' "$(ls "$LOGS")"
@@ -524,10 +587,9 @@ check "a cancelled build reported progress, ends its sections and leaves no proc
         && grep -q "Full log: .*budget.tests.log" "$WORK/out" && sections_closed && ! processes_left' "$(tail -8 "$WORK/out")"
 
 suite budget 'exit 0'
-cp "$RECORD" "$WORK/record-before"
+passes "$RECORD" > "$WORK/record-before"
 # shellcheck disable=SC2034  # read by the conditions check evaluates
 DIRS=$(cache_dirs)
-EMPTIED=$(grep -vE '^/data/(r-proxy/repo|r-proxy/site-library|r-proxy-redis)/' <<< "$SEEDED")
 rm -f "$WORK/builds"
 status=0; PATH=$WORK/spy:$PATH jenkins_build 8-weekly --clean || status=$?
 check "a clean build runs every suite, then pushes every image and records every suite" \
@@ -538,26 +600,17 @@ check "a clean build builds images without cache, on the latest base images but 
 BUILT=$(docker run --rm localhost:5000/openforis/email:8-weekly cat /built)
 check "a clean build tests the layers it pushes" 'grep -qxF "$BUILT" "$LOGS/email.tests.log"' \
     "pushed: $BUILT, tested: $(head -5 "$LOGS/email.tests.log" | xargs)"
-check "a clean build empties the R package caches, also of what r-proxy and Redis save as they stop, and nothing else" \
-    '[[ $(data_files) == "$EMPTIED" && $(cache_dirs) == "$DIRS" ]]' "$(diff <(echo "$EMPTIED") <(data_files)) $(cache_dirs)"
+check "a clean build preserves the R binaries, installed packages and queue" \
+    '[[ -z $(comm -23 <(echo "$SEEDED") <(data_files)) && $(cache_dirs) == "$DIRS" ]]' \
+    "lost or changed: $(comm -23 <(echo "$SEEDED") <(data_files))"
 check "a clean build leaves r-proxy and r-proxy-redis running, ready" \
     '[[ $(docker inspect --format "{{.State.Health.Status}}" r-proxy r-proxy-redis | xargs) == "healthy healthy" ]]'
 
-cp "$RECORD" "$WORK/record-before"
-seed_data
-SEEDED=$(data_files)
-sed -i 's|"${SEPAL_DATA_DIR}/r-proxy/repo:/R"|"${SEPAL_DATA_DIR}:/R"|' "$WORKSPACE/modules/r-proxy/docker-compose.yml"
-status=0; jenkins_build 9-weekly --clean || status=$?
-check "a clean build whose r-proxy mounts more than its caches deletes nothing and pushes nothing" \
-    '[[ $status != 0 && -z $(pushed 9-weekly) && -z $(comm -23 <(echo "$SEEDED") <(data_files)) ]] \
-        && grep -q "^Not emptying the R package caches" "$WORK/out" && cmp -s "$RECORD" "$WORK/record-before"' \
-    "status $status, pushed: $(pushed 9-weekly | xargs), lost: $(comm -23 <(echo "$SEEDED") <(data_files) | xargs)"
-sed -i 's|"${SEPAL_DATA_DIR}:/R"|"${SEPAL_DATA_DIR}/r-proxy/repo:/R"|' "$WORKSPACE/modules/r-proxy/docker-compose.yml"
-
+passes "$RECORD" > "$WORK/record-before"
 status=0; FIXTURE_R_PROXY_HEALTH=false jenkins_build 10-weekly --clean || status=$?
 check "a clean build whose r-proxy does not get ready stops and pushes nothing" \
-    '[[ $status != 0 && -z $(pushed 10-weekly) ]] && grep -q "^r-proxy: cache reset FAILED" "$WORK/out" \
-        && cmp -s "$RECORD" "$WORK/record-before"' "status $status, pushed: $(pushed 10-weekly | xargs): $(tail -3 "$WORK/out")"
+    '[[ $status != 0 && -z $(pushed 10-weekly) ]] && grep -q "^r-proxy: restart FAILED" "$WORK/out"' \
+    "status $status, pushed: $(pushed 10-weekly | xargs): $(tail -3 "$WORK/out")"
 
 # Cancelled while r-proxy gets ready
 env "${JENKINS[@]}" FIXTURE_R_PROXY_HEALTH='sleep 60' setsid "$WORKSPACE/$BUILD_SCRIPT" 11-weekly --clean > "$WORK/out" 2>&1 &
@@ -566,17 +619,24 @@ for _ in $(seq 1500); do
     [[ $(docker inspect --format '{{.State.Health.Status}}' r-proxy 2> /dev/null) == starting ]] && break; sleep 0.2
 done
 kill -TERM -- "-$build"; status=0; wait "$build" || status=$?
-check "a cancelled clean build stops, pushes nothing, leaves the record alone and leaves no processes" \
-    '[[ $status == 143 && -z $(pushed 11-weekly) ]] && cmp -s "$RECORD" "$WORK/record-before" && ! processes_left' \
+check "a cancelled clean build stops, pushes nothing and leaves no processes" \
+    '[[ $status == 143 && -z $(pushed 11-weekly) ]] && ! processes_left' \
     "status $status, pushed: $(pushed 11-weekly | xargs): $(tail -3 "$WORK/out")"
+passes "$RECORD" > "$WORK/record-after"
+check "interrupted clean builds retain previous passes and only add passes from before the interruption" \
+    '[[ -z $(comm -23 "$WORK/record-before" "$WORK/record-after") \
+        && -z $(comm -13 "$WORK/record-before" "$WORK/record-after" | cut -d" " -f1 \
+            | grep -vE "^(deploy-scripts|lib-python-shared|r-proxy|shell)$") ]]' \
+    "$(diff "$WORK/record-before" "$WORK/record-after")"
+cp "$WORK/record-after" "$WORK/record-before"
 
 status=0; SKIP_TESTS=true jenkins_build 12-weekly --clean || status=$?
 check "after a cancelled clean build, a clean build that skips tests warns, pushes every image and keeps the record" \
     '[[ $status == 0 && -z $(ran) && $(pushed 12-weekly | wc -l) == "$PUSH_COUNT" ]] && grep -q "^WARNING: SKIP_TESTS" "$WORK/out" \
-        && cmp -s "$RECORD" "$WORK/record-before"' "status $status, ran: $(ran): $(tail -3 "$WORK/out")"
-check "after a cancelled clean build, a clean build leaves r-proxy and r-proxy-redis running, ready, with empty caches" \
+        && cmp -s <(passes "$RECORD") "$WORK/record-before"' "status $status, ran: $(ran): $(tail -3 "$WORK/out")"
+check "after a failed and cancelled clean build, both cache services are healthy and the cached data is intact" \
     '[[ $(docker inspect --format "{{.State.Health.Status}}" r-proxy r-proxy-redis | xargs) == "healthy healthy" \
-        && $(data_files) == "$EMPTIED" ]]' "$(diff <(echo "$EMPTIED") <(data_files))"
+        && -z $(comm -23 <(echo "$SEEDED") <(data_files)) ]]' "lost or changed: $(comm -23 <(echo "$SEEDED") <(data_files))"
 
 echo "$pass passed, $fail failed"
 (( fail == 0 ))

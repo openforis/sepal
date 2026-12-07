@@ -1,52 +1,44 @@
 import _ from 'lodash'
-import {act} from 'react'
+import {act, useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {Provider} from 'react-redux'
+import {Provider, useSelector} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {of, Subject, throwError} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
+
+import * as previewModule from '~/app/home/map/layer/earthEngineImageLayer'
+import {MapAreaContext} from '~/app/home/map/mapAreaContext'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {ActivationContext} from '~/widget/activation/activationContext'
+import {Notifications} from '~/widget/notifications'
+import {TabContext} from '~/widget/tabs/tabContext'
+
+import {createImageLayerSourceResolver} from '../../imageLayerSources'
+import {Recipe} from '../../recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '../../recipeSession/panelDependencies.test.fixtures'
+import {disposeInstalledSessions, installStore, openStoredRecipe} from '../../recipeSession/recipeSession.test.fixtures'
+import {recipeStorage} from '../../recipeSession/recipeStorage.test.fixtures'
+import {bandsAnswer} from '../../sourceRuntime/bandsAnswer.test.fixtures'
+import {SourceRuntimeProvider, useSourceRuntime} from '../../sourceRuntime/sourceRuntimeContext'
+import ccdcType from '../ccdc/ccdc'
+import maskingType from '../masking/masking'
+import changeAlertsType from './changeAlerts'
 
 // A Change Alerts layer showing the mosaic a period is compared on, over a CCDC the session does not hold. What it
 // needs is acquired through the real lifecycle: the source runtime the provider builds over a real store observes the
 // reference - reading the CCDC's record for the processing the mosaic is built with (referenceObservation.js) - and
-// completes the dependencies, and the layer is given the props its own selector computes from both. Only storage,
-// Earth Engine and the drawn preview are substituted. As in recipeImageLayer.test.js nothing renders the layer: the
-// map's request for it is maybeCreateLayer, and its lifecycle is called as React would call it.
+// completes the dependencies. The layer is the real one, mounted as the map mounts it. Only storage, Earth Engine and
+// the drawn preview are substituted.
 
-const fake = vi.hoisted(() => ({storage: null, geeReads: [], constructed: [], selectors: [], listing: [], assets: {}}))
+const fake = {storage: null, geeReads: [], constructed: [], listing: [], assets: {}}
 
-vi.mock('~/compose', () => ({
-    compose: Component => Component,
-    composeHoC: () => Component => Component
-}))
-// The selectors connected components are given, so the layer's own can be applied to the real store as React Redux
-// applies it.
-vi.mock('~/connect', () => ({
-    connect: mapStateToProps => {
-        fake.selectors.push(mapStateToProps)
-        return Component => Component
-    }
-}))
-vi.mock('~/app/home/map/layer/earthEngineImageLayer', () => ({
-    EarthEngineImageLayer: class {
-        constructor(args) {
-            fake.constructed.push(args)
-            this.watchedProps = args.watchedProps
-        }
-
-        removeFromMap() {}
-    }
-}))
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
 // Storage answers each read when the test says so, and each save as the recipe module does
 // (recipeStorage.test.fixtures.js). Earth Engine is recorded and answers only what the CCDC the changes
 // are built over can be asked for - or a segments asset's bands, with the properties it records, and its token - nothing
 // of a mosaic itself.
-vi.mock('~/apiRegistry', async () => {
-    const {of, throwError} = await import('rxjs')
-    const {bandsAnswer} = await import('../../sourceRuntime/bandsAnswer.test.fixtures')
+stubPanelApi(() => {
     const catalogue = bandsAnswer({bands: ['tStart', 'tEnd', 'tBreak', 'numObs', 'changeProb', 'ndvi_coefs', 'ndvi_rmse', 'ndvi_magnitude']})
-    return {default: {
+    return {
         recipe: {
             load$: id => fake.storage.load$(id),
             loadAll$: () => of(fake.listing),
@@ -67,24 +59,21 @@ vi.mock('~/apiRegistry', async () => {
                     : throwError(() => new Error(`Earth Engine is not asked here: ${name}`))
             }
         })
-    }}
+    }
 })
+stubMessages(key => [key].flat().join('.'))
+stubPanelFunctions(Notifications, {error: () => {}})
+stubPanelFunctions(previewModule, {
+    EarthEngineImageLayer: class {
+        constructor(args) {
+            fake.constructed.push(args)
+            this.watchedProps = args.watchedProps
+        }
 
-// The layer's selector is the last connected while its module loads: a module's body runs after its imports'.
-const {RecipeImageLayer} = await import('../map/recipeImageLayer')
-const layerSelector = fake.selectors.at(-1)
-const {addRecipeType} = await import('../../recipeTypeRegistry')
-const {default: changeAlertsType} = await import('./changeAlerts')
-const {default: ccdcType} = await import('../ccdc/ccdc')
-const {default: maskingType} = await import('../masking/masking')
-const {SourceRuntimeProvider, withSourceRuntime} = await import('../../sourceRuntime/sourceRuntimeContext')
-const {disposeInstalledSessions, installStore, openStoredRecipe} = await import('~/app/home/body/process/recipeSession/recipeSession.test.fixtures')
-const {recipeSessionOf} = await import('../../recipeSession/recipeSession')
-const {recipeStorage} = await import('../../recipeSession/recipeStorage.test.fixtures')
-
-addRecipeType(changeAlertsType())
-addRecipeType(ccdcType())
-addRecipeType(maskingType())
+        removeFromMap() {}
+    }
+})
+registerPanelRecipeTypes(() => [changeAlertsType(), ccdcType(), maskingType()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -97,15 +86,11 @@ beforeEach(() => {
 })
 
 let root
-let unmountLayer
-
-afterEach(disposeInstalledSessions)
 
 afterEach(async () => {
-    await act(async () => unmountLayer?.())
-    unmountLayer = null
     await act(async () => root?.unmount())
     root = null
+    disposeInstalledSessions()
 })
 
 // Run before the teardown above cancels them.
@@ -182,33 +167,47 @@ describe('a Change Alerts collection mosaic whose CCDC the session does not hold
         expect(fake.constructed.map(({visParams}) => visParams)).toEqual([RGB, restyled])
     })
 
-    it('draws the changed record, never what it drew before, once its record changes', async () => {
-        const shown = await show({layerConfig: view('monitoring', 'median')})
+    it('rebuilds the preview with the edited cloud threshold', async () => {
+        const shown = await show({
+            layerConfig: view('monitoring', 'median'),
+            model: {sources: {...changeAlerts().model.sources, cloudPercentageThreshold: 80}}
+        })
         await shown.answer(CCDC)
         const before = shown.layer()
+        expect(before).not.toBeNull()
 
-        const edited = shown.edit(model => ({...model, sources: {...model.sources, cloudPercentageThreshold: 50}}))
+        shown.edit(model => ({...model, sources: {...model.sources, cloudPercentageThreshold: 50}}))
         await settled()
 
-        expect(shown.layer()).not.toBe(before)
-        expect(fake.constructed).toHaveLength(2)
-        expect(fake.constructed[1].previewRequest.recipe).toEqual(_.omit(edited, ['ui', 'layers']))
+        const after = shown.layer()
+        expect(after).not.toBeNull()
+        expect(after).not.toBe(before)
+        expect(fake.constructed.map(({previewRequest}) => previewRequest.recipe.model.sources.cloudPercentageThreshold))
+            .toEqual([80, 50])
         expect(shown.newReads()).toEqual([])
     })
 
     it('draws nothing once its reference is replaced by a CCDC not yet read, until that is read', async () => {
         const shown = await show({layerConfig: view('monitoring', 'median')})
         await shown.answer(CCDC)
-        shown.layer()
+        const before = shown.layer()
+        expect(before).not.toBeNull()
 
-        const edited = shown.edit(model => ({...model, reference: {type: 'RECIPE_REF', id: OTHER_CCDC.id}}))
+        const reference = {type: 'RECIPE_REF', id: OTHER_CCDC.id}
+        shown.edit(model => ({...model, reference}))
         await settled()
 
         expect(shown.layer()).toBe(null)
+        expect(fake.constructed).toHaveLength(1)
         expect(shown.newReads()).toContain(OTHER_CCDC.id)
+
         await shown.answer(OTHER_CCDC)
-        expect(shown.layer()).not.toBe(null)
-        expect(fake.constructed.at(-1).previewRequest.recipe).toEqual(_.omit(edited, ['ui', 'layers']))
+
+        const after = shown.layer()
+        expect(after).not.toBeNull()
+        expect(after).not.toBe(before)
+        expect(fake.constructed.map(({previewRequest}) => previewRequest.recipe.model.reference))
+            .toEqual([{type: 'RECIPE_REF', id: CCDC.id}, reference])
     })
 
     it('is withheld when its CCDC cannot be read', async () => {
@@ -439,32 +438,41 @@ const changeAlerts = (model = {}) => ({
 // Which records storage was asked for: the CCDC alone, however many of the runtime's parts read it.
 const readIds = () => _.uniq(fake.storage.reads())
 
-const RuntimeProbe = withSourceRuntime()(({sourceRuntime, onRuntime}) => {
-    onRuntime(sourceRuntime)
+const RuntimeProbe = ({onRuntime}) => {
+    onRuntime(useSourceRuntime())
     return null
-})
+}
 
-// The layer over a real store and the source runtime its provider builds, given the props its selector computes from
-// them, recomputed as the store or its config changes, as React Redux would. The source component a map renders beside
-// the layer claims the recipe it shows while mounted (recipeImageLayerSource.jsx, through recipeAccess.jsx): that claim
-// alone keeps a recipe that is not open in the session. Unmounting releases the layer, then the claim; the store's
-// session is disposed as the test ends. `shown` replaces the alerts as the recipe the layer shows, `others` the records
-// the session holds besides it, none open. Storage holds them all; a read nothing has answered is named beside a test
-// that failed.
+// What the layer hands the renderer of its recipe type.
+const handed = {layer: null}
+const Renderer = ({layer}) => {
+    handed.layer = layer
+    return null
+}
+const resolveSource = createImageLayerSourceResolver(() => Renderer)
+
+// The layer as the map mounts it (map.jsx), over a real store and the source runtime its provider builds: the layer
+// source resolved for the area, and the source component rendered beside the layer, which claims the recipe it shows
+// while mounted (recipeImageLayerSource.jsx): that claim alone keeps a recipe that is not open in the session. The layer
+// config is the area's, changed as the map changes it. `shown` replaces the alerts as the recipe the layer shows,
+// `others` the records the session holds besides it, none open. Storage holds them all; a read nothing has answered is
+// named beside a test that failed.
 const show = async ({layerConfig, inAnotherRecipe = false, model, shown, others = []}) => {
     const recipe = shown || changeAlerts(model)
     ;[recipe, ...others].forEach(record => fake.storage.store(record))
     const held = inAnotherRecipe ? [recipe, ...others] : others
+    const host = {id: 'host-1', type: 'MOSAIC', model: {}, ui: {initialized: true}}
+    const hostId = inAnotherRecipe ? host.id : recipe.id
     const store = createStore((state = {
         dimensions: {width: 1024, height: 768},
         user: {currentUser: {googleTokens: {accessToken: 'token'}}},
         process: {
-            loadedRecipes: Object.fromEntries(held.map(record => [record.id, record])),
+            loadedRecipes: Object.fromEntries([...held, ...(inAnotherRecipe ? [host] : [])].map(record => [record.id, record])),
             recipes: LISTING,
             recipeListing: {checkedAt: Date.now()},
             saveStates: {},
-            projects: [],
-            tabs: inAnotherRecipe ? [{id: 'host-1'}] : []
+            folders: [],
+            tabs: inAnotherRecipe ? [{id: host.id}] : []
         }
     }, action) => action.reduce ? action.reduce(state) : state)
     installStore(store)
@@ -472,47 +480,42 @@ const show = async ({layerConfig, inAnotherRecipe = false, model, shown, others 
     if (!inAnotherRecipe) {
         openStoredRecipe(store, fake.storage, recipe.id)
     }
-    let sourceRuntime
-    root = createRoot(document.createElement('div'))
+    const source = {id: inAnotherRecipe ? 'layer-source-1' : 'this-recipe', type: 'Recipe', sourceConfig: {recipeId: recipe.id}}
+    let sourceRuntime, setConfig
+    const Area = () => {
+        const [config, update] = useState(layerConfig)
+        setConfig = update
+        const current = useSelector(state => state.process.loadedRecipes[hostId])
+        const {sourceComponent, layerComponent} = resolveSource({recipe: current, source, layerConfig: config, map: {}})
+        return (
+            <MapAreaContext mapArea={{
+                area: 'center',
+                updateLayerConfig: () => {},
+                includeAreaFeatureLayerSource: () => {},
+                excludeAreaFeatureLayerSource: () => {}
+            }}>
+                {sourceComponent}
+                {layerComponent}
+            </MapAreaContext>
+        )
+    }
+    const container = document.createElement('div')
+    root = createRoot(container)
+    handed.layer = null
     await act(async () => root.render(
         <Provider store={store}>
-            <SourceRuntimeProvider>
-                <RuntimeProbe onRuntime={runtime => sourceRuntime = runtime}/>
-            </SourceRuntimeProvider>
+            <ActivationContext id='root'>
+                <SourceRuntimeProvider>
+                    <RuntimeProbe onRuntime={runtime => sourceRuntime = runtime}/>
+                    <Recipe id={hostId}>
+                        <TabContext id={hostId} busyIn$={new Subject()}>
+                            <Area/>
+                        </TabContext>
+                    </Recipe>
+                </SourceRuntimeProvider>
+            </ActivationContext>
         </Provider>
     ))
-    const source = inAnotherRecipe
-        ? {id: 'layer-source-1', sourceConfig: {recipeId: recipe.id}}
-        : {id: 'this-recipe', sourceConfig: {recipeId: recipe.id}}
-    const ownProps = config => ({
-        source,
-        layerConfig: config,
-        sourceRuntime,
-        currentRecipe: inAnotherRecipe ? {id: 'host-1', type: 'MOSAIC', model: {}, ui: {initialized: true}} : recipe,
-        map: {},
-        mapArea: {updateLayerConfig: () => {}},
-        tab: {busy: {set: () => {}}},
-        boundsChanged$: null,
-        dragging$: null,
-        cursor$: null
-    })
-    const sourceClaim = recipeSessionOf(store).claimant()
-    sourceClaim.use(recipe.id)
-    const propsFor = config => ({...ownProps(config), ...layerSelector(store.getState(), ownProps(config))})
-    const instance = new RecipeImageLayer(propsFor(layerConfig))
-    const rerender = () => {
-        const previous = instance.props
-        instance.props = propsFor(instance.props.layerConfig)
-        instance.componentDidUpdate(previous)
-    }
-    instance.forceUpdate = rerender
-    const unsubscribe = store.subscribe(rerender)
-    instance.componentDidMount()
-    unmountLayer = () => {
-        unsubscribe()
-        instance.componentWillUnmount()
-        sourceClaim.release()
-    }
     await settled()
     // Every read of the record still waiting is answered alike.
     const settle = async answer => {
@@ -521,7 +524,7 @@ const show = async ({layerConfig, inAnotherRecipe = false, model, shown, others 
     }
     let answeredReads = 0
     return {
-        layer: () => instance.maybeCreateLayer(),
+        layer: () => handed.layer,
         recipe: () => store.getState().process.loadedRecipes[recipe.id],
         answer: async record => {
             await settle(() => fake.storage.answer(record.id, record))
@@ -535,19 +538,18 @@ const show = async ({layerConfig, inAnotherRecipe = false, model, shown, others 
         },
         fail: id => settle(() => fake.storage.fail(id)),
         setLayerConfig: async config => {
-            const previous = instance.props
-            instance.props = propsFor(config)
-            instance.componentDidUpdate(previous)
+            await act(async () => setConfig(config))
             await settled()
         },
         // An edit of the recipe's model - or another's the session holds - as the store applies one.
         edit: (change, id = recipe.id) => {
-            store.dispatch({
-                type: 'EDIT_MODEL',
-                reduce: state => _.set(_.cloneDeep(state), ['process', 'loadedRecipes', id, 'model'],
-                    change(state.process.loadedRecipes[id].model))
+            act(() => {
+                store.dispatch({
+                    type: 'EDIT_MODEL',
+                    reduce: state => _.set(_.cloneDeep(state), ['process', 'loadedRecipes', id, 'model'],
+                        change(state.process.loadedRecipes[id].model))
+                })
             })
-            return store.getState().process.loadedRecipes[id]
         }
     }
 }

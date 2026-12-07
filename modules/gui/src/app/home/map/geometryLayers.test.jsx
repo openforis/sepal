@@ -1,26 +1,34 @@
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Subject} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest'
 
-// The gee api is the boundary a replacement map-id request would cross. Faking it keeps the observable
-// cold and lets a test see exactly which render arguments were sent.
-const {geeCalls} = vi.hoisted(() => ({geeCalls: []}))
-vi.mock('~/apiRegistry', () => ({
-    default: {
-        gee: {
-            aoiGeometry$: args => (geeCalls.push(args), {args}),
-            recipeGeometry$: args => (geeCalls.push(args), {args})
-        }
-    }
-}))
-
+import {stubPanelApi} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {TabContext} from '~/widget/tabs/tabContext'
 
 import {AoiGeometryLayer} from './aoiGeometryLayer'
 import {RecipeGeometryLayer} from './recipeGeometryLayer'
 
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
+// The gee api is the boundary a replacement map-id request would cross. Faking it keeps the observable
+// cold and lets a test see exactly which render arguments were sent.
+const geeCalls = []
+stubPanelApi(() => ({
+    gee: {
+        aoiGeometry$: args => (geeCalls.push(args), {args}),
+        recipeGeometry$: args => (geeCalls.push(args), {args})
+    }
+}))
+
+let actEnvironment
+
+beforeAll(() => {
+    actEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true
+})
+
+afterAll(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = actEnvironment
+})
 
 const aoi = {type: 'ASSET', id: 'some/asset'}
 const recipe = {ui: {initialized: true}, model: {aoi}}

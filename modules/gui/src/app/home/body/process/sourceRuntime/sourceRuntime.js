@@ -116,6 +116,9 @@ export const createSourceRuntime = ({
     environment$,
     session = () => NO_SESSION,
     sessionChanges$ = NEVER,
+    planOutput = outputLoading,
+    sourceObservationOf = recipe => getRecipeType(recipe.type)?.sourceObservation,
+    sourceRequirementsOf = recipe => getRecipeType(recipe.type)?.sourceRequirements || [],
     createObserver = createRecipeImageOutputObserver,
     observeBands$ = observeImageBands$,
     observationRetention = DEFAULT_OBSERVATION_RETENTION,
@@ -415,9 +418,9 @@ export const createSourceRuntime = ({
         claimRecords: recipeCacheClaimant,
         claimAssets: ids => assets.claim(ids),
         write: writeRecipe,
-        observationOf: recipe => getRecipeType(recipe.type)?.sourceObservation || null,
+        observationOf: sourceObservationOf,
         // Only requirements over a selected source need its evidence.
-        requirementsOf: recipe => (getRecipeType(recipe.type)?.sourceRequirements || []).filter(({role}) => role),
+        requirementsOf: recipe => sourceRequirementsOf(recipe).filter(({role}) => role),
         ...(clock && {clock})
     })
     // What a calculation or evidence read says it read: a revision storage held is listing evidence (recipeListing.js),
@@ -462,7 +465,7 @@ export const createSourceRuntime = ({
     const outputs = new OutputRegistry({
         session,
         sessionChanges$,
-        acquisitionOf: question => question.operation ? operationLoading(question) : outputLoading(question),
+        acquisitionOf: question => question.operation ? operationLoading(question) : planOutput(question),
         operationOf: ({kind, recipe, key, reads}) => ({
             [DESCRIBE]: () => resolveImageOutput$({recipe, reads}).pipe(
                 tap(terminal => reportAssetFailure(_.uniq(failuresOf(terminal).flatMap(error => assetsFailedBy(error, terminal.assets)))))

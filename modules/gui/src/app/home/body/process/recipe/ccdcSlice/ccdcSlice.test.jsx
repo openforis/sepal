@@ -7,35 +7,41 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
-import {addRecipeType} from '~/app/home/body/process/recipeTypeRegistry'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as mapModule from '~/app/home/map/map'
 import {select} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
+import * as aoiModule from '../map/aoi'
+import * as layerSourceModule from '../map/recipeImageLayerSource'
 import createSliceType from './ccdcSlice'
+import * as toolbarModule from './panels/ccdcSliceToolbar'
 import {outputBandsOf} from './sliceEvidence'
 
-const assetMetadata$ = vi.hoisted(() => vi.fn())
+const assetMetadata$ = vi.fn()
 // The token Earth Engine reports for every asset: the update time the asset store lists for it.
-const versions = vi.hoisted(() => ({current: '1'}))
-vi.mock('~/apiRegistry', async () => {
-    const {of} = await import('rxjs')
-    return {default: {gee: {
-        assetMetadata$,
+const versions = {current: '1'}
+
+stubPanelApi(() => ({
+    gee: {
+        assetMetadata$: (...args) => assetMetadata$(...args),
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: versions.current}))})
-    }}}
-})
-vi.mock('~/app/home/map/map', () => ({Map: ({children}) => children}))
-vi.mock('../map/aoi', () => ({Aoi: () => null}))
-vi.mock('../map/recipeImageLayerSource', () => ({initializeLayers: () => {}}))
-vi.mock('./panels/ccdcSliceToolbar', () => ({CcdcSliceToolbar: () => null}))
-vi.mock('~/translate', () => ({msg: key => key}))
+    }
+}))
+stubMessages(key => key)
+// The map and what it carries are not under test: the slice's own mount of its evidence sync is.
+stubPanelFunctions(mapModule, {Map: ({children}) => children})
+stubPanelFunctions(aoiModule, {Aoi: () => null})
+stubPanelFunctions(layerSourceModule, {initializeLayers: () => {}})
+stubPanelFunctions(toolbarModule, {CcdcSliceToolbar: () => null})
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 let root
 const sliceType = createSliceType()
-addRecipeType(sliceType)
+registerPanelRecipeTypes(() => [sliceType])
 
 beforeEach(() => {
     assetMetadata$.mockReset()

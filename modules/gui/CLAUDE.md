@@ -7,7 +7,8 @@ React 19 single-page application (the SEPAL frontend).
 ```bash
 npm start       # Vite dev server
 npm run build   # Production build (Vite)
-npm test        # Vitest
+npm test        # Vitest: every file runs on shared workers
+npm test -- --isolate  # Run each file in isolation when diagnosing order failures
 npm run lint    # ESLint (src/)
 ```
 
@@ -17,8 +18,11 @@ container:
 ```bash
 sepal npm-test gui -- --run <test-path>     # Development and review: targeted tests
 sepal npm-test gui -- --run                 # Final readiness check before commit only
+sepal npm-test gui -- --isolate --run <test-path>  # Diagnose a failure with file isolation
 sepal eslint gui                           # Run GUI ESLint
 ```
+
+Test files share a module cache. Restore any stores, subscriptions, timers and stubs the suite installs.
 
 ## Key Architecture
 

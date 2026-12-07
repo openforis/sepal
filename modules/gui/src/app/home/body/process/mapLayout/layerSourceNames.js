@@ -2,8 +2,6 @@ import {recipeActionBuilder, recipePath} from '~/app/home/body/process/recipe'
 import {dotSafe} from '~/stateUtils'
 import {select} from '~/store'
 
-import {getImageLayerSource} from '../imageLayerSourceRegistry'
-
 // Names the user gave the image layer sources the layout does not own - derived from the recipe's inputs, or kept from
 // them - whose asset or recipe stays fixed. They are kept with the layout apart from its sources, keyed by source id, so
 // naming a derived source saves no entry for it, and the name follows the source through assignment, input changes and
@@ -16,8 +14,8 @@ export const layerSourceName = (recipe, sourceId) =>
     sourceId ? recipe?.layers?.imageLayerSourceNames?.[sourceId] : undefined
 
 // What a source is called wherever it is listed or shown: the name it was given, else what its type calls it.
-export const layerSourceDescription = ({recipe, source}) =>
-    layerSourceName(recipe, source?.id) || getImageLayerSource({recipe, source}).description
+export const layerSourceDescription = ({recipe, source, resolveSource}) =>
+    source ? layerSourceName(recipe, source.id) || resolveSource({recipe, source}).description : undefined
 
 export const renameLayerSource = ({recipeId, sourceId, name}) =>
     withLayerSourceName({action: recipeActionBuilder(recipeId)('RENAME_IMAGE_LAYER_SOURCE', {sourceId}), recipeId, sourceId, name})

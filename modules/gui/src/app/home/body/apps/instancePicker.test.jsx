@@ -1,221 +1,202 @@
-// What the instance picker offers, with and without an app to place. The combo and panel reach the store
-// and the DOM in ways a unit test cannot serve, so they are passthroughs that show their sections and
-// value; the HOCs are replaced by the props they would inject.
+// What the instance picker offers, with and without an app to place, over the real panel, combo, store and
+// instance rules. Only the user service answers from here.
 
-import {act, useState} from 'react'
+import {act} from 'react'
 import {createRoot} from 'react-dom/client'
+import {Provider} from 'react-redux'
+import {legacy_createStore as createStore} from 'redux'
 import {of} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-vi.mock('~/connect', () => ({connect: () => component => component}))
-vi.mock('~/subscription', () => ({withSubscriptions: () => component => component}))
-vi.mock('~/apps', () => ({appList: () => []}))
-vi.mock('~/apiRegistry', () => ({default: {user: {loadCurrentUserReport$: vi.fn()}}}))
-vi.mock('~/widget/combo', () => ({
-    Combo: ({options, value, warningMessage, onChange}) =>
-        <div className='combo' data-value={value}>
-            {warningMessage ? <p className='warning'>{warningMessage}</p> : null}
-            {options.map(({label, options}) =>
-                <section key={label} data-label={label}>
-                    {options.map(option =>
-                        <div key={option.value} className='option' data-dimmed={!!option.dimmed} onClick={() => onChange(option)}>{option.value}</div>
-                    )}
-                </section>
-            )}
-        </div>
-}))
-vi.mock('~/widget/panel/panel', () => {
-    const Panel = ({children}) => <div>{children}</div>
-    Panel.Header = ({title}) => <h1>{title}</h1>
-    Panel.Content = ({children}) => <div>{children}</div>
-    const Buttons = ({children}) => <div>{children}</div>
-    Buttons.Main = ({children}) => <div>{children}</div>
-    Buttons.Extra = ({children}) => <div>{children}</div>
-    Buttons.Confirm = ({onClick, disabled}) => <button className='confirm' disabled={disabled} onClick={onClick}/>
-    Buttons.Cancel = ({onClick}) => <button className='cancel' onClick={onClick}/>
-    Panel.Buttons = Buttons
-    return {Panel}
-})
-
-import api from '~/apiRegistry'
-import {setLanguage, TranslationProvider} from '~/translate'
+import {actionBuilder} from '~/action-builder'
+import {stubPanelApi} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
+import {useEnglishCatalog} from '~/scopedCatalog.test.fixtures'
+import {initStore} from '~/store'
+import lookStyles from '~/style/look.module.css'
+import {EventShield} from '~/widget/eventShield'
+import {hoveredTooltipLines} from '~/widget/form/feedbackTooltip.test.fixtures'
+import {PortalContainer} from '~/widget/portal'
 
 import {InstancePicker} from './instancePicker'
 
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
+useEnglishCatalog()
 
-setLanguage('en')
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const T3 = {id: 'T3aSmall', name: 't3a.small', tag: 't1', cpuCount: 1, ramGiB: 2, hourlyCost: 0.0204, gpuCount: 0}
 const M6 = {id: 'M6aXlarge', name: 'm6a.xlarge', tag: 'm4', cpuCount: 4, ramGiB: 16, hourlyCost: 0.1926, gpuCount: 0}
 
-const report = {
-    sessions: [{id: 's1', name: 'humble-robin', instanceType: M6, apps: []}],
-    instanceTypes: [M6, T3]
-}
+let report
+
+stubPanelApi(() => ({
+    user: {loadCurrentUserReport$: () => of(report)}
+}))
+
+const LANGUAGE_KEY = 'sepal:language'
+
+let root, container, restoreStore, storedLanguage
+
+beforeEach(() => {
+    storedLanguage = localStorage.getItem(LANGUAGE_KEY)
+    localStorage.setItem(LANGUAGE_KEY, 'en')
+    report = {sessions: [], instanceTypes: [M6, T3]}
+    vi.useFakeTimers()
+})
+
+afterEach(() => {
+    act(() => root.unmount())
+    container.remove()
+    restoreStore()
+    vi.useRealTimers()
+    storedLanguage === null ? localStorage.removeItem(LANGUAGE_KEY) : localStorage.setItem(LANGUAGE_KEY, storedLanguage)
+})
 
 describe('the instance picker', () => {
-    let mounted
-
-    const render = ({app, sessions, onConfirm = vi.fn()} = {}) => {
-        const subscriptions = []
-        const container = document.createElement('div')
-        document.body.appendChild(container)
-        const root = createRoot(container)
-        const store = {}
-        act(() => root.render(
-            <TranslationProvider>
-                <StoreSessions initial={sessions} store={store}>
-                    {sessions =>
-                        <InstancePicker
-                            app={app}
-                            sessions={sessions}
-                            onConfirm={onConfirm}
-                            onCancel={vi.fn()}
-                            addSubscription={subscription => subscriptions.push(subscription)}/>
-                    }
-                </StoreSessions>
-            </TranslationProvider>
-        ))
-        mounted.push(() => {
-            act(() => root.unmount())
-            subscriptions.forEach(subscription => subscription.unsubscribe())
-            container.remove()
-        })
-        return {container, updateSessions: sessions => act(() => store.update(sessions))}
-    }
-
-    beforeEach(() => {
-        mounted = []
-        vi.mocked(api.user.loadCurrentUserReport$).mockReturnValue(of(report))
-    })
-    afterEach(() => mounted.forEach(unmount => unmount()))
+    const s1 = {id: 's1', name: 'humble-robin', instanceType: M6, apps: []}
+    const s2 = {id: 's2', name: 'brave-otter', instanceType: T3, apps: []}
+    const jupyter = {path: '/sandbox/jupyter', label: 'Jupyter', endpoint: 'jupyter'}
 
     describe('without an app', () => {
         it('offers only new instance types, preselecting the cheapest', () => {
-            const {container} = render()
+            report = {sessions: [s1], instanceTypes: [M6, T3]}
+            render({sessions: [s1]})
 
-            expect(container.querySelector('h1').textContent).toBe('Start new instance')
-            expect(sectionLabels(container)).toEqual(['New instance without SSD'])
-            expect(options(container)).toEqual(['type:M6aXlarge', 'type:T3aSmall'])
-            expect(container.querySelector('.combo').dataset.value).toBe('type:T3aSmall')
+            expect(container.textContent).toContain('Start new instance')
+            expect(selectedInstance()).toBe('t1')
+            expect(offered()).toEqual(['New instance without SSD', 'm44 CPU · 16 GB · $0.19/h', 't11 CPU · 2 GB · $0.02/h'])
         })
 
         it('confirms the picked instance type', () => {
             const onConfirm = vi.fn()
-            const {container} = render({onConfirm})
+            render({onConfirm})
 
-            act(() => container.querySelector('.confirm').click())
+            act(() => confirmButton().click())
 
-            expect(onConfirm).toHaveBeenCalledWith({instanceType: 'T3aSmall'})
+            expect(onConfirm).toHaveBeenCalledWith({instanceType: T3.id})
         })
     })
 
     describe('for an app', () => {
-        const app = {path: '/sandbox/jupyter', label: 'Jupyter', endpoint: 'jupyter'}
-
         it('also offers the running instances, preselecting the first suitable one', () => {
-            const {container} = render({app})
+            report = {sessions: [s1], instanceTypes: [M6, T3]}
+            render({app: jupyter, sessions: [s1]})
 
-            expect(container.querySelector('h1').textContent).toBe('Start Jupyter')
-            expect(sectionLabels(container)).toEqual(['Running instances', 'New instance without SSD'])
-            expect(container.querySelector('.combo').dataset.value).toBe('session:s1')
+            expect(container.textContent).toContain('Start Jupyter')
+            expect(selectedInstance()).toBe('humble-robin - m4')
+            expect(offered()).toEqual([
+                'Running instances', 'humble-robinm4',
+                'New instance without SSD', 'm44 CPU · 16 GB · $0.19/h', 't11 CPU · 2 GB · $0.02/h'
+            ])
         })
-
-        it('dims nothing when the app has no requirements', () => {
-            const {container} = render({app})
-
-            expect(dimmed(container)).toEqual([])
-            expect(container.querySelector('.warning')).toBeNull()
-        })
-    })
-
-    describe('while open', () => {
-        const app = {path: '/sandbox/jupyter', label: 'Jupyter', endpoint: 'jupyter'}
-        const s1 = report.sessions[0]
-        const s2 = {id: 's2', name: 'brave-otter', instanceType: T3, apps: []}
 
         it('offers an instance started meanwhile', () => {
-            const {container, updateSessions} = render({app, sessions: []})
+            render({app: jupyter, sessions: []})
 
-            updateSessions([s2])
+            setSessions([s2])
 
-            expect(options(container)).toEqual(['session:s2', 'type:M6aXlarge', 'type:T3aSmall'])
+            expect(offered().slice(0, 2)).toEqual(['Running instances', 'brave-ottert1'])
         })
 
         it('falls back to the default when the picked instance stops', () => {
             const onConfirm = vi.fn()
-            const {container, updateSessions} = render({app, sessions: [s1, s2], onConfirm})
-            act(() => option(container, 'session:s2').click())
+            render({app: jupyter, sessions: [s1, s2], onConfirm})
+            pickOption('brave-ottert1')
 
-            updateSessions([s1])
-            act(() => container.querySelector('.confirm').click())
+            setSessions([s1])
+            act(() => confirmButton().click())
 
-            expect(options(container)).toEqual(['session:s1', 'type:M6aXlarge', 'type:T3aSmall'])
             expect(onConfirm).toHaveBeenCalledWith({sessionId: s1.id})
         })
     })
 
     describe('for an app with requirements', () => {
-        const app = {path: '/sandbox/jupyter/voila/big', label: 'Big', endpoint: 'jupyter', requirements: {minRamGiB: 16, minCpuCount: 4}}
+        const big = {...jupyter, label: 'Big', requirements: {minRamGiB: 16, minCpuCount: 4}}
 
         beforeEach(() => {
-            vi.mocked(api.user.loadCurrentUserReport$).mockReturnValue(of({
-                sessions: [{id: 's1', instanceType: T3, apps: []}],
-                instanceTypes: [M6, T3]
-            }))
+            report = {sessions: [s2], instanceTypes: [M6, T3]}
         })
 
-        it('lists every instance, dimming the ones below the requirements', () => {
-            const {container} = render({app})
+        it('dims the instances below the requirements and preselects one that meets them, without a warning', () => {
+            render({app: big, sessions: [s2]})
 
-            expect(options(container)).toEqual(['session:s1', 'type:M6aXlarge', 'type:T3aSmall'])
-            expect(dimmed(container)).toEqual(['session:s1', 'type:T3aSmall'])
-        })
-
-        it('preselects an instance that meets the requirements, without a warning', () => {
-            const {container} = render({app})
-
-            expect(container.querySelector('.combo').dataset.value).toBe('type:M6aXlarge')
-            expect(container.querySelector('.warning')).toBeNull()
+            expect(selectedInstance()).toBe('m4')
+            expect(dimmedOptions()).toEqual(['brave-ottert1', 't11 CPU · 2 GB · $0.02/h'])
+            expect(warning()).toEqual([])
         })
 
         it('lets the user confirm an instance below the requirements, with a warning', () => {
             const onConfirm = vi.fn()
-            const {container} = render({app, onConfirm})
+            render({app: big, sessions: [s2], onConfirm})
 
-            act(() => option(container, 'session:s1').click())
-            act(() => container.querySelector('.confirm').click())
+            pickOption('brave-ottert1')
+            act(() => confirmButton().click())
 
-            expect(container.querySelector('.warning').textContent).toBe('This app recommends an instance with at least 4 CPU · 16 GB.')
-            expect(onConfirm).toHaveBeenCalledWith({sessionId: 's1'})
+            expect(warning()).toEqual(['This app recommends an instance with at least 4 CPU · 16 GB.'])
+            expect(onConfirm).toHaveBeenCalledWith({sessionId: s2.id})
         })
 
         it('preselects as if there were no requirements, with a warning, when no instance meets them', () => {
-            const {container} = render({app: {...app, requirements: {minRamGiB: 4096}}})
+            render({app: {...big, requirements: {minRamGiB: 4096}}, sessions: [s2]})
 
-            expect(container.querySelector('.combo').dataset.value).toBe('session:s1')
-            expect(container.querySelector('.warning').textContent).toBe('This app recommends an instance with at least 4096 GB.')
+            expect(selectedInstance()).toBe('brave-otter - t1')
+            expect(warning()).toEqual(['This app recommends an instance with at least 4096 GB.'])
         })
     })
 })
 
-// Stands in for the store's user.currentUserReport.sessions, which connect would map to the prop.
-// TranslationProvider never re-renders its children, so the update has to start below it.
-const StoreSessions = ({initial, store, children}) => {
-    const [sessions, setSessions] = useState(initial)
-    store.update = setSessions
-    return children(sessions)
+const render = ({app, sessions = [], onConfirm = vi.fn()}) => {
+    const store = createStore((state = {dimensions: {width: 1280, height: 800}, user: {currentUserReport: {sessions}}}, action) =>
+        action.reduce ? action.reduce(state) : state
+    )
+    restoreStore = initStore(store)
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    act(() => root.render(
+        <Provider store={store}>
+            <EventShield>
+                <PortalContainer/>
+                <InstancePicker app={app} onConfirm={onConfirm} onCancel={vi.fn()}/>
+            </EventShield>
+        </Provider>
+    ))
 }
 
-const sectionLabels = container =>
-    [...container.querySelectorAll('section')].map(({dataset}) => dataset.label)
+const setSessions = sessions => act(() => actionBuilder('SET_SESSIONS')
+    .set('user.currentUserReport.sessions', sessions)
+    .dispatch())
 
-const options = container =>
-    [...container.querySelectorAll('.option')].map(({textContent}) => textContent)
+const warning = () => {
+    const icon = container.querySelector('[data-feedback="warning"]')
+    return icon ? hoveredTooltipLines(icon) : []
+}
 
-const option = (container, value) =>
-    [...container.querySelectorAll('.option')].find(({textContent}) => textContent === value)
+const selectedInstance = () => container.querySelector('input').placeholder
 
-const dimmed = container =>
-    [...container.querySelectorAll('.option[data-dimmed="true"]')].map(({textContent}) => textContent)
+const openOptions = () => {
+    if (!document.querySelector('[data-hook=option]')) {
+        act(() => container.querySelector('[class*=inputContainer]').dispatchEvent(new MouseEvent('click', {bubbles: true})))
+    }
+}
+
+// Section headings and option rows, in order.
+const offered = () => {
+    openOptions()
+    return [...document.querySelectorAll('#defaultPortalContainer ul > li')].map(({textContent}) => textContent)
+}
+
+const optionRows = () => {
+    openOptions()
+    return [...document.querySelectorAll('#defaultPortalContainer [data-hook=option]')]
+}
+
+const dimmedOptions = () =>
+    optionRows().filter(row => row.classList.contains(lookStyles.dimmed)).map(({textContent}) => textContent)
+
+const pickOption = text => {
+    const option = optionRows().find(({textContent}) => textContent === text)
+    act(() => option.dispatchEvent(new MouseEvent('click', {bubbles: true})))
+}
+
+const confirmButton = () =>
+    [...document.querySelectorAll('button')].find(({textContent}) => textContent === 'Confirm')

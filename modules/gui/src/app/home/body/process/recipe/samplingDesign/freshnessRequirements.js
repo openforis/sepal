@@ -180,6 +180,9 @@ export const samplingDesignRequirements = [
     }
 ]
 
+// Sampling Design's requirements, as its type registers them, for the gate that reads them without the catalog.
+const SAMPLING_DESIGN = {sourceRequirements: samplingDesignRequirements}
+
 // How a panel's edited areas or automatic proportions stand, `model` the design as the edit would leave it and `read`
 // the source runtime's current evidence of what it configures, {[dependency]: {status, evidence}} for each dependency
 // the edit asks (`dependencyEvidence`, calculationEvidence.js): {state, acquisition, applicable}.
@@ -234,8 +237,10 @@ export const awaitedResultFeedback = (section, result) => {
 }
 
 // What holds a design's Retrieve on its areas and automatic proportions at `now`, or null. The same reads the toolbar's
-// Retrieve button is disabled by (operationAvailability.js), for saying why and for checking again on submit.
-export const samplesGate = (recipe, now = Date.now()) => requestGateOf(readLocalRequirements(recipe, now), SAMPLES)
+// Retrieve button is disabled by (operationAvailability.js), for saying why and for checking again on submit. A design
+// is read by its own requirements, the ones its type registers (samplingDesign.jsx).
+export const samplesGate = (recipe, now = Date.now()) =>
+    requestGateOf(readLocalRequirements(recipe, now, () => SAMPLING_DESIGN), SAMPLES)
 
 export const samplesGateMessage = gate => gate.read?.acquisition === CHECKED
     ? gate.read.declaration.requirement.describe(gate.read.verdict.diagnostic).message

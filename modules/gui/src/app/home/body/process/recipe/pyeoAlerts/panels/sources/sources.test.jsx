@@ -5,10 +5,15 @@ import {legacy_createStore as createStore} from 'redux'
 import {of, Subject, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import * as formatter from '~/translate'
 import {EventShield} from '~/widget/eventShield'
+import * as assetView from '~/widget/form/assetCombo'
+import {Notifications} from '~/widget/notifications'
 import {PortalContainer, PortalContext} from '~/widget/portal'
+import * as tooltipView from '~/widget/tooltip'
 import widgetStyles from '~/widget/widget.module.css'
 
 // Selecting another classification proposes the settings it was trained with. Until the read for THAT
@@ -16,37 +21,29 @@ import widgetStyles from '~/widget/widget.module.css'
 // classification and the settings derived from it become the recipe in one step.
 //
 // The panel, its form and the real Apply path are rendered over a real store, and what is asserted is what
-// the store publishes. Acquisition and panel activation are the substitutes.
+// the store publishes. Acquisition is supplied by the test.
 
 const assetMetadata$ = vi.fn()
 const loadRecipe$ = vi.fn()
-vi.mock('~/apiRegistry', () => ({default: {
+stubPanelApi(() => ({
     gee: {assetMetadata$: (...args) => assetMetadata$(...args)},
     recipe: {load$: (...args) => loadRecipe$(...args)}
-}}))
-vi.mock('~/translate', () => ({msg: (key, args) => [key, ...(args ? Object.values(args) : [])].join(' ')}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/widget/form/assetCombo', () => ({FormAssetCombo: () => null}))
+}))
+stubPanelFunctions(formatter, {msg: (key, args) => [key, ...(args ? Object.values(args) : [])].join(' ')})
+stubPanelFunctions(Notifications, {error: () => {}})
+stubPanelFunctions(assetView, {FormAssetCombo: () => null})
 // What a field has to say is shown in its label's tooltip, which the real one renders into a portal on
 // hover. Here it renders beside its trigger, and only when there is something to say, so the panel's own
 // messages are observable without driving hover timers.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltipView, {
     Tooltip: ({msg, children}) => msg ? <><span data-message>{msg}</span>{children}</> : children
-}))
+})
 // The registry as production wires it: the window a mosaic covers is the mosaic's own answer.
-vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({
-    getRecipeType: type => ({
-        MOSAIC: {id: 'MOSAIC', getDateRange: ({model: {dates}}) => [dates.seasonStart, dates.seasonEnd]},
-        CLASSIFICATION: {id: 'CLASSIFICATION'},
-        PYEO_ALERTS: {id: 'PYEO_ALERTS'}
-    })[type]
-}))
-// The panel is open; how it gets opened is not what this exercises.
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: () => Component => props => (
-        <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-    )
-}))
+registerPanelRecipeTypes(() => [
+    {id: 'MOSAIC', getDateRange: ({model: {dates}}) => [dates.seasonStart, dates.seasonEnd]},
+    {id: 'CLASSIFICATION'},
+    {id: 'PYEO_ALERTS'}
+])
 
 const {Sources} = await import('./sources')
 const {defaultModel} = await import('../../pyeoAlertsRecipe')
@@ -541,17 +538,18 @@ beforeEach(() => {
     loadRecipe$.mockReset()
 })
 
+let stopObserving
 afterEach(disposeInstalledSessions)
+afterEach(() => stopObserving?.())
 
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
-    vi.restoreAllMocks()
 })
 
 // `recipe` replaces what the saved recipe is: its model and ui.
-const open = ({classificationRead, imageryRead, imagery: input, recipe}) => {
+const open = async ({classificationRead, imageryRead, imagery: input, recipe}) => {
     if (input) {
         imagery = input
     }
@@ -588,28 +586,29 @@ const open = ({classificationRead, imageryRead, imagery: input, recipe}) => {
                 {id: OTHER, name: OTHER, type: 'CLASSIFICATION'},
                 {id: THIRD, name: THIRD, type: 'CLASSIFICATION'}
             ],
-            projects: [],
+            folders: [],
             tabs: []
         }
     }
     store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)
     installStore(store)
     // Teardown removes cached recipes, which publishes states this recipe is no longer in.
-    store.subscribe(() => loadedRecipe() && published.push(recipeModel()))
+    stopObserving = store.subscribe(() => loadedRecipe() && published.push(recipeModel()))
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
-    return act(async () => root.render(
+    await act(async () => root.render(
         <Provider store={store}>
             <PortalContainer/>
             <PortalContainer id='test-portal'/>
             <PortalContext id='test-portal'>
                 <EventShield>
-                    <Recipe id={RECIPE}>
+                    <PanelRecipe id={RECIPE}>
                         <Sources/>
-                    </Recipe>
+                    </PanelRecipe>
                 </EventShield>
             </PortalContext>
         </Provider>
     ))
+    await openPanel(RECIPE, 'sources')
 }

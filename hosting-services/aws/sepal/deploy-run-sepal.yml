@@ -1,0 +1,30 @@
+# Recreates the main host's changed containers, but the gui's, alongside the apps and storage hosts.
+# deploy-prepare-sepal.yml has prepared the host: env file with the pinned images, images pulled, compose plugin
+# installed. deploy-run-gui.yml follows, once every host runs.
+- name: Run Sepal instance
+  hosts: all
+  user: ec2-user
+  become: yes
+  gather_facts: false
+
+  vars_files:
+    - deploy-modules.yml
+
+  tasks:
+    # Its checks alert on containers being recreated; deploy-run-gui.yml starts it again
+    - name: Stop monit
+      systemd:
+        name: monit
+        state: stopped
+        enabled: yes
+        masked: no
+
+    - name: Run modules
+      include_role:
+        name: run-module
+      vars:
+        module: "{{ entry.module }}"
+      loop: "{{ modules | rejectattr('module', 'equalto', 'gui') | list }}"
+      loop_control:
+        loop_var: entry
+        label: "{{ entry.module }}"

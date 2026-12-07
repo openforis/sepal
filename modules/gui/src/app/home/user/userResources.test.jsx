@@ -1,34 +1,31 @@
-// What the resources section shows. connect() is mocked away, so the report is passed in directly.
+// What the resources section shows, read from the current user's report in the store.
 
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {Provider} from 'react-redux'
+import {legacy_createStore as createStore} from 'redux'
+import {afterEach, describe, expect, it} from 'vitest'
 
-vi.mock('~/connect', () => ({connect: () => component => component}))
-vi.mock('~/store', () => ({select: () => null}))
-
-import {setLanguage, TranslationProvider} from '~/translate'
+import {initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 import {UserResources} from './userResources'
 
+stubMessages((key, values) => values?.percentage === undefined ? key : `${key}:${values.percentage}`)
+
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-setLanguage('en')
-
 describe('the user resources', () => {
-    let mounted
+    let mounted = []
 
-    beforeEach(() => {
-        mounted = []
-    })
-    afterEach(() => mounted.forEach(unmount => unmount()))
+    afterEach(() => mounted.splice(0).reverse().forEach(release => release()))
 
     it('shows what is used left of the bar of each resource, and the maximum right of it', () => {
         expect(cells(render(spending()))).toEqual([
-            'Used', 'Max',
-            'Instance spending', '12%', 'Using 12% of allocated quota', '$ 100/mo.',
-            'Storage spending', '50%', 'Using 50% of allocated quota', '$ 2.00/mo.',
-            'Storage space', '25%', 'Using 25% of allocated quota', '20.0 GB'
+            'user.report.resources.used', 'user.report.resources.max',
+            'user.report.resources.instanceSpending', '12%', 'user.report.usage:12', '$ 100/mo.',
+            'user.report.resources.storageSpending', '50%', 'user.report.usage:50', '$ 2.00/mo.',
+            'user.report.resources.storageSpace', '25%', 'user.report.usage:25', '20.0 GB'
         ])
     })
 
@@ -42,7 +39,7 @@ describe('the user resources', () => {
         const [instanceSpending] = meters(render(spending({monthlyInstanceSpending: 150})))
 
         expect(instanceSpending.firstChild.style.width).toBe('100%')
-        expect(instanceSpending.getAttribute('aria-label')).toBe('Using 150% of allocated quota')
+        expect(instanceSpending.getAttribute('aria-label')).toBe('user.report.usage:150')
     })
 
     it.each([
@@ -69,15 +66,18 @@ describe('the user resources', () => {
     const render = spending => {
         const container = document.createElement('div')
         document.body.appendChild(container)
+        const store = createStore((state = {user: {currentUserReport: spending && {spending}}}) => state)
+        const restoreStore = initStore(store)
         const root = createRoot(container)
         act(() => root.render(
-            <TranslationProvider>
-                <UserResources userReport={{spending}}/>
-            </TranslationProvider>
+            <Provider store={store}>
+                <UserResources/>
+            </Provider>
         ))
         mounted.push(() => {
             act(() => root.unmount())
             container.remove()
+            restoreStore()
         })
         return container
     }

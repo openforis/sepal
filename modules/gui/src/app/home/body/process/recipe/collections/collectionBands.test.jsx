@@ -3,19 +3,40 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {Observable, of} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
 import {collectionMeasures} from '#sepal/recipe/collectionBands'
 import {IMAGE_OUTPUT, PIXEL_OBSERVATIONS, PIXEL_SEGMENTS} from '#sepal/recipe/output/readiness'
+import {setInitialized} from '~/app/home/body/process/recipe'
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, openStoredRecipe} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as mapView from '~/app/home/map/map'
 import {selectFrom} from '~/stateUtils'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {ActivationContext} from '~/widget/activation/activationContext'
 import {EventShield} from '~/widget/eventShield'
+import {Form} from '~/widget/form'
+import {Notifications} from '~/widget/notifications'
+import {PanelWizard} from '~/widget/panelWizard'
 import {PortalContainer, PortalContext} from '~/widget/portal'
 import toolbarButtonStyles from '~/widget/toolbar/toolbarButton.module.css'
+import * as tooltip from '~/widget/tooltip'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
+
+import ccdc from '../ccdc/ccdc'
+import {breakDetectionOptions, defaultModel as ccdcDefaults} from '../ccdc/ccdcRecipe'
+import {Sources as CcdcSources} from '../ccdc/panels/sources/sources'
+import * as aoiLayer from '../map/aoi'
+import * as layerSources from '../map/recipeImageLayerSource'
+import {Sources as PhenologySources} from '../phenology/panels/sources/sources'
+import phenology from '../phenology/phenology'
+import {defaultModel as phenologyDefaults} from '../phenology/phenologyRecipe'
+import {mapProductGate, pixelOperationsAvailability, retrieveAvailability} from '../requirements/operationAvailability'
+import {requestGate} from '../requirements/sourceRequirements'
 
 // A band of the images CCDC's Sources break on, or Phenology's analyse, must be one the configured collection carries
 // (collectionBands.js). Chosen, it stays chosen, shown and explained beside the field until the user changes it; a Sources
@@ -23,8 +44,8 @@ import {tooltipText} from '~/widget/tooltip.test.fixtures'
 // builds from it. The roots, toolbars, Sources and PRC panels, the store and the source runtime are real; storage
 // answers as the recipe module does, Earth Engine with CCDC's segment bands, and no chart request completes.
 
-const fake = vi.hoisted(() => ({storage: null, listing: [], open: new Set()}))
-vi.mock('~/apiRegistry', () => ({default: {
+const fake = {storage: null, listing: []}
+stubPanelApi(() => ({
     gee: {
         bands$: () => of(['tStart', 'tEnd', 'tBreak', 'numObs', 'changeProb', 'ndvi_coefs', 'ndvi_rmse', 'ndvi_magnitude']),
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))}),
@@ -32,67 +53,41 @@ vi.mock('~/apiRegistry', () => ({default: {
         loadTimeSeriesObservations$: () => new Observable()
     },
     recipe: {load$: id => fake.storage.load$(id), loadAll$: () => of(fake.listing), save$: request => fake.storage.save$(request)}
-}}))
-vi.mock('~/translate', () => ({msg: (key, values) => {
+}))
+stubMessages((key, values) => {
     const text = [key].flat().join('.')
     return values ? `${text} ${JSON.stringify(values)}` : text
-}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/widget/form/assetCombo', () => ({FormAssetCombo: () => null}))
+})
+stubPanelFunctions(Notifications, {error: () => {}})
+stubPanelFunctions(Form, {AssetCombo: () => null})
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltip, {
     Tooltip: ({msg, disabled, children}) => !disabled && [msg].flat().map(tooltipText).some(line => typeof line === 'string')
         ? <span data-tooltip={JSON.stringify([msg].flat().map(tooltipText).filter(line => typeof line === 'string'))}>{children}</span>
         : children
-}))
+})
 // The panels the test opens are open; no toolbar button is pressed.
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: ({id}) => Component => props => fake.open.has(id)
-        ? <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-        : null
-}))
-vi.mock('~/widget/activation/activator', () => ({
-    withActivators: () => Component => props => <Component {...props} activator={{
-        activatables: {button: {active: false, canActivate: true, toggle: () => {}}},
-        updateActivatables: () => {}
-    }}/>
-}))
 // The roots' maps and their layers: the toolbars are what is looked at.
-vi.mock('~/app/home/map/map', async importOriginal => ({...await importOriginal(), Map: ({children}) => children}))
-vi.mock('../map/aoi', async importOriginal => ({...await importOriginal(), Aoi: () => null}))
-vi.mock('../map/recipeImageLayerSource', async importOriginal => ({...await importOriginal(), initializeLayers: () => {}}))
+stubPanelFunctions(mapView, {Map: ({children}) => children})
+stubPanelFunctions(aoiLayer, {Aoi: () => null})
+stubPanelFunctions(layerSources, {initializeLayers: () => {}})
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
-const {default: ccdc} = await import('../ccdc/ccdc')
-const {breakDetectionOptions, defaultModel: ccdcDefaults} = await import('../ccdc/ccdcRecipe')
-const {default: phenology} = await import('../phenology/phenology')
-const {defaultModel: phenologyDefaults} = await import('../phenology/phenologyRecipe')
-const {mapProductGate, pixelOperationsAvailability, retrieveAvailability} = await import('../requirements/operationAvailability')
-const {requestGate} = await import('../requirements/sourceRequirements')
-
-addRecipeType(ccdc())
-addRecipeType(phenology())
-
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
+registerPanelRecipeTypes(() => [ccdc(), phenology()])
 
 let root, container, store, opened, runtime
-
-beforeEach(() => {
-    fake.open = new Set()
-})
-
-afterEach(disposeInstalledSessions)
 
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    disposeInstalledSessions()
 })
 
 const TYPES = [
     {
         type: 'CCDC',
         Root: ccdc().components.recipe,
+        Sources: CcdcSources,
         field: 'breakpointBands',
         form: 'process.ccdc.panel.sources.form',
         src: 'process.ccdc.panel.sources.button',
@@ -108,6 +103,7 @@ const TYPES = [
     {
         type: 'PHENOLOGY',
         Root: phenology().components.recipe,
+        Sources: PhenologySources,
         field: 'band',
         form: 'process.phenology.panel.sources.form',
         src: 'process.changeAlerts.panel.sources.button',
@@ -139,6 +135,7 @@ describe.each(TYPES)('a $type saved choosing a band its collection does not carr
         expect(chosenOf(bandsOf(t))).toContain('thermal2')
         expect(errorsOf(bandsOf(t))).toEqual([unsupported(t, ['thermal2'])])
         expect(button('button.close').disabled).toBe(false)
+        await press('button.close')
         expect(inError(t.src)).toBe(true)
         expect(buttonTooltip(t.src)).toContain(unsupported(t, ['thermal2']))
         t.heldGates().forEach(gate => expect(gate).toMatchObject({withdraw: true, section: t.src}))
@@ -532,7 +529,6 @@ const RuntimeProbe = withSourceRuntime()(({sourceRuntime}) => {
 async function open(t, {panels, ...configuration}) {
     const recipe = recipeOf(t, configuration)
     fake.storage = recipeStorage({records: [recipe, classificationRecord]})
-    fake.open = new Set(panels)
     fake.listing = [recipe, classificationRecord].map(({id, type}) => ({id, name: id, type, revision: 1}))
     const initialState = {
         dimensions: {width: 1024, height: 768},
@@ -542,7 +538,7 @@ async function open(t, {panels, ...configuration}) {
             recipes: fake.listing,
             recipeListing: {checkedAt: Date.now()},
             saveStates: {},
-            projects: []
+            folders: []
         }
     }
     store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)
@@ -559,14 +555,22 @@ async function open(t, {panels, ...configuration}) {
                 <PortalContainer id='test-portal'/>
                 <PortalContext id='test-portal'>
                     <EventShield>
-                        <Recipe id={recipe.id}>
-                            <t.Root/>
-                        </Recipe>
+                        <ActivationContext id='root'>
+                            <Recipe id={recipe.id}>
+                                {recipe.ui.initialized ? <t.Root/> :
+                                    <PanelWizard panels={['sources']} onDone={() => setInitialized(recipe.id)}>
+                                        <t.Sources/>
+                                    </PanelWizard>}
+                            </Recipe>
+                        </ActivationContext>
                     </EventShield>
                 </PortalContext>
             </SourceRuntimeProvider>
         </Provider>
     ))
+    if (recipe.ui.initialized) {
+        for (const panel of panels) await openPanel(recipe.id, panel)
+    }
     await settled()
 }
 

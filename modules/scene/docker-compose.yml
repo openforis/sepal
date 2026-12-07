@@ -10,8 +10,9 @@ services:
         nofile:
           soft: 65536
           hard: 65536
-    image: "${DOCKER_REGISTRY_HOST:-localhost}/openforis/scene:${SEPAL_VERSION:-latest}"
+    image: "${SCENE_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/scene:${SEPAL_VERSION:-latest}}"
     container_name: scene
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     init: true
     volumes:
       - "${SEPAL_DATA_DIR}/scene/csv:/var/lib/scene/csv"

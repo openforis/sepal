@@ -1,0 +1,10 @@
+/* The copy button stays at the top right of a path of several levels; a path of one level is centred beside it. */
+.tooltip {
+    display: flex;
+    align-items: flex-start;
+    gap: .5rem;
+}
+
+.tooltipPath {
+    align-self: center;
+}

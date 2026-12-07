@@ -3,6 +3,8 @@ import {describe, mock, test} from 'node:test'
 
 import {of} from 'rxjs'
 
+import {ACCOUNT_MANAGEMENT_ROLE} from '#sepal/currentUser'
+
 // Credentials presented on a request win over the user the session holds: a login submitted from a
 // browser logged in as someone else must authenticate the submitted account, not pass as the old one.
 // The user module's authenticate call is faked to accept `accounts`, and to throttle `throttledClients`.
@@ -44,7 +46,7 @@ describe('a gui request carrying credentials', () => {
         const {status} = await run(authMiddleware, req)
 
         assert.equal(status, 'next')
-        assert.deepEqual(JSON.parse(req.headers['sepal-user']), {username: 'bob', status: 'ACTIVE', roles: []})
+        assert.deepEqual(JSON.parse(req.headers['sepal-user']), {username: 'bob', status: 'ACTIVE', roles: [ACCOUNT_MANAGEMENT_ROLE]})
     })
 
     test('is refused, starting no session, when the user cache holds a newer lock', async () => {

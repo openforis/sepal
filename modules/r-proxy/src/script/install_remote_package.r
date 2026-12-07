@@ -13,12 +13,19 @@ library(remotes)
 
 .libPaths(lib)
 
+# CRAN tarballs are already built. Rebuilding them reruns build-stage \Sexpr code in the Rd files, which can
+# need packages the package only suggests (party needs bibtex).
+#
 # install.packages() only warns when a package fails to install. A previously installed version would
 # then pass the load check below and get bundled under the requested version.
 withCallingHandlers(
-    install_url(url, repos = repo, lib = lib, upgrade = 'always'),
+    install_url(url, repos = repo, lib = lib, upgrade = 'always', build = FALSE),
     warning = function(w) if (grepl('had non-zero exit status', conditionMessage(w))) stop(conditionMessage(w), call. = FALSE)
 )
+
+# remotes records where it installed a package from. A sandbox installing this binary as another package's
+# dependency would then see a package of unknown version, not a CRAN one, and reinstall it from that source.
+remotes:::add_metadata(system.file(package = name, lib.loc = lib), list(RemoteType = NULL, RemoteUrl = NULL, RemoteSubdir = NULL))
 
 # check if library can be loaded, otherwise uninstall it and fail
 

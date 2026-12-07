@@ -7,8 +7,6 @@
 x-suite: &suite
   profiles: [suite]
   pull_policy: never
-  # At most two test workers
-  cpuset: "0-1"
 
 x-postgres: &postgres
   depends_on:

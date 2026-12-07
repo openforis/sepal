@@ -6,8 +6,9 @@ services:
     build:
       context: ../..
       dockerfile: ./modules/worker/Dockerfile
-    image: "${DOCKER_REGISTRY_HOST:-localhost}/openforis/worker:${SEPAL_VERSION:-latest}"
+    image: "${WORKER_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/worker:${SEPAL_VERSION:-latest}}"
     container_name: worker
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     init: true
     environment:
       DEPLOY_ENVIRONMENT: "${DEPLOY_ENVIRONMENT}"

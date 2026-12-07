@@ -4,26 +4,38 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {of, Subject} from 'rxjs'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
 import {duplicateRecipe, setInitialized} from '~/app/home/body/process/recipe'
+import * as changeReference from '~/app/home/body/process/recipe/changeAlerts/panels/reference/reference'
+import * as mosaicAoi from '~/app/home/body/process/recipe/mosaic/panels/aoi/aoi'
 import {Recipe, recipe as recipeRoot} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {initializeRecipe} from '~/app/home/body/process/recipeSession/recipeCache'
 import {disposeInstalledSessions, installStore, openStoredRecipe} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as mapView from '~/app/home/map/map'
 import {compose} from '~/compose'
+import * as events from '~/eventPublisher'
 import format from '~/format'
 import {selectFrom} from '~/stateUtils'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {withActivatable} from '~/widget/activation/activatable'
 import {ActivationContext} from '~/widget/activation/activationContext'
 import {withActivators} from '~/widget/activation/activator'
 import {EventShield} from '~/widget/eventShield'
+import {Form} from '~/widget/form'
+import {Notifications} from '~/widget/notifications'
 import {PanelWizard, withPanelWizard} from '~/widget/panelWizard'
 import {PortalContainer, PortalContext} from '~/widget/portal'
 import {TabContext} from '~/widget/tabs/tabContext'
+import * as tooltip from '~/widget/tooltip'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
+
+import * as aoiLayer from '../map/aoi'
+import * as layerSources from '../map/recipeImageLayerSource'
 
 // A new recipe's Sources start from the data sets its type prefers, as far as the years its execution reads let them
 // contribute: those that may, or else the first of their collection type that may, or else none, to be chosen. The set-up
@@ -34,47 +46,40 @@ import {tooltipText} from '~/widget/tooltip.test.fixtures'
 // and Dates panel, which render before Sources hold any data set; elsewhere the steps before Sources stand in for AOI and
 // Dates, committing the dates their panel would.
 
-const fake = vi.hoisted(() => ({dates: null, storage: null}))
-vi.mock('~/apiRegistry', () => ({default: {
+const fake = {dates: null, storage: null}
+stubPanelApi(() => ({
     gee: {
         bands$: () => of([]),
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))}),
         assetMetadata$: () => of({type: 'Image', bands: []})
     },
     recipe: {load$: id => fake.storage.load$(id), loadAll$: () => of([]), save$: request => fake.storage.save$(request)}
-}}))
-vi.mock('~/translate', () => ({msg: (key, values) => {
+}))
+stubMessages((key, values) => {
     const text = [key].flat().join('.')
     return values && Object.keys(values).length ? `${text} ${JSON.stringify(values)}` : text
-}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/form/assetCombo', () => ({FormAssetCombo: () => null}))
+})
+stubPanelFunctions(Notifications, {error: () => {}})
+stubPanelFunctions(events, {publishEvent: () => {}})
+stubPanelFunctions(Form, {AssetCombo: () => null})
 // The roots' maps and their layers: the toolbars and panels are what is looked at. The AOI and Change Alerts' Reference
 // panels, which need a map or a reference read, are set-up steps that commit what their panels would.
-vi.mock('~/app/home/map/map', async importOriginal => ({...await importOriginal(), Map: ({children}) => children}))
-vi.mock('../map/aoi', async importOriginal => ({...await importOriginal(), Aoi: () => null}))
-vi.mock('../map/recipeImageLayerSource', async importOriginal => ({...await importOriginal(), initializeLayers: () => {}}))
-vi.mock('~/app/home/body/process/recipe/mosaic/panels/aoi/aoi', async () => ({Aoi: await stepPanel('aoi')}))
-vi.mock('~/app/home/body/process/recipe/changeAlerts/panels/reference/reference', async () => ({Reference: await stepPanel('reference')}))
-const stepPanel = vi.hoisted(() => async id => {
-    const {compose} = await import('~/compose')
-    const {withActivatable} = await import('~/widget/activation/activatable')
-    const {withPanelWizard} = await import('~/widget/panelWizard')
-    return compose(
-        ({panelWizard}) => panelWizard?.next ? <button onClick={panelWizard.next}>{`${id}.next`}</button> : null,
-        withActivatable({id, policy: () => ({_: 'disallow'})}),
-        withPanelWizard()
-    )
-})
+stubPanelFunctions(mapView, {Map: ({children}) => children})
+stubPanelFunctions(aoiLayer, {Aoi: () => null})
+stubPanelFunctions(layerSources, {initializeLayers: () => {}})
+const stepPanel = id => compose(
+    ({panelWizard}) => panelWizard?.next ? <button type='button' onClick={panelWizard.next}>{`${id}.next`}</button> : null,
+    withActivatable({id, policy: () => ({_: 'disallow'})}),
+    withPanelWizard()
+)
+stubPanelFunctions(mosaicAoi, {Aoi: stepPanel('aoi')})
+stubPanelFunctions(changeReference, {Reference: stepPanel('reference')})
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltip, {
     Tooltip: ({msg, disabled, children}) => !disabled && [msg].flat().map(tooltipText).some(line => typeof line === 'string')
         ? <span data-tooltip={JSON.stringify([msg].flat().map(tooltipText).filter(line => typeof line === 'string'))}>{children}</span>
         : children
-}))
-
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
+})
 
 const L9 = 'LANDSAT_9'
 const L8 = 'LANDSAT_8'
@@ -127,22 +132,19 @@ const TYPES = [
         preferred: [L9, L8, L7, TM, S2], firstStep: 'reference', created: [L9, L8, S2]
     }
 ]
-TYPES.forEach(({registration}) => addRecipeType(registration.default()))
+registerPanelRecipeTypes(() => TYPES.map(({registration}) => registration.default()))
 
 const ID = 'recipe-1'
 const AOI = {type: 'POLYGON', path: [[0, 0], [0, 1], [1, 1]]}
 
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
-
 let root, container, store, rendered, Root
-
-afterEach(disposeInstalledSessions)
 
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
     fake.dates = null
+    disposeInstalledSessions()
 })
 
 describe.each(TYPES)('a new $type', t => {
@@ -475,7 +477,7 @@ async function open(t, recipe) {
             recipes: recipe ? [{id: recipe.id, name: recipe.id, type: recipe.type, revision: 1}] : [],
             recipeListing: {checkedAt: Date.now()},
             saveStates: {},
-            projects: [],
+            folders: [],
             tabs: created ? [{id: created.id, type: created.type}] : [],
             selectedTabId: created?.id
         }

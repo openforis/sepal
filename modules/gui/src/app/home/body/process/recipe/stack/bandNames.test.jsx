@@ -3,14 +3,17 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {Observable, of} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import {selectFrom} from '~/stateUtils'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import * as tooltip from '~/widget/tooltip'
 
 // How a Stack's band names follow its inputs and the names the user gives, through the real toolbar, input list and
 // Band names panel over a real store: every commit names the bands it leaves in its own action, and opening the
@@ -18,9 +21,9 @@ import {selectFrom} from '~/stateUtils'
 // user gives alike are refused; a name that would read another band says so before Apply. This Stack's visualizations
 // follow its bands' names. Earth Engine answers each asset's bands when a test says so.
 
-const earthEngine = vi.hoisted(() => ({requests: []}))
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', () => ({default: {
+const earthEngine = {requests: []}
+const io = {storage: null}
+stubPanelApi(() => ({
     gee: {
         bands$: request => new Observable(subscriber => {
             earthEngine.requests.push({request, subscriber})
@@ -28,37 +31,22 @@ vi.mock('~/apiRegistry', () => ({default: {
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
     },
     recipe: {save$: request => io.storage.save$(request), load$: () => new Observable(), loadAll$: () => of(LISTING)}
-}}))
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
-// The Input imagery list is open, and Band names once a test opens it; no button is pressed.
-const panels = vi.hoisted(() => ({open: new Set()}))
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: ({id}) => Component => props => id === 'inputImagery' || panels.open.has(id)
-        ? <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-        : null
 }))
-vi.mock('~/widget/activation/activator', () => ({
-    withActivators: () => Component => props => <Component {...props} activator={{
-        activatables: {button: {active: false, canActivate: true, toggle: () => {}}},
-        updateActivatables: () => {}
-    }}/>
-}))
+stubMessages((key, values) => values ? `${key} ${JSON.stringify(values)}` : key)
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltip, {
     Tooltip: ({msg, disabled, children}) => !disabled && [msg].flat().some(line => typeof line === 'string')
         ? <span data-tooltip={JSON.stringify([msg].flat().filter(line => typeof line === 'string'))}>{children}</span>
         : children
-}))
+})
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: stack} = await import('./stack')
 const {StackToolbar} = await import('./panels/stackToolbar')
 const {commitRecipe} = await import('~/app/home/body/process/recipe/editing/derivedResult')
 const {EventShield} = await import('~/widget/eventShield')
 const {PortalContainer, PortalContext} = await import('~/widget/portal')
 
-addRecipeType(stack())
+registerPanelRecipeTypes(() => [stack()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -66,15 +54,13 @@ let root, container, store, modelWrites
 
 beforeEach(() => {
     earthEngine.requests = []
-    panels.open.clear()
 })
-
-afterEach(disposeInstalledSessions)
 
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    disposeInstalledSessions()
 })
 
 describe('a commit changing the inputs', () => {
@@ -344,7 +330,7 @@ async function open(recipe) {
             recipes: LISTING,
             recipeListing: {checkedAt: Date.now()},
             saveStates: {},
-            projects: [],
+            folders: [],
             tabs: [{id: ID}]
         },
         assets: {user: [], other: []},
@@ -368,13 +354,14 @@ async function open(recipe) {
     document.body.appendChild(container)
     root = createRoot(container)
     await act(async () => root.render(tree()))
+    await openPanel(ID, 'inputImagery')
     await settled()
 }
 
 const tree = () =>
     <Provider store={store}>
         <SourceRuntimeProvider>
-            <Recipe id={ID}>
+            <PanelRecipe id={ID}>
                 <EventShield>
                     <PortalContainer/>
                     <PortalContainer id='panels'/>
@@ -382,7 +369,7 @@ const tree = () =>
                         <StackToolbar/>
                     </PortalContext>
                 </EventShield>
-            </Recipe>
+            </PanelRecipe>
         </SourceRuntimeProvider>
     </Provider>
 
@@ -400,14 +387,12 @@ async function removeInput(name) {
 }
 
 async function openBandNames() {
-    panels.open.add('bandNames')
-    await act(async () => root.render(tree()))
+    await openPanel(ID, 'bandNames')
     await settled()
 }
 
 async function closeBandNames() {
-    panels.open.delete('bandNames')
-    await act(async () => root.render(tree()))
+    await press([...document.querySelectorAll('button')].find(button => button.textContent === 'button.close'))
     await settled()
 }
 

@@ -1,9 +1,10 @@
 // @vitest-environment-options {"settings": {"enableIframePageLoading": true, "navigation": {"disableChildFrameNavigation": true}}}
-
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {of, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 // Jupyter apps are fetched and written into the frame, where voila's frontend still has to start and render the
 // widgets. The frame must stay out of sight meanwhile, leaving the app's launch status visible beneath it.
@@ -13,7 +14,7 @@ const server = vi.hoisted(() => ({page: '', launchError: null, notifications: []
 vi.mock('~/compose', () => ({compose: Component => Component}))
 vi.mock('~/connect', () => ({connect: () => Component => Component}))
 vi.mock('~/widget/tabs/tabContext', () => ({withTab: () => Component => Component}))
-vi.mock('~/translate', () => ({msg: key => key}))
+stubMessages(key => key)
 vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
 vi.mock('~/widget/notifications', () => ({Notifications: {error: notification => server.notifications.push(notification)}}))
 vi.mock('~/widget/sectionLayout', () => ({

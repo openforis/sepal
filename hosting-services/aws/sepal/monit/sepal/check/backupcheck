@@ -1,0 +1,40 @@
+#!/bin/bash
+
+# Fails when the newest complete backup in S3, marked by its backup/<tier>/<date>/COMPLETE object, is older than
+# MAX_AGE_HOURS. A backup container created more recently than that is given until MAX_AGE_HOURS after its
+# creation, so a new environment does not alert before its first nightly run. Lists the bucket through the
+# backup container, which holds the S3 credentials.
+
+MAX_AGE_HOURS=28
+CONTAINER=backup
+
+created=$(docker inspect --format '{{.Created}}' "$CONTAINER" 2>/dev/null) || {
+    echo "Cannot check backups: no $CONTAINER container."
+    exit 1
+}
+
+listing=$(docker exec "$CONTAINER" sh -c \
+    'aws s3api list-objects-v2 --bucket "$S3_BACKUP_BUCKET" --prefix backup/ --query "Contents[].[Key, LastModified]" --output text' \
+    2>&1) || {
+    echo "Cannot list backups: $listing"
+    exit 1
+}
+
+latest=$(awk '$1 ~ /^backup\/[a-z]+\/[0-9-]+\/COMPLETE$/ {print $2, $1}' <<< "$listing" | sort | tail -1)
+now=$(date +%s)
+deadline=$(($(date -d "$created" +%s) + MAX_AGE_HOURS * 3600))
+
+if [[ -z $latest ]]; then
+    if [[ $now -lt $deadline ]]; then
+        echo "No complete backup yet."
+        exit 0
+    fi
+    echo "No complete backup in S3."
+    exit 1
+fi
+
+completed=${latest%% *}
+key=${latest#* }
+age_hours=$(((now - $(date -d "$completed" +%s)) / 3600))
+echo "Newest complete backup is ${age_hours}h old: ${key%/COMPLETE}."
+[[ $age_hours -lt $MAX_AGE_HOURS || $now -lt $deadline ]]

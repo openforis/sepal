@@ -3,11 +3,9 @@ import _ from 'lodash'
 import {physicalDestinationCompatibility} from '#sepal/recipe/output/physicalDestinationCompatibility'
 import {VALID} from '#sepal/recipe/source/dependencyValidity'
 import {CURRENT, EXPIRED, listingAuthority, WAITING} from '~/app/home/body/process/recipeSession/recipeListing'
-import {getLogger} from '~/log'
 import {selectFrom} from '~/stateUtils'
-import {msg} from '~/translate'
-import {Notifications} from '~/widget/notifications'
 
+import {getRecipeType} from '../../recipeTypeRegistry'
 import {
     assetAuthority,
     assetEvidenceOfState,
@@ -18,10 +16,10 @@ import {
 } from '../../sourceRuntime/assetEvidence'
 import {draftDisagreementsOfState, recordStalenessOfState} from '../../sourceRuntime/recordCurrency'
 import {buildMapDependencyGraph} from '../outputs/mapDependencyGraph'
-import {IMAGE_OUTPUT, INVALID, NEEDS_EVIDENCE, readRecipeOutput, READY, UNAVAILABLE} from '../outputs/recipeOutput'
-import {retrieveAvailability} from '../requirements/operationAvailability'
-import {configurationGate, outputRequirementGate} from '../requirements/sourceRequirements'
-import {exportRequirements, submitRetrieveRecipeTask} from './recipeTaskSubmitter'
+import {IMAGE_OUTPUT, INVALID, NEEDS_EVIDENCE, readPhysicalOutputOf, READY, UNAVAILABLE} from '../outputs/recipeOutput'
+import {retrieveAvailabilityOf} from '../requirements/operationAvailability'
+import {configurationGate, outputRequirementGate, sourceRequirementsOf} from '../requirements/sourceRequirements'
+import {exportRequirements} from './exportRequirements'
 
 // Retrieve over a recipe's image output: what may be retrieved, decided once from one read, by the panel that
 // offers it and by the submission that sends it.
@@ -55,8 +53,6 @@ import {exportRequirements, submitRetrieveRecipeTask} from './recipeTaskSubmitte
 // options a structured selection could not translate, `unrecognized`, which no band answers. Recipes whose
 // selection means something else supply their own translation.
 
-const log = getLogger('retrieveOutput')
-
 export const RESOLVING = 'RESOLVING'
 export const BLOCKED = 'BLOCKED'
 export const RETRIEVABLE = 'RETRIEVABLE'
@@ -78,28 +74,57 @@ export const ASSETS_PENDING = 'ASSETS_PENDING'
 export const ASSETS_EXPIRED = 'ASSETS_EXPIRED'
 export const ASSETS_UNAVAILABLE = 'ASSETS_UNAVAILABLE'
 
+export class RecipeRetrieve {
+    #recipeTypeOf
+
+    constructor(recipeTypeOf) {
+        this.#recipeTypeOf = recipeTypeOf
+    }
+
+    read({state, recipeId, heldFor, evidenceOwnerOf, now = Date.now()}) {
+        const loadedRecipes = selectFrom(state, 'process.loadedRecipes') || {}
+        const recipe = loadedRecipes[recipeId]
+        return recipe
+            ? readRetrieve({state, recipe, loadedRecipes, heldFor, evidenceOwnerOf, now}, this.#recipeTypeOf(recipe.type))
+            : null
+    }
+
+    availability(question) {
+        return retrieveAvailabilityOf(question, this.#recipeTypeOf(question.recipe.type))
+    }
+
+    // A record as the answer for this Retrieve resolved it.
+    retrievedRecordOf(state, recipeId, sourceRuntime) {
+        return this.read({
+            state,
+            recipeId,
+            heldFor: key => sourceRuntime?.heldFor(key),
+            evidenceOwnerOf: id => sourceRuntime?.evidenceOwnerOf(id)
+        })?.recordOf || (() => null)
+    }
+}
+
+export const readRetrieveOutput = ({recipeTypeOf = getRecipeType, ...question}) =>
+    new RecipeRetrieve(recipeTypeOf).read(question)
+
 // The recipe, its output read, and whether that read is still being loaded, from one state of the session.
 // `pending` is an answer the runtime does not yet hold for the current key - loading, or about to be. `recordOf(id)` is
 // a record of the output's closure as the answer the runtime holds read it, or null: what a request offers of a record
 // the session does not hold (selectedClassification.js).
-export const readRetrieveOutput = ({state, recipeId, heldFor, evidenceOwnerOf, now = Date.now()}) => {
-    const loadedRecipes = selectFrom(state, 'process.loadedRecipes') || {}
-    const recipe = loadedRecipes[recipeId]
-    if (!recipe) {
-        return null
-    }
+const readRetrieve = ({state, recipe, loadedRecipes, heldFor, evidenceOwnerOf, now}, type) => {
+    const declarations = sourceRequirementsOf(type)
     const graph = buildMapDependencyGraph({recipe, loadedRecipes})
-    const output = readRecipeOutput({
+    const output = readPhysicalOutputOf({
         recipe, product: {name: IMAGE_OUTPUT}, graph, heldFor, currency: recordStalenessOfState(state),
         assetEvidence: assetEvidenceOfState(state)
-    })
+    }, type)
     const held = output.acquisition && heldFor(output.acquisition.key)
     const pending = Boolean(output.acquisition) && !held
     const recordOf = id => held?.basis?.find(entry => entry.id === id)?.content || null
     // A configuration that does not meet its own requirements is refused for that, whatever its output reads as: the
     // image it would build is not one it can. One its output read refuses is refused for that, naming its section.
-    const unmet = configurationGate({recipe, operation: IMAGE_OUTPUT})
-        || outputRequirementGate({recipe, output, operation: IMAGE_OUTPUT})
+    const unmet = configurationGate({recipe, operation: IMAGE_OUTPUT, now, declarations})
+        || outputRequirementGate({recipe, output, operation: IMAGE_OUTPUT, declarations})
     if (unmet) {
         return {recipe, graph, output: withheld(output, unmet), pending: false, recordOf}
     }
@@ -107,20 +132,11 @@ export const readRetrieveOutput = ({state, recipeId, heldFor, evidenceOwnerOf, n
         && authorityGate({
             state, recipe, graph, basis: held?.basis || [], assets: held?.assets || [], observedAt: held?.observedAt ?? null,
             dependencyValidity: output.dependencyValidity, evidenceOwnerOf, heldFor, now
-        })
+        }, type)
     return gate
         ? {recipe, graph, output: withheld(output, gate), pending: gate.wait, recordOf}
         : {recipe, graph, output, pending, recordOf}
 }
-
-// A record of what is retrieved, as the answer the runtime holds for a Retrieve panel's output read read it.
-export const retrievedRecordOf = (state, recipeId, sourceRuntime) =>
-    readRetrieveOutput({
-        state,
-        recipeId,
-        heldFor: key => sourceRuntime?.heldFor(key),
-        evidenceOwnerOf: id => sourceRuntime?.evidenceOwnerOf(id)
-    })?.recordOf || (() => null)
 
 // A selection of physical output names, in the output's order. "All bands" names every band the answer holds,
 // ignoring a manual selection kept beside it, as does a stored selection that predates the option and states neither.
@@ -144,29 +160,38 @@ export const inOrderOf = (offered, chosen) => {
     ]
 }
 
-export const retrieveDecision = ({output, pending, names, unrecognized = [], destination, task = {}}) => {
+export const retrieveDecision = question => assessRetrieveSelection(question).decision
+
+export const assessRetrieveSelection = ({output, pending, names, unrecognized = [], destination, task = {}}, forSubmission = false) => {
     const unresolved = unresolvedOutput(output, pending)
     if (unresolved) {
-        return unresolved
+        return {decision: unresolved}
     }
     if (unrecognized.length) {
-        return decision(BLOCKED, UNRECOGNIZED_SELECTION, {missingBandNames: unrecognized})
+        return {decision: decision(BLOCKED, UNRECOGNIZED_SELECTION, {missingBandNames: unrecognized})}
     }
     if (!names.length) {
-        return decision(BLOCKED, NO_SELECTION, {destinations: emptySelectionDestinations(output.bands)})
+        return {decision: decision(BLOCKED, NO_SELECTION, {destinations: emptySelectionDestinations(output.bands)})}
     }
     const available = new Set(output.bands.map(({name}) => name))
     const missing = names.filter(name => !available.has(name))
     if (missing.length) {
-        return decision(BLOCKED, MISSING_SELECTION, {missingBandNames: missing})
+        return {decision: decision(BLOCKED, MISSING_SELECTION, {missingBandNames: missing})}
     }
-    const destinations = physicalDestinations(output.bands, names, task.fallbackPyramidingPolicy)
+    const requirements = exportRequirements(output.bands, {
+        bands: names, useAllBands: false, fallbackPyramidingPolicy: task.fallbackPyramidingPolicy,
+        destination: forSubmission ? destination : undefined
+    })
+    const {destinations} = requirements
     if (!destinations) {
-        return decision(BLOCKED, UNVERIFIED_SELECTION)
+        return {decision: decision(BLOCKED, UNVERIFIED_SELECTION)}
     }
-    return destination && destinations[destination] === false
-        ? decision(BLOCKED, INCOMPATIBLE_DESTINATION, {destinations})
-        : decision(RETRIEVABLE, null, {destinations})
+    const incompatible = (forSubmission || destination)
+        && (typeof destination !== 'string' || !Object.hasOwn(destinations, destination) || !destinations[destination])
+    return {
+        decision: incompatible ? decision(BLOCKED, INCOMPATIBLE_DESTINATION, {destinations}) : decision(RETRIEVABLE, null, {destinations}),
+        requirements
+    }
 }
 
 // What a request about something other than the output's bands - Time Series' indicators - is held to of it: the same
@@ -192,39 +217,9 @@ export const reconciledChoices = ({decision, saved, offered}) => {
     return kept.length === saved.length ? undefined : kept
 }
 
-// Decides from the read it is handed, which is the caller's to take at the moment of submission, and submits exactly
-// what it decided on. Nothing is published before the decision: a refused retrieval leaves no trace but its notice.
-// `submitTask` is the recipe's own task, where it has one; otherwise the generic image export.
-export const submitRetrieve = ({recipe, output, pending, request, task = {}, submitTask}) => {
-    const {names, unrecognized, retrieveOptions} = request
-    const verdict = retrieveDecision({
-        output, pending, names, unrecognized, destination: retrieveOptions.destination, task
-    })
-    if (verdict.status !== RETRIEVABLE) {
-        log.warn(`Retrieve refused for recipe ${recipe.id}:`, verdict)
-        Notifications.error({message: msg('process.retrieve.error.imageOutput')})
-        return false
-    }
-    try {
-        submitTask
-            ? submitTask({recipe, retrieveOptions})
-            : submitRetrieveRecipeTask(recipe, {
-                ...taskConfig(task),
-                ...exportAuthority({output, task}),
-                retrieveOptions,
-                visualizationBands: output.availableBands
-            })
-        return true
-    } catch (error) {
-        log.error(`Retrieve blocked for recipe ${recipe.id}:`, error)
-        Notifications.error({message: msg('process.retrieve.error.imageOutput')})
-        return false
-    }
-}
-
 // Why the description may not authorize an export now, if it may not: {wait, code, recipeId}. A wait comes after
 // every block, so nothing that blocks is reported as pending.
-const authorityGate = ({state, recipe, graph, basis, assets, observedAt, dependencyValidity, evidenceOwnerOf, heldFor, now}) => {
+const authorityGate = ({state, recipe, graph, basis, assets, observedAt, dependencyValidity, evidenceOwnerOf, heldFor, now}, type) => {
     const listing = listingAuthority({listingState: selectFrom(state, 'process.recipeListing'), now})
     if (listing !== CURRENT) {
         return listing === WAITING
@@ -250,7 +245,7 @@ const authorityGate = ({state, recipe, graph, basis, assets, observedAt, depende
     // Dependencies known to be unsound already refuse it, with what it describes (unresolvedOutput).
     const requirement = dependencyValidity && dependencyValidity.status !== VALID
         ? null
-        : retrieveAvailability({state, recipe, evidenceOwnerOf, heldFor, now}).gate
+        : retrieveAvailabilityOf({state, recipe, evidenceOwnerOf, heldFor, now}, type).gate
     const reasons = [...drafts, ...unauthorized, ...(requirement ? [requirement] : [])]
     return reasons.find(({wait}) => !wait) || reasons[0] || null
 }
@@ -262,8 +257,6 @@ const withheld = (output, {wait, code, recipeId, assetId, section}) => ({
     authority: null,
     description: null,
     bands: [],
-    presentation: {},
-    availableBands: {},
     diagnostics: [{code, ...(recipeId && {recipeId}), ...(assetId && {assetId}), ...(section && {section})}]
 })
 
@@ -296,22 +289,6 @@ const unreadyOutput = (readiness, pending) => {
         : decision(BLOCKED, UNREADY_OUTPUT)
 }
 
-// The destinations these bands can be exported to, by the requirements submission itself validates; null when a
-// band's shape is unverified.
-const physicalDestinations = (physicalBands, names, fallbackPyramidingPolicy) =>
-    exportRequirements(physicalBands, {bands: names, useAllBands: false, fallbackPyramidingPolicy}).destinations
-
 // Where an export of some of these bands could go, before any is chosen.
 const emptySelectionDestinations = physicalBands =>
     physicalDestinationCompatibility({bands: physicalBands, selectedBandNames: [], useAllBands: false}).destinations
-
-const exportAuthority = ({output, task: {fallbackPyramidingPolicy}}) =>
-    withFallback({imageOutputDescription: output.description}, fallbackPyramidingPolicy)
-
-const withFallback = (authority, fallbackPyramidingPolicy) =>
-    fallbackPyramidingPolicy === undefined ? authority : {...authority, fallbackPyramidingPolicy}
-
-const taskConfig = ({dataSetType, includeTimeRange}) => ({
-    ...(dataSetType && {dataSetType}),
-    ...(includeTimeRange !== undefined && {includeTimeRange})
-})

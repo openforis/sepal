@@ -60,6 +60,7 @@ class _ChartPixelButton extends React.Component {
                     <Tooltip
                         msg={this.chartTooltip(isSelecting ? 'cancel' : 'start')}
                         placement='left'
+                        clickTrigger={false}
                         disabled={disabled || showCoordinateInput}>
                         <span className={styles.mainTooltipTarget}>
                             <Toolbar.Button
@@ -74,6 +75,7 @@ class _ChartPixelButton extends React.Component {
                     <Tooltip
                         msg={coordinateInputLabel}
                         placement='left'
+                        clickTrigger={false}
                         disabled={disabled || showCoordinateInput}>
                         <button
                             type='button'

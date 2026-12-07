@@ -1,27 +1,35 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
+
+import bandMathType from '~/app/home/body/process/recipe/bandMath/bandMath'
+import {registerPanelRecipeTypes} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+import {getUserDefinedVisualizations, outputOwnedVisualizations, recipeVisualizations, recipeVisualizationsNaming, sourceVisualizations} from './visualizations'
 
 // What one recipe offers another about its output. The rule is the same wherever a consumer takes
 // visualizations from a source - an input panel, a map layer, a wrapper observing what it inherits - so it
-// is stated once here.
+// is stated once here. The source is a Band Math recipe, whose type derives presets from its inputs' styles.
 
-vi.mock('../../recipeTypeRegistry', () => ({
-    getRecipeType: type => (type === 'BAND_MATH'
-        ? {getPreSetVisualizations: recipe => recipe.model.presets || []}
-        : undefined)
-}))
-
-const {getUserDefinedVisualizations, outputOwnedVisualizations, recipeVisualizations, recipeVisualizationsNaming, sourceVisualizations} =
-    await import('./visualizations')
+stubMessages(key => key)
+registerPanelRecipeTypes(() => [bandMathType()])
 
 const RATIO = {id: 'v-ratio', bands: ['ratio'], type: 'continuous', userDefined: true}
 const VV = {id: 'v-vv', bands: ['VV'], type: 'continuous', userDefined: true}
 const MASK_STYLE = {id: 'v-mask', bands: ['VH'], type: 'continuous', userDefined: true}
 const PRESET = {id: 'p-vvvh', bands: ['VV', 'VH'], type: 'rgb'}
+const MASK_PRESET = {id: 'p-mask', bands: ['mask'], type: 'continuous'}
+const SCALAR = {dataType: {arrayDimensions: 0}}
 
+const OUTPUT_BANDS = ['VV', 'VH', 'ratio', 'mask'].map(name => ({name, defaultOutputName: name}))
+
+// A Band Math recipe over one input styled with `presets`, each of which names bands its output carries.
 const bandMath = ({own = [], onOtherLayers = {}, presets = []} = {}) => ({
     id: 'band-math-1',
     type: 'BAND_MATH',
-    model: {presets},
+    model: {
+        inputImagery: {images: [{imageId: 'image-1', type: 'ASSET', id: 'users/x/radar', visualizations: presets}]},
+        outputBands: {outputImages: [{imageId: 'image-1', outputBands: OUTPUT_BANDS}]}
+    },
     layers: {userDefinedVisualizations: {'this-recipe': own, ...onOtherLayers}}
 })
 
@@ -65,10 +73,10 @@ describe('what a source offers as a whole', () => {
     // templates are not styles for the image carrying them. Deciding that here would delete them from
     // every consumer instead of withholding them from one offer.
     it('is not filtered by what can be drawn', () => {
-        const overMissingBand = {id: 'p-gone', bands: ['ratio_VV_VH'], type: 'continuous'}
+        const recipe = bandMath({presets: [MASK_PRESET]})
 
-        expect(sourceVisualizations(bandMath({presets: [overMissingBand]})).map(({id}) => id))
-            .toEqual(['p-gone'])
+        expect(sourceVisualizations(recipe).map(({id}) => id)).toEqual(['p-mask'])
+        expect(recipeVisualizations(recipe, {VV: SCALAR})).toEqual([])
     })
 
     it('is empty for a type with no definition at all', () => {
@@ -79,16 +87,14 @@ describe('what a source offers as a whole', () => {
 // The recipe's own candidate list is a different question: there its styles ARE its own, and what it offers
 // is filtered by the bands the caller says it has.
 describe('a recipe showing its own output', () => {
-    const BANDS = Object.fromEntries(['ratio', 'VV', 'VH'].map(name => [name, {dataType: {arrayDimensions: 0}}]))
+    const BANDS = Object.fromEntries(['ratio', 'VV', 'VH'].map(name => [name, SCALAR]))
 
     it('keeps its styles editable', () => {
         expect(recipeVisualizations(bandMath({own: [RATIO]}), BANDS)[0].userDefined).toBe(true)
     })
 
     it('withholds a style naming a band it does not have', () => {
-        const recipe = bandMath({presets: [{id: 'p-gone', bands: ['ratio_VV_VH'], type: 'continuous'}]})
-
-        expect(recipeVisualizations(recipe, BANDS)).toEqual([])
+        expect(recipeVisualizations(bandMath({presets: [MASK_PRESET]}), BANDS)).toEqual([])
     })
 
     it('offers nothing while no bands are known', () => {

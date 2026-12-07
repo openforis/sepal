@@ -1,128 +1,84 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
 
-// Band Math and Stack offer their inputs' styles as presets, re-expressed in their output's band names. A preset is
-// chosen by what the layer saved of it, so what the layer shows as chosen is the option the selector resolves that
-// selection to: one carrying an identity by that identity, one without by its bands. The real option builders and the
-// real selector; `compose` is the identity, so the selector is the class itself and its render is read, not mounted.
+import * as bandMath from '../bandMath/visualizations'
+import * as stack from '../stack/visualizations'
 
-vi.mock('~/compose', () => ({
-    compose: Component => Component,
-    composeHoC: () => Component => Component
-}))
-
-vi.mock('~/translate', () => ({
-    msg: key => (Array.isArray(key) ? key.join('.') : key)
-}))
-
-const {VisualizationSelector} = await import('~/app/home/map/imageLayerSource/visualizationSelector')
-const bandMath = await import('../bandMath/visualizations')
-const stack = await import('../stack/visualizations')
+// Band Math and Stack offer their inputs' styles as presets, re-expressed in their output's band names and grouped by
+// input. A selector resolves a layer's saved selection against these options: by the identity a preset carries, by its
+// bands when it has none. The options are what that resolution reads, so they are stated here, over the real builders.
 
 const RADAR = {id: 'v-radar', bands: ['VV', 'VH', 'VV'], type: 'rgb'}
 const RATIO = {id: 'v-ratio', bands: ['VV', 'VH', 'VV'], type: 'rgb', gamma: 2}
 const UNIDENTIFIED = {bands: ['VH'], type: 'continuous'}
-const USER_DEFINED = {id: 'u-1', bands: ['VV'], type: 'continuous', userDefined: true}
+const OVER_MISSING_BAND = {id: 'v-gone', bands: ['VV', 'ratio'], type: 'rgb'}
 
-const SCALAR = {dataType: {arrayDimensions: 0}}
-
-// Each type's own model over one asset with VV and VH, its bands output under their own names.
+// Each type's own model over one asset with VV and VH, its bands output under their own names unless renamed.
 const RECIPES = {
     'Band Math': {
         builder: bandMath,
-        recipeOf: visualizations => ({
+        recipeOf: (visualizations, {renamed = {}, images} = {}) => ({
             model: {
-                inputImagery: {images: [{imageId: 'i-1', type: 'ASSET', id: 'users/x/radar', visualizations}]},
-                outputBands: {outputImages: [{imageId: 'i-1', outputBands: [
-                    {name: 'VV', defaultOutputName: 'VV'},
-                    {name: 'VH', defaultOutputName: 'VH'}
-                ]}]}
+                inputImagery: {images: images || [{imageId: 'i-1', type: 'ASSET', id: 'users/x/radar', visualizations}]},
+                outputBands: {outputImages: [{imageId: 'i-1', outputBands: ['VV', 'VH'].map(name =>
+                    ({name, defaultOutputName: name, outputName: renamed[name]}))}]}
             }
         })
     },
     Stack: {
         builder: stack,
-        recipeOf: visualizations => ({
+        recipeOf: (visualizations, {renamed = {}, images} = {}) => ({
             model: {
-                inputImagery: {images: [{imageId: 'i-1', type: 'ASSET', id: 'users/x/radar', visualizations}]},
-                bandNames: {bandNames: [{imageId: 'i-1', bands: [
-                    {originalName: 'VV', outputName: 'VV'},
-                    {originalName: 'VH', outputName: 'VH'}
-                ]}]}
+                inputImagery: {images: images || [{imageId: 'i-1', type: 'ASSET', id: 'users/x/radar', visualizations}]},
+                bandNames: {bandNames: [{imageId: 'i-1', bands: ['VV', 'VH'].map(name =>
+                    ({originalName: name, outputName: renamed[name] || name}))}]}
             }
         })
     }
 }
 
-describe.each(Object.keys(RECIPES))('a %s layer', type => {
+describe.each(Object.keys(RECIPES))('the preset options of a %s layer', type => {
     const {builder, recipeOf} = RECIPES[type]
 
-    const selectorOver = (recipe, {selectedVisParams, userDefinedVisualizations = []} = {}) =>
-        new VisualizationSelector({
-            source: {id: 'this-recipe'},
-            recipe: {id: 'recipe-1'},
-            userDefinedVisualizations,
-            presetOptions: builder.visualizationOptions(recipe, {}),
-            availableBands: {VV: SCALAR, VH: SCALAR},
-            selectedVisParams
-        })
+    it('are the styles of an input labelled by what the preset shows, under the input\'s own name', () => {
+        const options = builder.visualizationOptions(recipeOf([RADAR]), {})
 
-    // The option the combo shows as its value, if it shows one.
-    const chosen = combo => combo.props.value === undefined
-        ? undefined
-        : combo.props.options.flatMap(({options}) => options).find(({value}) => value === combo.props.value)
-
-    const presetOf = (recipe, id) => builder.getPreSetVisualizations(recipe).find(preset => preset.id === id)
-
-    it('shows an identified preset it saved as chosen, labelled by its bands', () => {
-        const recipe = recipeOf([RADAR])
-
-        const combo = selectorOver(recipe, {selectedVisParams: presetOf(recipe, RADAR.id)}).render()
-
-        expect(chosen(combo).visParams.id).toBe(RADAR.id)
-        expect(chosen(combo).label).toBe('VV, VH, VV')
+        expect(options).toEqual([{
+            label: 'users/x/radar',
+            options: [{value: RADAR.id, label: 'VV, VH, VV', visParams: RADAR}]
+        }])
     })
 
-    it('keeps it chosen when its options are built again from the same recipe', () => {
-        const recipe = recipeOf([RADAR])
-        const selector = selectorOver(recipe, {selectedVisParams: presetOf(recipe, RADAR.id)})
-        const before = selector.render().props.value
+    it('group the styles of an input recipe under that recipe\'s name', () => {
+        const recipe = recipeOf([], {images: [{imageId: 'i-1', type: 'RECIPE_REF', id: 'r-1', visualizations: [RADAR]}]})
 
-        selector.props = {...selector.props, presetOptions: builder.visualizationOptions(structuredClone(recipe), {})}
+        const options = builder.visualizationOptions(recipe, {'r-1': 'Radar mosaic'})
 
-        expect(before).toBeDefined()
-        expect(selector.render().props.value).toBe(before)
+        expect(options.map(({label}) => label)).toEqual(['Radar mosaic'])
     })
 
-    it('shows a preset without an identity as chosen by its bands', () => {
-        const recipe = recipeOf([UNIDENTIFIED])
+    it('identify a preset without an identity by its bands', () => {
+        const [{options: [option]}] = builder.visualizationOptions(recipeOf([UNIDENTIFIED]), {})
 
-        const combo = selectorOver(recipe, {selectedVisParams: {bands: ['VH'], type: 'continuous'}}).render()
-
-        expect(chosen(combo).visParams.bands).toEqual(['VH'])
+        expect(option.value).toBe('VH')
     })
 
-    it('tells apart two presets over the same bands by their identities', () => {
-        const recipe = recipeOf([RADAR, RATIO])
+    it('keep two presets over the same bands apart by their identities', () => {
+        const [{options}] = builder.visualizationOptions(recipeOf([RADAR, RATIO]), {})
 
-        const combo = selectorOver(recipe, {selectedVisParams: presetOf(recipe, RATIO.id)}).render()
-
-        expect(chosen(combo).visParams).toMatchObject({id: RATIO.id, gamma: 2})
+        expect(options.map(({value}) => value)).toEqual([RADAR.id, RATIO.id])
+        expect(options[1].visParams).toMatchObject({id: RATIO.id, gamma: 2})
     })
 
-    it('shows a style the user defined as chosen, beside the presets', () => {
-        const combo = selectorOver(recipeOf([RADAR]), {
-            selectedVisParams: USER_DEFINED,
-            userDefinedVisualizations: [USER_DEFINED]
-        }).render()
+    it('express a style in the names its bands are output under', () => {
+        const [{options: [option]}] = builder.visualizationOptions(recipeOf([RADAR], {renamed: {VV: 'vertical'}}), {})
 
-        expect(chosen(combo).visParams).toBe(USER_DEFINED)
+        expect(option.visParams.bands).toEqual(['vertical', 'VH', 'vertical'])
+        expect(option.label).toBe('vertical, VH, vertical')
     })
 
-    it('shows nothing chosen for an identified selection no option carries, though a preset has its bands', () => {
-        const combo = selectorOver(recipeOf([RADAR]), {
-            selectedVisParams: {id: 'v-gone', bands: RADAR.bands, type: 'rgb'}
-        }).render()
+    it('leave out a style over a band the output does not have', () => {
+        const [{options}] = builder.visualizationOptions(recipeOf([OVER_MISSING_BAND, UNIDENTIFIED]), {})
 
-        expect(combo.props.value).toBeUndefined()
+        expect(options.map(({visParams}) => visParams.bands)).toEqual([['VH']])
     })
 })

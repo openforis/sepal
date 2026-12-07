@@ -4,42 +4,37 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {NEVER} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {allocationReviewInputs, allocationReviewState} from '#sepal/recipe/samplingDesign/allocationReview'
 import {actionBuilder} from '~/action-builder'
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import lookStyles from '~/style/look.module.css'
+import * as formatter from '~/translate'
 import {EventShield} from '~/widget/eventShield'
 import {PortalContainer, PortalContext} from '~/widget/portal'
+
+import * as tableView from './allocationTable'
 
 // The sample allocation the Allocation panel shows and applies: derived in its draft from the design as the edit would
 // leave it, with the record of what it was derived from, whenever the design's inputs are not those it was reviewed for -
 // as it opens, as it is edited and as what it reads changes under it - and applied by Apply or Enter, or cancelled. The
-// panel, its form panel and derivation binding, the requirements and the store are real; the panel chrome's activation
-// and the allocation table are substituted, the table showing the rows and uncertainty it is given.
+// panel, its form panel and derivation binding, the requirements, the activation and the store are real.
 
-const harness = vi.hoisted(() => ({wizard: null, table: null}))
+const harness = {table: null}
 
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/apiRegistry', () => ({default: {gee: {assetVersions$: () => NEVER}, recipe: {loadAll$: () => NEVER}}}))
-vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({
-    getRecipeType: () => harness.type, isImageSource: () => true
-}))
-vi.mock('~/widget/panelWizard', () => ({
-    withPanelWizard: () => Component => props => <Component {...props} panelWizard={harness.wizard}/>
-}))
-vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
-vi.mock('~/widget/form/assetCombo', () => ({FormAssetCombo: () => null}))
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: () => Component => props => <Component {...props} activatable={{active: true, deactivate: () => {}}}/>
-}))
-vi.mock('./allocationTable', () => ({AllocationTable: ({allocation, marginOfError, manual}) => {
-    harness.table = {allocation, marginOfError, manual}
-    return null
-}}))
+stubPanelApi(() => ({gee: {assetVersions$: () => NEVER}, recipe: {loadAll$: () => NEVER}}))
+stubPanelFunctions(formatter, {msg: key => key})
+
+// The table renders as it does; this tap lets a test read the rows and uncertainty the panel gives it.
+const RealAllocationTable = tableView.AllocationTable
+stubPanelFunctions(tableView, {AllocationTable: props => {
+    harness.table = {allocation: props.allocation, marginOfError: props.marginOfError, manual: props.manual}
+    return <RealAllocationTable {...props}/>
+}})
 
 const {samplingDesignRequirements} = await import('../../freshnessRequirements')
 const {samplingDesignDerivations} = await import('../../derivations')
@@ -47,13 +42,14 @@ const {allocationOutcome, marginOfErrorFor} = await import('../../sampling/alloc
 const {getDefaultSampleAllocation} = await import('../../sampling/defaultModel')
 const {SampleAllocation} = await import('./sampleAllocation')
 
-harness.type = {sourceRequirements: samplingDesignRequirements, derivedResults: samplingDesignDerivations}
+registerPanelRecipeTypes(() => [{
+    id: 'SAMPLING_DESIGN', sourceRequirements: samplingDesignRequirements, derivedResults: samplingDesignDerivations
+}])
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 let store, root, container
 
 beforeEach(() => {
-    harness.wizard = {next: vi.fn()}
     harness.table = null
 })
 
@@ -349,7 +345,7 @@ const open = async model => {
     const initial = {
         process: {
             loadedRecipes: {design: {id: 'design', type: 'SAMPLING_DESIGN', revision: 1, model, ui: {initialized: true}}},
-            recipes: [], tabs: [{id: 'design'}], projects: [], saveStates: {}
+            recipes: [], tabs: [{id: 'design'}], folders: [], saveStates: {}
         },
         dimensions: {width: 1024, height: 768}, assets: {user: [], other: []}
     }
@@ -361,16 +357,17 @@ const open = async model => {
     await act(async () => root.render(
         <Provider store={store}>
             <SourceRuntimeProvider>
-                <Recipe id='design'>
+                <PanelRecipe id='design'>
                     <EventShield>
                         <PortalContainer/>
                         <PortalContainer id='panels'/>
                         <PortalContext id='panels'><SampleAllocation/></PortalContext>
                     </EventShield>
-                </Recipe>
+                </PanelRecipe>
             </SourceRuntimeProvider>
         </Provider>
     ))
+    await openPanel('design', 'sampleAllocation')
     await settled()
 }
 

@@ -5,11 +5,16 @@ import {legacy_createStore as createStore} from 'redux'
 import {of, ReplaySubject} from 'rxjs'
 import {afterEach, describe, expect, it, vi} from 'vitest'
 
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as formatter from '~/translate'
 import {EventShield} from '~/widget/eventShield'
+import * as assetView from '~/widget/form/assetCombo'
+import {Notifications} from '~/widget/notifications'
 import {PortalContainer, PortalContext} from '~/widget/portal'
+import * as tooltipView from '~/widget/tooltip'
 
 // CCDC's breakpoint bands and Phenology's band, in their Sources panels, saved choosing a regression the selected
 // Classification's SVM does not provide (classifiedOutputRequirements, collectionClassifierRequirements.js): the real
@@ -17,24 +22,20 @@ import {PortalContainer, PortalContext} from '~/widget/portal'
 // saved is shown as saved, said wrong beside the field, until a choice the Classification provides repairs it.
 
 const loadRecipe$ = vi.fn()
-vi.mock('~/apiRegistry', () => ({default: {
+stubPanelApi(() => ({
     gee: {assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})},
     recipe: {load$: (...args) => loadRecipe$(...args), save$: () => of()}
-}}))
-vi.mock('~/translate', () => ({msg: (key, args) => [key, ...(args ? Object.values(args) : [])].join(' ')}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/widget/form/assetCombo', () => ({FormAssetCombo: () => null}))
-vi.mock('~/widget/tooltip', () => ({
+}))
+stubPanelFunctions(formatter, {msg: (key, args) => [key, ...(args ? Object.values(args) : [])].join(' ')})
+stubPanelFunctions(Notifications, {error: () => {}})
+stubPanelFunctions(assetView, {FormAssetCombo: () => null})
+stubPanelFunctions(tooltipView, {
     Tooltip: ({msg, children}) => msg ? <><span data-message>{[msg].flat().join(' ')}</span>{children}</> : children
-}))
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: () => Component => props => (
-        <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-    )
-}))
+})
+
 // Filled in once the declarations are imported: importing them from within the mock would never resolve.
-const registry = vi.hoisted(() => ({}))
-vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({getRecipeType: type => registry[type]}))
+const registry = {}
+registerPanelRecipeTypes(() => Object.values(registry))
 
 const {Sources: CcdcSources} = await import('../ccdc/panels/sources/sources')
 const {Sources: PhenologySources} = await import('../phenology/panels/sources/sources')
@@ -241,7 +242,7 @@ async function open({type, Sources, sources, records = {[CLASSIFICATION]: SVM}, 
             recipes: [CLASSIFICATION, ...Object.keys(records)].map(id => ({id, name: id, type: 'CLASSIFICATION', revision: 1})),
             recipeListing: {checkedAt: Date.now()},
             saveStates: {},
-            projects: [],
+            folders: [],
             tabs: []
         }
     }
@@ -257,14 +258,15 @@ async function open({type, Sources, sources, records = {[CLASSIFICATION]: SVM}, 
                 <PortalContainer id='test-portal'/>
                 <PortalContext id='test-portal'>
                     <EventShield>
-                        <Recipe id={ID}>
+                        <PanelRecipe id={ID}>
                             <Sources/>
-                        </Recipe>
+                        </PanelRecipe>
                     </EventShield>
                 </PortalContext>
             </SourceRuntimeProvider>
         </Provider>
     ))
+    await openPanel(ID, 'sources')
     await settled()
 }
 

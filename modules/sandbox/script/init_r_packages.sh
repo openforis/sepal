@@ -12,6 +12,7 @@ export JAVA_LD_LIBRARY_PATH=${JAVA_HOME}/lib/server:${JAVA_HOME}/lib
 # XLConnect runs java when it loads
 export PATH=${JAVA_HOME}/bin:${PATH}
 export R_DEFAULT_INTERNET_TIMEOUT=7200
+
 # Suppress Make's command echo, while retaining compiler warnings and errors.
 export MAKEFLAGS="${MAKEFLAGS:+$MAKEFLAGS }--silent --no-print-directory"
 
@@ -320,7 +321,9 @@ for (attempt in 1:2) {
 "
 
 echo "SEPAL_PROGRESS Installing GitHub R packages"
-R --no-echo -e "remotes::install_url(c($(rVector "${GITHUB_URLS[@]}")), repos='$CRAN_REPO/', build = FALSE)"
+# The CRAN step installed every dependency at its current version. Upgrading would also reinstall, from
+# source, each dependency whose install recorded a non-CRAN origin, as remotes can't tell its version.
+R --no-echo -e "remotes::install_url(c($(rVector "${GITHUB_URLS[@]}")), repos='$CRAN_REPO/', build = FALSE, upgrade = 'never')"
 
 echo "SEPAL_PROGRESS Installing R Torch runtime"
 R --no-echo -e "torch::install_torch(cuda_version = '12.8')"

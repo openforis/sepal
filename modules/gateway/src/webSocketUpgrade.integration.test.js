@@ -4,16 +4,24 @@ import {createServer} from 'node:http'
 import {after, before, describe, mock, test} from 'node:test'
 
 import express from 'express'
-import {of, Subject} from 'rxjs'
+import {Subject} from 'rxjs'
 import {WebSocket, WebSocketServer} from 'ws'
 
 import {LOGIN_SESSION_INVALIDATED} from '#sepal/event/definitions'
+
+import {MemoryRedis} from './testSupport/memoryRedis.js'
 
 // Websocket upgrades bypass Express, so the gateway guards them separately: over real HTTP, through the
 // real proxy and endpoint configuration, to a stand-in module that accepts every upgrade it is sent.
 
 const ALICE = {id: 2, username: 'alice', roles: [], status: 'ACTIVE'}
 const BOB = {id: 3, username: 'bob', roles: [], status: 'ACTIVE'}
+// Cached before Google refresh tokens were kept out of the user cache, as in a running deployment's Redis.
+const GOOGLE_TOKENS = {accessToken: 'access', accessTokenExpiryDate: Date.now() + 60 * 60 * 1000, projectId: 'a-project'}
+const CAROL = {
+    id: 4, username: 'carol', roles: [], status: 'ACTIVE',
+    googleTokens: {...GOOGLE_TOKENS, refreshToken: 'refresh', legacyProject: false}
+}
 const event$ = new Subject()
 
 const upstream = await startUpstream()
@@ -35,6 +43,7 @@ mock.module('./config.js', {
 const {Proxy} = await import('./proxy.js')
 const {webSocketUpgradeHandler} = await import('./webSocketUpgrade.js')
 const {createSandboxProxy} = await import('./sandbox/sandboxProxy.js')
+const {UserStore} = await import('./userStore.js')
 
 describe('a websocket upgrade', () => {
     for (const reason of ['logout', 'locked', 'invalidated']) {
@@ -76,6 +85,13 @@ describe('a websocket upgrade', () => {
 
         assert.equal(status, 101)
         assert.equal(JSON.parse(headers['sepal-user']).username, ALICE.username)
+    })
+
+    test('carries the access token and project into a sandbox, but not the refresh token', async () => {
+        const {status, headers} = await upgrade('/api/sandbox/jupyter/channels', CAROL)
+
+        assert.equal(status, 101)
+        assert.deepEqual(JSON.parse(headers['sepal-user']).googleTokens, GOOGLE_TOKENS)
     })
 
     test('does not forward a worker session sent by the client', async () => {
@@ -125,7 +141,7 @@ const startGateway = async () => {
     server.on('upgrade', webSocketUpgradeHandler({
         event$,
         sessionParser: fakeSessionParser,
-        userStore: {getUser$: username => of({alice: ALICE, bob: BOB}[username])},
+        userStore: cachedUsers(ALICE, BOB, CAROL),
         wss,
         sandboxProxy: createSandboxProxy({
             resolveTarget: async () => ({host: '127.0.0.1', port: upstream.port, sessionId: 'worker-session'}),
@@ -142,6 +158,12 @@ const startGateway = async () => {
         wss.close()
         server.close(resolve)
     })}
+}
+
+const cachedUsers = (...users) => {
+    const redis = new MemoryRedis()
+    users.forEach(user => redis.values.set(`user:${user.username}`, JSON.stringify(user)))
+    return UserStore(redis, new Subject())
 }
 
 // Stands in for the cookie session: the test names the logged-in user directly.

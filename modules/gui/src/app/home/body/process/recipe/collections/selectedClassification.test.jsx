@@ -1,17 +1,40 @@
-import {act, useEffect} from 'react'
+import {act, Fragment, useEffect} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {Observable, of} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
+import {createLoadRecipesById$} from '#sepal/recipe/source/recipeClosureLoader'
 import {actionBuilder} from '~/action-builder'
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {recipeActivationPath} from '~/app/home/body/process/recipeContext'
+import {PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, openStoredRecipe} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
+import * as closureLoader from '~/app/home/body/process/sourceRuntime/recipeClosureLoader'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as mapView from '~/app/home/map/map'
+import * as events from '~/eventPublisher'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {activateIn} from '~/widget/activation/activator'
 import {EventShield} from '~/widget/eventShield'
+import {Notifications} from '~/widget/notifications'
 import {PortalContainer, PortalContext} from '~/widget/portal'
+import * as tooltip from '~/widget/tooltip'
+
+import ccdc from '../ccdc/ccdc'
+import * as ccdcToolbar from '../ccdc/panels/ccdcToolbar'
+import {Options as CcdcOptions} from '../ccdc/panels/options/options'
+import {Retrieve as CcdcRetrieve} from '../ccdc/panels/retrieve/retrieve'
+import {Sources as CcdcSources} from '../ccdc/panels/sources/sources'
+import * as aoiLayer from '../map/aoi'
+import * as layerSources from '../map/recipeImageLayerSource'
+import * as assetDestination from '../retrieve/assetDestination'
+import * as workspaceDestination from '../retrieve/workspaceDestination'
+import {Retrieve as TimeSeriesRetrieve} from '../timeSeries/panels/retrieve/retrieve'
+import * as timeSeriesToolbar from '../timeSeries/panels/timeSeriesToolbar'
+import timeSeries from '../timeSeries/timeSeries'
 
 // The Classification a CCDC's or Time Series' Sources select, as the recipe's root and Sources read it for what they and
 // OPT, Retrieve and the charts offer of it (selectedClassification.js): one read for the recipe, landing in the session's
@@ -20,8 +43,8 @@ import {PortalContainer, PortalContext} from '~/widget/portal'
 // reads - the root's and Sources' (`ui`) apart from the runtime's (`runtime`) - Earth Engine, task submission, the roots'
 // map and toolbars and the workspace destination's check are the substitutes.
 
-const fake = vi.hoisted(() => ({storage: null, listing: [], requests: [], holding: false, notified: [], bandReads: 0}))
-vi.mock('~/apiRegistry', () => ({default: {
+const fake = {storage: null, listing: [], requests: [], holding: false, notified: [], bandReads: 0}
+stubPanelApi(() => ({
     gee: {
         loadTimeSeriesObservations$: () => of({features: []}),
         loadCCDCSegments$: () => of([]),
@@ -37,31 +60,23 @@ vi.mock('~/apiRegistry', () => ({default: {
         save$: request => fake.storage.save$(request)
     },
     tasks: {submit$: task => of(task)}
-}}))
-vi.mock('../../sourceRuntime/recipeClosureLoader', async () => {
-    const {createLoadRecipesById$} = await import('#sepal/recipe/source/recipeClosureLoader')
-    return {createLoadRecipesById$: () => createLoadRecipesById$({loadRecipe$: id => read$('runtime', id)})}
+}))
+stubPanelFunctions(closureLoader, {
+    createLoadRecipesById$: () => createLoadRecipesById$({loadRecipe$: id => read$('runtime', id)})
 })
-vi.mock('~/translate', () => ({msg: (key, args) => [[key].flat().join('.'), ...Object.values(args || {})].join(' ')}))
-vi.mock('~/user', () => ({isGoogleAccount: () => true}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: notification => fake.notified.push(notification)}}))
-vi.mock('~/widget/tooltip', () => ({
+stubMessages((key, args) => [[key].flat().join('.'), ...Object.values(args || {})].join(' '))
+stubPanelFunctions(events, {publishEvent: () => {}})
+stubPanelFunctions(Notifications, {error: notification => fake.notified.push(notification)})
+stubPanelFunctions(tooltip, {
     Tooltip: ({msg, children}) => msg ? <><span data-message>{[msg].flat().join(' ')}</span>{children}</> : children
-}))
-vi.mock('~/widget/form/assetCombo', () => ({FormAssetCombo: () => null}))
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: () => Component => props => (
-        <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-    )
-}))
-vi.mock('~/app/home/body/process/recipe/retrieve/assetDestination', () => ({
+})
+stubPanelFunctions(assetDestination, {
     AssetDestination: ({onValidityCheckChange}) => {
         useEffect(() => onValidityCheckChange(false), [])
         return null
     }
-}))
-vi.mock('~/app/home/body/process/recipe/retrieve/workspaceDestination', () => ({
+})
+stubPanelFunctions(workspaceDestination, {
     WorkspaceDestination: ({workspacePathInput, onValidityCheckChange}) => {
         useEffect(() => {
             workspacePathInput.set('downloads/series')
@@ -69,28 +84,19 @@ vi.mock('~/app/home/body/process/recipe/retrieve/workspaceDestination', () => ({
         }, [])
         return null
     }
-}))
+})
 // The roots' map and toolbars, so the panels they would open are the ones mounted beside them.
-vi.mock('~/app/home/map/map', async importOriginal => ({...await importOriginal(), Map: ({children}) => children}))
-vi.mock('../ccdc/panels/ccdcToolbar', () => ({CcdcToolbar: () => null}))
-vi.mock('../timeSeries/panels/timeSeriesToolbar', () => ({TimeSeriesToolbar: () => null}))
-vi.mock('../map/aoi', async importOriginal => ({...await importOriginal(), Aoi: () => null}))
-vi.mock('../map/recipeImageLayerSource', async importOriginal => ({...await importOriginal(), initializeLayers: () => {}}))
-
-const {addRecipeType} = await import('../../recipeTypeRegistry')
-const {default: ccdc} = await import('../ccdc/ccdc')
-const {default: timeSeries} = await import('../timeSeries/timeSeries')
-const {Sources: CcdcSources} = await import('../ccdc/panels/sources/sources')
-const {Options: CcdcOptions} = await import('../ccdc/panels/options/options')
-const {Retrieve: CcdcRetrieve} = await import('../ccdc/panels/retrieve/retrieve')
-const {Retrieve: TimeSeriesRetrieve} = await import('../timeSeries/panels/retrieve/retrieve')
-
-addRecipeType(ccdc())
-addRecipeType(timeSeries())
+stubPanelFunctions(mapView, {Map: ({children}) => children})
+stubPanelFunctions(ccdcToolbar, {CcdcToolbar: () => null})
+stubPanelFunctions(timeSeriesToolbar, {TimeSeriesToolbar: () => null})
+stubPanelFunctions(aoiLayer, {Aoi: () => null})
+stubPanelFunctions(layerSources, {initializeLayers: () => {}})
+registerPanelRecipeTypes(() => [ccdc(), timeSeries()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 let root, store, mounted
+let mounts = 0
 
 beforeEach(() => {
     fake.storage = recipeStorage({records: [
@@ -293,8 +299,10 @@ describe('what is offered of the Classification a CCDC\'s Sources select', () =>
         })
         expect(tmaskChoices()).toEqual([probability('Forest'), probability('Other')])
 
+        await activate('sources')
         await selectClassification(WATERS)
         await press('button.apply')
+        await activate('ccdcOptions')
 
         expect(tmaskChoices()).toEqual([probability('Water'), probability('Land')])
     })
@@ -600,7 +608,7 @@ const settled = async () => {
 const ROOTS = {CCDC: ccdc().components.recipe, TIME_SERIES: timeSeries().components.recipe}
 
 const open = async ({type = 'CCDC', breakpointBands = ['ndvi'], ccdcOptions = MODERATE, panels}) => {
-    mounted = {Root: ROOTS[type]}
+    mounted = {Root: ROOTS[type], activationId: `root-${++mounts}`}
     const recipe = recipeOf({type, breakpointBands, ccdcOptions})
     fake.storage.store(recipe)
     const initialState = {
@@ -611,7 +619,7 @@ const open = async ({type = 'CCDC', breakpointBands = ['ndvi'], ccdcOptions = MO
             saveStates: {},
             recipes: fake.listing.map(entry => entry.id === ID ? {...entry, type} : entry),
             recipeListing: {checkedAt: Date.now()},
-            projects: []
+            folders: []
         }
     }
     store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)
@@ -633,14 +641,26 @@ const show = async (panels, {withRoot = true} = {}) => {
                 <PortalContainer id='test-portal'/>
                 <PortalContext id='test-portal'>
                     <EventShield>
-                        <Recipe id={ID}>
+                        <PanelRecipe id={ID} activationId={mounted.activationId}>
                             {withRoot ? <Root/> : null}
                             {panels}
-                        </Recipe>
+                        </PanelRecipe>
                     </EventShield>
                 </PortalContext>
             </SourceRuntimeProvider>
         </Provider>
     ))
+    for (const panel of [panels].flat(Infinity).flatMap(element => element?.type === Fragment ? element.props.children : element)) {
+        if (panel) {
+            await activate(PANEL_IDS.get(panel.type))
+        }
+    }
     await settled()
 }
+
+// A panel the tab already shows stays open when it is shown again.
+const activate = panelId => act(async () => {
+    activateIn(recipeActivationPath(['activation', 'contexts', mounted.activationId], ID), panelId)
+})
+
+const PANEL_IDS = new Map([[CcdcSources, 'sources'], [CcdcOptions, 'ccdcOptions'], [CcdcRetrieve, 'retrieve'], [TimeSeriesRetrieve, 'retrieve']])

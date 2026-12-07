@@ -9,6 +9,17 @@ npm test              # Node test runner
 npm run testWatch     # Node test runner watch mode
 ```
 
+The composed credential test imports the real User routes and SSH-key handler. For development, install both
+modules' dependencies in dev-env before running the Gateway suite:
+
+```bash
+sepal npm-install user gateway
+sepal npm-test gateway
+```
+
+Gateway's development override mounts `modules/user` read-only, including its installed dependencies. The CI test
+image installs that module separately; the Gateway production image does not include it.
+
 ## Key Architecture
 
 ### Entry Point
@@ -34,6 +45,12 @@ Three-layer WebSocket system:
 3. **Events** (`websocket-events.js`): Routes events between clients and modules (MODULE_UP/DOWN, USER_UP/DOWN, SUBSCRIPTION_UP/DOWN, GOOGLE_ACCESS_TOKEN_*).
 
 Client registry in `websocket-client.js` (in-memory, keyed by clientId). Server registry in `websocket-server.js` (keyed by module name).
+
+**gui version** (`guiVersion.js`, `guiVersionRoute.js`): the gui is not an uplink module, so it gets no user data. The
+gateway reads `http://gui/version.json` once it listens, retrying while the gui cannot answer, and again on each
+`POST /gui/started`, which the gui container sends when it starts. That route sits outside `/api`, so Caddy never
+forwards it. Browsers get the version as a `guiVersion` event when they connect and whenever it changes, and compare
+it with their own. GUIs from before this report a build number instead, and get `clientVersionMismatch`.
 
 ### Sandbox App Routing
 - `sandboxSessionManager.resolveTarget` attributes a proxied sandbox request to a host in this
@@ -111,6 +128,11 @@ Client registry in `websocket-client.js` (in-memory, keyed by clientId). Server 
   including after foreground Google-token refresh. Authentication sets this request-local flag only after
   successful key validation; the restriction does not depend on worker/task metadata. The cached account retains its full privileges;
   browser sessions and username/password authentication retain theirs.
+- **Account management**: `setRequestUser` grants `account_management` to browser-session and username/password
+  requests only. It strips that role from API-key requests on every injection, including Google-token refresh;
+  cached account roles cannot grant it. User-service sensitive routes use the shared `requireAccountManagement`
+  guard. Account management does not grant administrator access, and administrator identity alone does not grant
+  account management to a workload key.
 - `getApiKeyContext`/`setApiKeyContext`/`removeApiKeyContext` read, set and strip that key-derived metadata.
   `getBrowserSessionUsername`/`setBrowserSessionUsername` access the separate cookie-backed login session.
   `API_KEY_CONTEXT_HEADER` retains the `sepal-session` wire name because external sandbox apps may read it;
@@ -118,14 +140,29 @@ Client registry in `websocket-client.js` (in-memory, keyed by clientId). Server 
 - **Metrics are admin-only**: `src/metricsAccess.js` answers 403 to any `/api/<module>/metrics[.json]` request
   from a user without `application_admin` (Prometheus scrapes as `sepaladmin`). Every Koa module serves
   `/metrics` behind its catch-all proxy, so the guard matches the path pattern, case-insensitively, not a list.
-- **Internal user-module endpoints**: `/api/user/auth/*` and `/api/user/nss/*` (`internalPaths` in `config/endpoints.js`)
-  answer 404; only the ssh-gateway calls them, directly. `proxyEndpoints` registers the block itself, so it always
-  precedes the `/api/user` proxy.
+- **Internal user-module endpoints**: `/api/user/auth/*`, `/api/user/nss/*`, `/api/user/google/refresh-access-token` and
+  `/api/user/sandbox-user` (`internalPaths` in `config/endpoints.js`) answer 404; only other modules call them,
+  directly. `proxyEndpoints`
+  registers the block itself, so it always precedes the `/api/user` proxy.
+- **Google token exchange** (`src/googleTokenExchange.js`, `src/googleTokenRoute.js`, `POST /api/google/token`): an OAuth
+  refresh-token grant whose refresh token is any API key `src/apiKeys.js` resolves (worker-session or task key), as
+  google-auth's `external_account_authorized_user` credentials in sandboxes post it. Has the user module refresh the
+  owner's grant, then answers with the token the account holds after it, rechecking the key and `ACTIVE` status. Registered before sessions and
+  authentication: the Basic credentials google-auth sends are placeholders. See
+  [sandbox Earth Engine credentials](../../docs/design/sandbox-earth-engine-credentials.md).
+- **Google tokens in forwarded users**: the user cache and the `sepal-user` header keep only `accessToken`,
+  `accessTokenExpiryDate` and `projectId` (`forwardableGoogleTokens` in `src/user.js`), also of cache entries and user
+  module answers that still carry the refresh token; the startup scan (`normalizeCache`) removes it from stored entries.
+  A refresh answer is merged only onto the grant the refresh started from (`applyGoogleTokenRefresh`), so a reconnect cached
+  meanwhile survives it. A 204 drops the tokens from the cache; the user module alone revokes.
 - **Websocket upgrades bypass Express**, so `src/webSocketUpgrade.js` repeats the guards for them: it strips
   `sepal-user` and `sepal-session`, refuses metrics paths, and proxies only endpoints marked `ws: true` in
   `config/endpoints.js` (plus `/api/ws` and the sandbox proxy); anything else is answered 404.
 - `src/googleAccessToken.js`: Background token refresh monitor. Refreshes 10 min before expiry with exponential backoff retry.
-- Both token-refresh paths use `userStore.updateGoogleTokens$`: merge only Google tokens into the current cached user, retry if a concurrent write changed that record, and forward the resulting current identity. Refresh failures reload current identity instead of forwarding the pre-refresh snapshot. If a foreground refresh succeeds but its cache write fails, forward the fresh tokens with reloaded current identity; an unavailable identity still prevents forwarding.
+- Both token-refresh paths use `userStore.updateGoogleTokens$` to merge tokens into the current cached user only
+  while its Google credentials match those at the start of the refresh. Each retry after a competing cache write
+  checks the credentials again. Foreground refresh failures reload the current identity. If the refresh succeeds
+  but the cache write fails, the same credential check applies to the reloaded identity before forwarding.
 - Initial user-cache loads use `SET NX`; a delayed backend response must use an already-populated cache entry rather than overwrite newer roles.
 - Full user snapshots (reloads on `sepal-user-updated`, logins, password resets) replace the cached user only with a higher `revision`, by the same compare-and-set, and answer the user the cache then holds. An equal revision keeps the cached copy, which can carry Google tokens refreshed since; a snapshot without a revision only fills an empty cache. Only a write that lands announces `userUpdated` or token events. A write is announced in the same tick as its Redis reply and the single client replies in order, so announcements follow the order writes landed; a second Redis client or an await between reply and announcement would break that. An answer, a read's included, can reach its caller after a newer write was announced, so consumers that keep role knowledge order it by revision. Logins and resets proceed as the answered user, read again after the session is ensured (a session held by another user is replaced first); one no longer `ACTIVE` is refused with 401, no session and no `sepal-user`. Non-browser Basic logins and worker/task API keys offer their user-module answer the same way and proceed only as an `ACTIVE` answered user, without a browser session. A foreground token refresh does not forward a user who is no longer `ACTIVE`.
 - `src/userStore.integration.test.js` runs against the Redis `GATEWAY_TEST_REDIS_URL` names, which must be disposable (each test writes and deletes its own `user:alice-<uuid>` key), and otherwise against `testSupport/memoryRedis.js`, which checks the rules but not atomicity.

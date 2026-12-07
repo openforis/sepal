@@ -2,82 +2,101 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {of, Subject, throwError} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
+import changeAlerts from '~/app/home/body/process/recipe/changeAlerts/changeAlerts'
+import * as chartPixelButtonModule from '~/app/home/body/process/recipe/charts/chartPixelButton'
+import * as retrieveButtonModule from '~/app/home/body/process/recipe/retrieve/retrieveButton'
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {ActivationContext} from '~/widget/activation/activationContext'
+import {EventShield} from '~/widget/eventShield'
+import {PortalContainer, PortalContext} from '~/widget/portal'
+import {SplitContext} from '~/widget/split/splitContext'
+import {TabContext} from '~/widget/tabs/tabContext'
+import toolbarButtonStyles from '~/widget/toolbar/toolbarButton.module.css'
 
-// What the toolbar offers over a source it has a description of, and over one it does not. A read that
-// failed leaves nothing to chart or export, however much configuration the recipe carries.
+import {observedSegmentsAsset, segmentsAssetMetadata} from '../observedReference.test.fixtures'
+import {ChangeAlertsToolbar} from './changeAlertsToolbar'
+import * as chartPixelModule from './chartPixel'
 
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('./chartPixel', () => ({CHART_OPERATIONS: [], ChartPixel: () => <output aria-label='chart'/>}))
-vi.mock('./retrieve/retrieve', () => ({Retrieve: () => null}))
-vi.mock('./reference/reference', () => ({Reference: () => null}))
-vi.mock('./date/date', () => ({Date: () => null}))
-vi.mock('./sources/sources', () => ({Sources: () => null}))
-vi.mock('./options/options', () => ({Options: () => null}))
-vi.mock('~/app/home/body/process/recipe', async importOriginal => ({
-    ...await importOriginal(),
-    setInitialized: () => {}
-}))
-vi.mock('~/app/home/body/process/recipe/mosaic/panels/radarMosaicOptions/options', () => ({Options: () => null}))
-vi.mock('~/app/home/body/process/recipe/opticalMosaic/panels/compositeOptions/compositeOptions', () => ({
-    createCompositeOptions: () => () => null
-}))
-vi.mock('~/app/home/body/process/recipe/planetMosaic/panels/options/options', () => ({Options: () => null}))
-vi.mock('~/widget/panelWizard', () => ({PanelWizard: ({children}) => <div>{children}</div>}))
-vi.mock('~/widget/toolbar/toolbar', () => ({
-    Toolbar: Object.assign(({children}) => <div>{children}</div>, {
-        ActivationButton: ({id, tooltip, error}) => <button aria-label={id} aria-invalid={Boolean(error)} title={tooltip}/>
-    })
-}))
-// The sections held back by their source, as the source requirements read them (selectedSourceStatus.js).
-const sections = vi.hoisted(() => ({problems: {}}))
-vi.mock('../../requirements/selectedSource', () => ({
-    withSourceProblems: () => Component => props => <Component {...props} sourceProblems={sections.problems}/>
-}))
-vi.mock('~/app/home/body/process/recipe/charts/chartPixelButton', () => ({
-    ChartPixelButton: ({disabled}) => <button aria-label='chart-pixel' disabled={disabled}/>
-}))
-vi.mock('../../retrieve/retrieveButton', () => ({
-    RetrieveButton: ({disabled}) => <button aria-label='retrieve' disabled={disabled}/>
-}))
-
-const {ChangeAlertsToolbar} = await import('./changeAlertsToolbar')
+// What the toolbar offers over a source it has a description of, and over one it does not, and which of its sections it
+// marks when the requirements hold one back. A read that failed leaves nothing to chart or export, however much
+// configuration the recipe carries. The toolbar, wizard, section buttons and requirement reads are the real ones, over a
+// real store and source runtime; the chart and Retrieve buttons, whose availability is read from the evidence of the
+// whole source chain, are stood in for by buttons showing whether the toolbar disables them.
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-const ALERTS = 'alerts-1'
-const SOURCE_KEY = 'RECIPE_REF:masking-1'
+const REFERENCE = {type: 'ASSET', id: 'users/x/segments'}
+const BROKEN_REFERENCE = {type: 'ASSET', id: 'users/x/broken'}
+const SEGMENTS = segmentsAssetMetadata({band: 'ndvi'})
+const WITHOUT_TIMING = {
+    type: 'Image',
+    bandNames: ['ndvi_rmse'],
+    bands: [{id: 'ndvi_rmse', data_type: {type: 'PixelType', precision: 'double', dimensions: 1}}],
+    properties: {}
+}
+
+const earthEngine = {failing: false}
+
+stubPanelApi(() => ({
+    gee: {
+        assetMetadata$: ({asset}) => earthEngine.failing
+            ? throwError(() => new Error('Earth Engine unreachable'))
+            : of(asset === BROKEN_REFERENCE.id ? WITHOUT_TIMING : SEGMENTS),
+        assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))}),
+        bands$: ({asset, includeProperties}) => {
+            if (earthEngine.failing) {
+                return throwError(() => new Error('Earth Engine unreachable'))
+            }
+            const {bands, properties} = asset === BROKEN_REFERENCE.id ? WITHOUT_TIMING : SEGMENTS
+            const described = bands.map(({id, data_type: {dimensions}}) => ({name: id, arrayDimensions: dimensions}))
+            return of(includeProperties ? {bands: described, properties} : described)
+        }
+    },
+    recipe: {save$: () => new Subject(), load$: () => new Subject(), loadAll$: () => of([])}
+}))
+stubMessages(key => [key].flat().join('.'))
+registerPanelRecipeTypes(() => [changeAlerts()])
+stubPanelFunctions(chartPixelModule, {ChartPixel: () => <output aria-label='chart'/>})
+stubPanelFunctions(chartPixelButtonModule, {
+    ChartPixelButton: ({disabled}) => <button aria-label='chart-pixel' disabled={disabled}/>
+})
+stubPanelFunctions(retrieveButtonModule, {
+    RetrieveButton: ({disabled}) => <button aria-label='retrieve' disabled={disabled}/>
+})
 
 let root, container
 
-afterEach(disposeInstalledSessions)
+beforeEach(() => {
+    earthEngine.failing = false
+})
 
-afterEach(() => {
-    sections.problems = {}
-    act(() => root?.unmount())
+afterEach(async () => {
+    await act(async () => root?.unmount())
     root = null
     container?.remove()
-    vi.restoreAllMocks()
+    disposeInstalledSessions()
 })
 
 describe('an initialized recipe', () => {
-    it('offers the chart and Retrieve while its source is described', () => {
-        render(alerts({
-            sourceKey: SOURCE_KEY,
-            status: 'OBSERVED',
-            segments: {bands: ['ndvi_rmse'], baseBands: [{name: 'ndvi', measures: ['value']}]}
-        }))
+    it('offers the chart and Retrieve while its source is described', async () => {
+        await render(alerts({evidence: observedSegmentsAsset(REFERENCE, SEGMENTS)}))
 
         expect(button('chart-pixel').disabled).toBe(false)
         expect(button('retrieve').disabled).toBe(false)
         expect(container.querySelector('output')).not.toBeNull()
     })
 
-    it('offers neither once a read of that source has failed', () => {
-        render(alerts({sourceKey: SOURCE_KEY, status: 'UNAVAILABLE'}))
+    it('offers neither once a read of that source has failed', async () => {
+        earthEngine.failing = true
+
+        await render(alerts({evidence: {sourceKey: observedSegmentsAsset(REFERENCE, SEGMENTS).sourceKey, status: 'UNAVAILABLE'}}))
 
         expect(button('chart-pixel').disabled).toBe(true)
         expect(button('retrieve').disabled).toBe(true)
@@ -86,32 +105,41 @@ describe('an initialized recipe', () => {
 })
 
 describe('a section held back by its source', () => {
-    it.each(['reference', 'date', 'sources'])('marks %s, saying why, and no other section', section => {
-        sections.problems = {[section]: 'What is wrong'}
+    it.each([
+        ['a reference with no timing bands', ['reference', 'sources'], {reference: BROKEN_REFERENCE, evidence: observedSegmentsAsset(BROKEN_REFERENCE, WITHOUT_TIMING)}],
+        ['a period that does not last', ['date'], {date: {monitoringDuration: 0}}],
+        ['data sets that do not cover the period', ['sources'], {sources: {dataSets: {LANDSAT: ['LANDSAT_9']}}, date: {monitoringEnd: '2015-01-01'}}]
+    ])('marks only the sections held back by %s', async (_case, sections, held) => {
+        await render(alerts(held))
 
-        render(alerts({sourceKey: SOURCE_KEY, status: 'OBSERVED'}))
-
-        expect(markedSections()).toEqual([section])
-        expect(button(section).title).toBe('What is wrong')
+        expect(markedSections()).toEqual(sections.map(section => `process.changeAlerts.panel.${section}.button`))
     })
 })
 
-const markedSections = () => [...container.querySelectorAll('button[aria-invalid="true"]')].map(button => button.getAttribute('aria-label'))
+const markedSections = () => [...container.querySelectorAll('button')]
+    .filter(({className}) => className.includes(toolbarButtonStyles.error))
+    .map(({textContent}) => textContent)
 
 const button = label => container.querySelector(`button[aria-label='${label}']`)
 
-const alerts = sourceEvidence => ({
-    id: ALERTS,
+const alerts = ({reference = REFERENCE, date, sources, evidence = observedSegmentsAsset(reference, SEGMENTS)}) => ({
+    id: 'alerts-1',
     type: 'CHANGE_ALERTS',
     model: {
-        reference: {type: 'RECIPE_REF', id: 'masking-1'},
-        sources: {band: 'ndvi', dataSets: {LANDSAT: ['LANDSAT_8']}},
-        options: {}
+        reference,
+        date: {
+            monitoringEnd: '2024-01-01', monitoringDuration: 2, monitoringDurationUnit: 'months',
+            calibrationDuration: 3, calibrationDurationUnit: 'months',
+            ...date
+        },
+        sources: {band: 'ndvi', dataSetType: 'OPTICAL', dataSets: {LANDSAT: ['LANDSAT_8']}, ...sources},
+        options: {corrections: ['SR']},
+        changeAlertsOptions: {minConfidence: 5, numberOfObservations: 3, minNumberOfChanges: 3}
     },
-    ui: {initialized: true, sourceEvidence}
+    ui: {initialized: true, sourceEvidence: evidence}
 })
 
-const render = recipe => {
+const render = async recipe => {
     const initialState = {
         dimensions: {width: 1024, height: 768},
         process: {loadedRecipes: {[recipe.id]: recipe}, tabs: [{id: recipe.id}], recipes: []}
@@ -121,11 +149,28 @@ const render = recipe => {
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
-    act(() => root.render(
+    await act(async () => root.render(
         <Provider store={store}>
-            <Recipe id={recipe.id}>
-                <ChangeAlertsToolbar/>
-            </Recipe>
+            <ActivationContext id='root'>
+                <SourceRuntimeProvider>
+                    <Recipe id={recipe.id}>
+                        <TabContext id={recipe.id} busyIn$={new Subject()}>
+                            <EventShield>
+                                <PortalContainer/>
+                                <PortalContainer id='panels'/>
+                                <PortalContext id='panels'>
+                                    <SplitContext.Provider value={{container, mode: 'grid', maximize: null}}>
+                                        <ChangeAlertsToolbar/>
+                                    </SplitContext.Provider>
+                                </PortalContext>
+                            </EventShield>
+                        </TabContext>
+                    </Recipe>
+                </SourceRuntimeProvider>
+            </ActivationContext>
         </Provider>
     ))
+    for (let i = 0; i < 20; i++) {
+        await act(async () => {})
+    }
 }

@@ -2,18 +2,21 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {Observable, of} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {Observable, of, Subscription} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import {selectFrom} from '~/stateUtils'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import errorIndicatorStyles from '~/widget/errorIndicator.module.css'
 import listItemStyles from '~/widget/listItem.module.css'
 import toolbarButtonStyles from '~/widget/toolbar/toolbarButton.module.css'
+import * as tooltip from '~/widget/tooltip'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
 
 // What the Band Math editor says when its output read finds an input lacking a band it includes: the Input imagery
@@ -22,10 +25,10 @@ import {tooltipText} from '~/widget/tooltip.test.fixtures'
 // runtime; Earth Engine answers each request when a test says so - an asset with its bands, the Band Math image with
 // its output or refusing it, as it refuses an image selecting a band its input lacks.
 
-const earthEngine = vi.hoisted(() => ({requests: []}))
+const earthEngine = {requests: []}
 
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', () => ({default: {
+const io = {storage: null}
+stubPanelApi(() => ({
     gee: {
         bands$: request => new Observable(subscriber => {
             earthEngine.requests.push({request, subscriber})
@@ -33,29 +36,15 @@ vi.mock('~/apiRegistry', () => ({default: {
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
     },
     recipe: {save$: request => io.storage.save$(request), load$: () => new Observable(), loadAll$: () => of(LISTING)}
-}}))
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
-// The Input imagery panel is open; no other panel is, and no button is pressed.
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: ({id}) => Component => props => id === 'inputImagery'
-        ? <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-        : null
 }))
-vi.mock('~/widget/activation/activator', () => ({
-    withActivators: () => Component => props => <Component {...props} activator={{
-        activatables: {button: {active: false, canActivate: true, toggle: () => {}}},
-        updateActivatables: () => {}
-    }}/>
-}))
+stubMessages((key, values) => values ? `${key} ${JSON.stringify(values)}` : key)
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltip, {
     Tooltip: ({msg, disabled, children}) => !disabled && [msg].flat().map(tooltipText).some(line => typeof line === 'string')
         ? <span data-tooltip={JSON.stringify([msg].flat().map(tooltipText).filter(line => typeof line === 'string'))}>{children}</span>
         : children
-}))
+})
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: bandMath} = await import('./bandMath')
 const {BandMathToolbar} = await import('./panels/bandMathToolbar')
 const {EventShield} = await import('~/widget/eventShield')
@@ -64,7 +53,7 @@ const {buildMapDependencyGraph} = await import('../outputs/mapDependencyGraph')
 const {readRecipeOutput} = await import('../outputs/recipeOutput')
 const {readRetrieveOutput} = await import('../retrieve/retrieveOutput')
 
-addRecipeType(bandMath())
+registerPanelRecipeTypes(() => [bandMath()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -74,31 +63,35 @@ const QUESTION = Object.freeze({recipeId: ID, product: {name: 'IMAGE_OUTPUT'}})
 const LISTING = [{id: ID, name: 'Math', type: 'BAND_MATH', revision: 1}, {id: 'inner', name: 'Inner', type: 'BAND_MATH', revision: 1}]
 
 let root, container, store, runtime
+let observers
 
 beforeEach(() => {
     earthEngine.requests = []
+    observers = new Subscription()
 })
-
-afterEach(disposeInstalledSessions)
 
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    observers.unsubscribe()
+    disposeInstalledSessions()
 })
 
 describe('an input lacking a band it includes', () => {
     it('is marked, with Input imagery, and Retrieve is not offered; the other input is not marked', async () => {
-        await open(recipeOver([input('i-1', 'i1', 'users/x/a', ['red', 'nir']), input('i-2', 'i2', 'users/x/b', ['swir'])]))
+        await open(recipeOver([input('i-1', 'i1', 'users/x/a', ['red', 'nir']), input('i-2', 'i2', 'users/x/b', ['swir'])]), {showInputs: false})
 
         await answer({assets: {'users/x/a': ['red'], 'users/x/b': ['swir']}})
 
-        expect(markedInputs()).toEqual(['i1'])
         expect(inputImageryMark()).toBe(UNAVAILABLE_BANDS)
-        expect(inputsInError()).toEqual(['i1'])
         expect(inputImageryInError()).toBe(true)
         expect(retrieveOffered()).toBe(false)
         expect(retrieveRead().output.diagnostics).toEqual([{code: 'CONFIGURATION_UNMET', section: 'process.panels.inputImagery.button'}])
+
+        await openPanel(ID, 'inputImagery')
+        expect(markedInputs()).toEqual(['i1'])
+        expect(inputsInError()).toEqual(['i1'])
     })
 
     // A saved recipe can hold two inputs of one source, each including its own bands.
@@ -219,7 +212,7 @@ describe('a configuration changed after an input was marked', () => {
 describe('an input Band Math lacking a band of its own input', () => {
     it('leaves the diagnosis upstream and marks this recipe\'s declaring input', async () => {
         const inner = {...recipeOver([input('i-1', 'i1', 'users/x/a', ['red', 'nir'])]), id: 'inner'}
-        await open(recipeOver([recipeInput('i-1', 'i1', inner.id, ['red', 'nir'])]), [inner])
+        await open(recipeOver([recipeInput('i-1', 'i1', inner.id, ['red', 'nir'])]), {records: [inner]})
 
         await answer({assets: {'users/x/a': ['red']}})
 
@@ -235,15 +228,13 @@ describe('an input Band Math lacking a band of its own input', () => {
 describe('the editor beside a map layer and a Retrieve', () => {
     it('shares their reading of the output', async () => {
         await open(recipeOver([input('i-1', 'i1', 'users/x/a', ['red'])]))
-        const layer = runtime.watchOutput$(QUESTION).subscribe()
-        const retrieve = runtime.watchOutput$(QUESTION).subscribe()
+        observers.add(runtime.watchOutput$(QUESTION).subscribe())
+        observers.add(runtime.watchOutput$(QUESTION).subscribe())
 
         await answer({assets: {'users/x/a': ['red']}, image: ['red']})
 
         expect(earthEngine.requests.filter(({request}) => request.recipe)).toHaveLength(1)
         expect(earthEngine.requests.filter(({request}) => request.asset)).toHaveLength(1)
-        layer.unsubscribe()
-        retrieve.unsubscribe()
     })
 })
 
@@ -274,7 +265,7 @@ const Runtime = withSourceRuntime()(({sourceRuntime}) => {
     return null
 })
 
-async function open(recipe, records = []) {
+async function open(recipe, {records = [], showInputs = true} = {}) {
     const initialState = {
         user: {currentUser: {googleTokens: {accessToken: 'token'}}},
         process: {
@@ -282,7 +273,7 @@ async function open(recipe, records = []) {
             recipes: LISTING,
             recipeListing: {checkedAt: Date.now()},
             saveStates: {},
-            projects: [],
+            folders: [],
             tabs: [{id: ID}]
         },
         assets: {user: [], other: []},
@@ -299,7 +290,7 @@ async function open(recipe, records = []) {
     await act(async () => root.render(
         <Provider store={store}>
             <SourceRuntimeProvider>
-                <Recipe id={ID}>
+                <PanelRecipe id={ID}>
                     <Runtime/>
                     <EventShield>
                         <PortalContainer/>
@@ -308,10 +299,11 @@ async function open(recipe, records = []) {
                             <BandMathToolbar/>
                         </PortalContext>
                     </EventShield>
-                </Recipe>
+                </PanelRecipe>
             </SourceRuntimeProvider>
         </Provider>
     ))
+    if (showInputs) await openPanel(ID, 'inputImagery')
     await settled()
 }
 

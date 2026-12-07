@@ -25,12 +25,12 @@ import {
     IMAGE_OUTPUT,
     INVALID as OUTPUT_INVALID,
     NEEDS_EVIDENCE as OUTPUT_PENDING,
-    readRecipeOutput,
+    readPhysicalOutputOf,
     READY as OUTPUT_READY,
     UNAVAILABLE as OUTPUT_UNAVAILABLE
 } from '../outputs/recipeOutput'
 import {OBSERVED, sourceEdgeOf, sourceKeyOf} from '../sources/sourceEvidence'
-import {establishesOwnDefect} from './referenceFeedback'
+import {establishesOwnDefect} from './referenceFindings'
 
 // Whether the sources a recipe selects meet what its type declares it needs of them, as the session stands: pure and
 // synchronous, starting nothing. A recipe type declares `sourceRequirements`:
@@ -182,11 +182,15 @@ export {PIXEL_SEGMENTS}
 // {declaration, selected, acquisition, providerChain, verdict, assetId?, missing?} for each requirement the recipe's type declares.
 // Local reads, in their declaration's place, are {declaration, local: true, item, acquisition, providerChain, ownVerdict,
 // verdict, unmetPrerequisites}, and so are the reads of requirements its output read judges, with `output: true`. Those
-// are read from the answers the source runtime holds (`heldFor`), which a type declaring them requires.
-export const readSourceRequirements = ({state, recipe, evidenceOwnerOf, heldFor, now}) => {
-    const declarations = getRecipeType(recipe.type)?.sourceRequirements || []
-    const local = readLocalRequirements(recipe, now)
-    const output = readOutputRequirementsOfState({state, recipe, heldFor})
+// are read from the answers the source runtime holds (`heldFor`), which a type declaring them requires. The type is
+// looked up by `recipeTypeOf`: the application's catalog, unless the caller holds its own.
+export const readSourceRequirements = ({recipeTypeOf = getRecipeType, ...question}) =>
+    readSourceRequirementsOf(question, recipeTypeOf(question.recipe.type))
+
+export const readSourceRequirementsOf = ({state, recipe, evidenceOwnerOf, heldFor, now}, type) => {
+    const declarations = sourceRequirementsOf(type)
+    const local = localReads(recipe, declarations, now)
+    const output = outputReadsOfState({state, recipe, heldFor}, type)
     // Without a requirement over a selected source, the reads are the recipe's local and output reads alone, each
     // reused while unchanged, and so is their list.
     if (!declarations.some(({role}) => role)) {
@@ -230,13 +234,16 @@ export const OUTPUT_READINESS = {
 const undeclared = reads => reads.filter(read => read.declaration === OUTPUT_READINESS)
 
 // Whether a type declares requirements its recipes' output read judges.
-export const isJudgedByOutput = type =>
-    (getRecipeType(type)?.sourceRequirements || []).some(isOutput)
+export const isJudgedByOutput = (type, recipeTypeOf = getRecipeType) =>
+    (recipeTypeOf(type)?.sourceRequirements || []).some(isOutput)
 
 // The reads of the requirements the recipe's output read judges, from that read: one for each item a refusal it owns,
 // of a code a declaration states, is about. What keeps the output from running is judged alike: a finding of readiness
 // is a refusal of the operations over it (#sepal/recipe/output/readiness).
-export const readOutputRequirements = ({recipe, output, recipeNames = NO_NAMES}) => {
+export const readOutputRequirements = ({recipe, output, recipeNames = NO_NAMES, recipeTypeOf = getRecipeType}) =>
+    outputReads({recipe, output, recipeNames, declarations: sourceRequirementsOf(recipeTypeOf(recipe.type))})
+
+const outputReads = ({recipe, output, recipeNames, declarations}) => {
     const said = {
         status: output.status,
         validity: output.dependencyValidity?.status || null,
@@ -250,7 +257,7 @@ export const readOutputRequirements = ({recipe, output, recipeNames = NO_NAMES})
     const byNames = OUTPUT_READS.get(recipe) || new WeakMap()
     OUTPUT_READS.set(recipe, byNames)
     const previous = byNames.get(recipeNames)
-    if (previous && previous.status === said.status && previous.validity === said.validity
+    if (previous && previous.declarations === declarations && previous.status === said.status && previous.validity === said.validity
         && previous.errorStatus === said.errorStatus && previous.errorRecipe === said.errorRecipe
         && previous.readiness === said.readiness
         && _.isEqual(previous.diagnostics, said.diagnostics)
@@ -258,9 +265,9 @@ export const readOutputRequirements = ({recipe, output, recipeNames = NO_NAMES})
         && _.isEqual(previous.validityDiagnostics, said.validityDiagnostics)) {
         return previous.reads
     }
-    const reads = heldUnlessDeclared(locatedRefusals((getRecipeType(recipe.type)?.sourceRequirements || []).filter(isOutput)
+    const reads = heldUnlessDeclared(locatedRefusals(declarations.filter(isOutput)
         .flatMap(declaration => readOutputDeclaration({recipe, output, recipeNames, declaration}))), output)
-    byNames.set(recipeNames, {...said, reads})
+    byNames.set(recipeNames, {...said, declarations, reads})
     return reads
 }
 
@@ -303,19 +310,28 @@ const NO_READS = Object.freeze([])
 
 const NO_DIAGNOSTICS = Object.freeze([])
 
+// One list for every type declaring none, so reads cached by their declarations stay cached for such a type.
+const NO_DECLARATIONS = Object.freeze([])
+
+export const sourceRequirementsOf = type => type?.sourceRequirements || NO_DECLARATIONS
+
 // The same, over the recipe's IMAGE_OUTPUT as the session and the runtime answer it now - asked to explain a refusal
 // (recipeOutput.js), so a refusal the session establishes alone still has what it does not hold read: one input found
 // lacking a band never keeps another's description from being read, and judged.
-export const readOutputRequirementsOfState = ({state, recipe, heldFor}) => {
+export const readOutputRequirementsOfState = ({recipeTypeOf = getRecipeType, ...question}) =>
+    outputReadsOfState(question, recipeTypeOf(question.recipe.type))
+
+const outputReadsOfState = ({state, recipe, heldFor}, type) => {
+    const declarations = sourceRequirementsOf(type)
     // Whatever its type declares, its image is held by what keeps it from running - judged from the runtime's answers.
-    if (!heldFor && !isJudgedByOutput(recipe.type)) {
+    if (!heldFor && !declarations.some(isOutput)) {
         return NO_READS
     }
     if (!heldFor) {
         throw new Error(`Requirements of ${recipe.type} are judged by its output read, which needs the runtime's answers (heldFor)`)
     }
     const loadedRecipes = state.process?.loadedRecipes || {}
-    const output = readRecipeOutput({
+    const output = readPhysicalOutputOf({
         recipe,
         product: {name: IMAGE_OUTPUT},
         graph: buildMapDependencyGraph({recipe, loadedRecipes}),
@@ -323,28 +339,32 @@ export const readOutputRequirementsOfState = ({state, recipe, heldFor}) => {
         currency: recordStalenessOfState(state),
         assetEvidence: assetEvidenceOfState(state),
         explain: true
-    })
-    return readOutputRequirements({recipe, output, recipeNames: recipeNamesOf(state)})
+    }, type)
+    return outputReads({recipe, output, recipeNames: recipeNamesOf(state), declarations})
 }
 
 // Why the requirements the recipe's output read judges refuse an operation, from what that read establishes of an item:
 // as configurationGate.
-export const outputRequirementGate = ({recipe, output, operation}) => {
-    const read = readOutputRequirements({recipe, output}).find(read => read.item && reasonFor(read, operation))
+export const outputRequirementGate = ({recipe, output, operation, declarations}) => {
+    const read = outputReads({recipe, output, recipeNames: NO_NAMES, declarations}).find(read => read.item && reasonFor(read, operation))
     return read
         ? {...reasonOf(read), section: read.declaration.section.label, withdraw: true}
         : null
 }
 
 // The reads of the requirements over the recipe's own configuration alone, at `now`: they need nothing of the session.
-export const readLocalRequirements = (recipe, now = Date.now()) => {
+export const readLocalRequirements = (recipe, now = Date.now(), recipeTypeOf = getRecipeType) =>
+    localReads(recipe, sourceRequirementsOf(recipeTypeOf(recipe.type)), now)
+
+// Read once for the declarations they were read by: a recipe read by another catalog's is read again.
+const localReads = (recipe, declarations, now = Date.now()) => {
     const expired = expiredDependencyEvidence(recipe, now)
     const cached = LOCAL_READS.get(recipe)
-    if (cached?.expired !== expired) {
-        const declarations = (getRecipeType(recipe.type)?.sourceRequirements || []).filter(isLocal)
+    if (cached?.expired !== expired || cached.declarations !== declarations) {
         const dependencyEvidence = dependency => publishedDependencyEvidence(recipe, dependency, now)
-        const reads = withPrerequisites(declarations.flatMap(declaration => readLocal(recipe, declaration, dependencyEvidence)))
-        LOCAL_READS.set(recipe, {expired, reads})
+        const reads = withPrerequisites(declarations.filter(isLocal)
+            .flatMap(declaration => readLocal(recipe, declaration, dependencyEvidence)))
+        LOCAL_READS.set(recipe, {expired, declarations, reads})
     }
     return LOCAL_READS.get(recipe).reads
 }
@@ -359,8 +379,8 @@ export const readKey = ({declaration, item}) => keyOf(declaration.id, item?.id)
 // is waited for: no reader can say whether anything will.
 // Wherever the recipe is shown, the consumer requesting the operation watches the evidence it needs (sourceRuntime.js),
 // so what is held is being read.
-export const requestGate = ({state, recipe, operation, evidenceOwnerOf, heldFor, now}) =>
-    requestGateOf(readSourceRequirements({state, recipe, evidenceOwnerOf, heldFor, now}), operation)
+export const requestGate = ({state, recipe, operation, evidenceOwnerOf, heldFor, now, recipeTypeOf}) =>
+    requestGateOf(readSourceRequirements({state, recipe, evidenceOwnerOf, heldFor, now, recipeTypeOf}), operation)
 
 // The same, judged from the recipe's reads (readSourceRequirements), for a caller asking more than one question of them.
 // A finding withdraws it whatever another requirement is still to establish. A refusal a requirement states - local,
@@ -378,8 +398,8 @@ export const requestGateOf = (reads, operation) => {
 
 // Why the recipe's own configuration refuses an operation, if it does: {wait, withdraw, code, section, read}, decided
 // from the recipe alone, whatever its sources or its output read as.
-export const configurationGate = ({recipe, operation}) => {
-    const read = readLocalRequirements(recipe).find(read => reasonFor(read, operation))
+export const configurationGate = ({recipe, operation, now, declarations = sourceRequirementsOf(getRecipeType(recipe.type))}) => {
+    const read = localReads(recipe, declarations, now).find(read => reasonFor(read, operation))
     return read
         ? {...reasonOf(read), section: read.declaration.section.label, withdraw: true}
         : null
@@ -387,8 +407,8 @@ export const configurationGate = ({recipe, operation}) => {
 
 // What the requirement an operation over the recipe is held to establishes, where it is met - the measures a segment
 // chart can plot, say: its SUPPORTED verdict, or null.
-export const establishedFor = ({state, recipe, operation, evidenceOwnerOf, heldFor, now}) =>
-    establishedIn(readSourceRequirements({state, recipe, evidenceOwnerOf, heldFor, now}), operation)
+export const establishedFor = ({state, recipe, operation, evidenceOwnerOf, heldFor, now, recipeTypeOf}) =>
+    establishedIn(readSourceRequirements({state, recipe, evidenceOwnerOf, heldFor, now, recipeTypeOf}), operation)
 
 // The same, judged from the recipe's reads (readSourceRequirements).
 export const establishedIn = (reads, operation) => {

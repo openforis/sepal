@@ -3,41 +3,29 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {of, Subject} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {EventShield} from '~/widget/eventShield'
-import {Form} from '~/widget/form'
-import {withForm} from '~/widget/form/form'
-import {PortalContainer} from '~/widget/portal'
+import {Notifications} from '~/widget/notifications'
+import {PortalContainer, PortalContext} from '~/widget/portal'
+
+import {Sources} from './sources'
 
 // Which breakpoint bands the CCDC sources panel offers, and where the classifier-derived ones come from.
 //
 // They are offered in the simple view, while the classification that produces them is selected under More.
 // So opening the panel on a saved classification has to read it, whichever view is showing.
 //
-// The panel body and the real band vocabulary are rendered; the panel chrome and the recipe read are the
-// substitutes.
+// The pane, its form and the band vocabulary are real. The recipe read is controlled by each case.
 
-vi.mock('~/translate', () => ({
-    msg: (key, args) => [key, ...(args ? Object.values(args) : [])].join(' ')
-}))
-vi.mock('~/app/home/body/process/recipeFormPanel', () => ({
-    RecipeFormPanel: ({children}) => <div>{children}</div>,
-    recipeFormPanel: () => Component => Component
-}))
-// Reading recipes is what this substitutes; the form, the session's recipe cache and the band vocabulary are real.
+stubMessages((key, args) => [key, ...(args ? Object.values(args) : [])].join(' '))
 // Every read is recorded, so a read nobody asked for is visible.
-vi.mock('~/apiRegistry', () => ({default: {recipe: {load$: recipeId => recipeRead(recipeId)}}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-// Panel chrome, not the controls under test. Every form control stays real.
-vi.mock('~/widget/form', async importOriginal => {
-    const {Form} = await importOriginal()
-    return {Form: {...Form, PanelButtons: ({children}) => <div>{children}</div>}}
-})
-
-const {Sources} = await import('./sources')
+stubPanelApi(() => ({recipe: {load$: id => recipeRead(id)}}))
+stubPanelFunctions(Notifications, {error: () => {}})
 
 const recipeRead = recipeId => {
     read.push(recipeId)
@@ -52,11 +40,18 @@ const PROBABILITY = 'process.classification.bands.probability Forest'
 const ORDINARY_BAND = 'blue'
 
 describe('the breakpoint bands a saved classification contributes', () => {
-    it('are offered in the simple view, before the classification selector is shown', async () => {
-        await open({classification: CLASSIFICATION})
+    it('are offered in the simple view with the classification selector hidden', async () => {
+        const held = new Subject()
+        await open({classification: CLASSIFICATION}, {load$: () => held})
+        await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'button.less').click())
+
+        expect(container.querySelector('[data-label="process.ccdc.panel.sources.form.classification.label"]')).toBeNull()
+        await act(async () => {
+            held.next(classificationRecipe())
+            held.complete()
+        })
 
         expect(offeredBands()).toEqual(expect.arrayContaining([REGRESSION, PROBABILITY]))
-        // One read, for Sources - nothing was cached for it, and the selector is not even rendered.
         expect(read).toEqual([CLASSIFICATION])
     })
 
@@ -69,7 +64,7 @@ describe('the breakpoint bands a saved classification contributes', () => {
     })
 
     it('are withdrawn when the classification is cleared', async () => {
-        await open({classification: CLASSIFICATION, advanced: true})
+        await open({classification: CLASSIFICATION})
         expect(offeredBands()).toEqual(expect.arrayContaining([REGRESSION, PROBABILITY]))
 
         await clearClassification()
@@ -81,7 +76,7 @@ describe('the breakpoint bands a saved classification contributes', () => {
 
     it('are not restored by a read that was still in flight when it was cleared', async () => {
         const held = new Subject()
-        await open({classification: CLASSIFICATION, advanced: true}, {load$: () => held})
+        await open({classification: CLASSIFICATION}, {load$: () => held})
 
         await clearClassification()
         await act(async () => {
@@ -113,50 +108,43 @@ const classificationRecipe = () => ({
 
 let root, container, store, read, load$
 
-const fields = {
-    advanced: new Form.Field(),
-    dataSetType: new Form.Field(),
-    dataSets: new Form.Field(),
-    asset: new Form.Field(),
-    validAsset: new Form.Field(),
-    cloudPercentageThreshold: new Form.Field(),
-    classification: new Form.Field(),
-    breakpointBands: new Form.Field()
-}
-
 beforeEach(() => {
     read = []
     load$ = () => of(classificationRecipe())
 })
 
-afterEach(disposeInstalledSessions)
-
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
-    vi.restoreAllMocks()
+    disposeInstalledSessions()
 })
 
 // A cold cache: nothing is loaded, so the read Sources hold is what reaches the record.
-const open = ({classification, advanced}, {load$: reads} = {}) => {
+const open = async ({classification}, {load$: reads} = {}) => {
     if (reads) {
         load$ = reads
     }
-    const Host = withForm({fields})(({form, inputs}) => (
-        <Sources
-            form={form}
-            recipeId={RECIPE}
-            inputs={inputs}
-            corrections={['SR']}
-        />
-    ))
     const initialState = {
         dimensions: {width: 1024, height: 768},
         process: {
-            loadedRecipes: {[RECIPE]: {id: RECIPE, type: 'CCDC', model: {}}},
+            loadedRecipes: {[RECIPE]: {
+                id: RECIPE,
+                type: 'CCDC',
+                ui: {initialized: true},
+                model: {
+                    sources: {
+                        dataSetType: 'OPTICAL',
+                        dataSets: {LANDSAT: ['LANDSAT_8']},
+                        cloudPercentageThreshold: 100,
+                        classification,
+                        breakpointBands: []
+                    },
+                    options: {corrections: ['SR']}
+                }
+            }},
             recipes: [{id: CLASSIFICATION, name: 'A classification', type: 'CLASSIFICATION'}],
-            projects: [],
+            folders: [],
             tabs: []
         }
     }
@@ -165,21 +153,18 @@ const open = ({classification, advanced}, {load$: reads} = {}) => {
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
-    return act(async () => root.render(
+    await act(async () => root.render(
         <Provider store={store}>
             <PortalContainer/>
-            <EventShield>
-                <Recipe id={RECIPE}>
-                    <Host values={{
-                        advanced,
-                        dataSetType: 'OPTICAL',
-                        dataSets: ['LANDSAT_8'],
-                        cloudPercentageThreshold: 100,
-                        classification,
-                        breakpointBands: []
-                    }}/>
-                </Recipe>
-            </EventShield>
+            <PortalContainer id='sources-panel'/>
+            <PortalContext id='sources-panel'>
+                <EventShield>
+                    <PanelRecipe id={RECIPE}>
+                        <Sources/>
+                    </PanelRecipe>
+                </EventShield>
+            </PortalContext>
         </Provider>
     ))
+    await openPanel(RECIPE, 'sources')
 }

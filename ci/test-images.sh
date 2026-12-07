@@ -1,42 +1,41 @@
 #!/bin/bash
 # The tests of Jenkins builds, which test each module right after building it. For a module or check with a suite in
-# ci/tests.yml, this builds its test image and runs the suite, unless the images its run uses (its own and its
-# services') are those of its last successful test in this job. It stops at the first suite that fails. The suites
-# of a build go to a pending record, which becomes this job's record once every suite has passed.
+# ci/tests.yml, this prepares its test image. It reuses any passing fingerprint with the same images and runtime
+# settings, or runs the suite and records its pass immediately. It stops at the first suite that fails.
 #
-#   begin              starts this build's pending record
+#   begin              starts this build's suite checklist
 #   run name...        tests those of the named modules and checks that have a suite
 #   complete           checks that this build has tested every suite exactly once
-#   record             makes the pending record this job's record
 #   build suite...     builds the test images of the suites
 #   build-module name [options...] builds a module's production and test images together
 #   service-logs       keeps the logs of the test services in BUILD_LOGS
 #   clean [pattern...] removes the containers, networks, volumes and test images of the Compose project, and the
 #                      images matching the reference patterns that no container uses
 #
-# Environment: WORKSPACE (the repository), TEST_PROJECT (the Compose project of the test resources), and for
-# begin, run, complete and record, TEST_RECORD (the file holding this job's record). The console and BUILD_LOGS are
-# those of ci/console.sh. CLEAN=true marks a clean build: every suite runs whatever the record holds, test images build
+# Environment: WORKSPACE (the repository), TEST_PROJECT (the Compose project of the test resources), and
+# TEST_CACHE (the database of passing fingerprints). The console and BUILD_LOGS are those of ci/console.sh.
+# CLEAN=true marks a clean build: every suite runs whatever the cache holds, test images build
 # on the latest base images (except those of the modules in LOCAL_BASE), and check images without cache.
 # TEST_IMAGE_BUILT=true tells run that build-module has already built this module's test image.
 set -euo pipefail
 
 TESTS=$WORKSPACE/ci/tests.yml
-PENDING=${TEST_RECORD:-}.new
 export COMPOSE_PROJECT_NAME=$TEST_PROJECT
 source "$(dirname "${BASH_SOURCE[0]}")/console.sh"
+TESTED_SUITES=$BUILD_LOGS/tested-suites
+CACHE_HELPER=$WORKSPACE/ci/test-cache.py
+TEST_RUN=(run --rm --no-TTY --env NO_COLOR=1)
 
 function main {
     case ${1:-} in
         begin) begin ;;
         run) shift; run "$@" ;;
         complete) complete ;;
-        record) record ;;
         build) shift; build "$@" ;;
         build-module) shift; build_module "$@" ;;
         service-logs) service_logs ;;
         clean) shift; clean "$@" ;;
-        *) echo "Usage: $0 begin | run name... | complete | record | build suite... | build-module name [options...] | service-logs" \
+        *) echo "Usage: $0 begin | run name... | complete | build suite... | build-module name [options...] | service-logs" \
                 "| clean [image-pattern...]" >&2
             exit 2 ;;
     esac
@@ -44,26 +43,19 @@ function main {
 
 function begin {
     suites > /dev/null
-    mkdir -p "$(dirname "$TEST_RECORD")"
-    : > "$PENDING"
+    mkdir -p "$BUILD_LOGS"
+    : > "$TESTED_SUITES"
     if clean_build; then
         echo "A clean build: every suite runs"
-    elif [[ ! -e $TEST_RECORD ]]; then
-        echo "No suite has passed in this job yet: every suite runs"
-    elif ! cat "$TEST_RECORD" > /dev/null 2>&1; then
-        warn "cannot read $TEST_RECORD: every suite runs"
     fi
 }
 
 function run {
-    local list name previous=''
+    local list name
     list=$(suites)
-    if ! clean_build; then
-        previous=$(cat "$TEST_RECORD" 2> /dev/null) || previous=''
-    fi
     for name in "$@"; do
         if grep -qxF "$name" <<< "$list"; then
-            test_suite "$name" "$previous"
+            test_suite "$name"
         fi
     done
 }
@@ -71,17 +63,13 @@ function run {
 function complete {
     local list tested missing repeated
     list=$(suites)
-    tested=$(cut -d' ' -f1 "$PENDING" | sort)
+    tested=$(sort "$TESTED_SUITES")
     missing=$(comm -23 <(sort <<< "$list") <(uniq <<< "$tested"))
     repeated=$(uniq -d <<< "$tested")
     [[ -z $missing ]] || echo "${FAILED}Not tested in this build: $(xargs <<< "$missing")${PLAIN}"
     [[ -z $repeated ]] || echo "${FAILED}Tested more than once in this build: $(xargs <<< "$repeated")${PLAIN}"
     [[ -z $missing$repeated ]] || return 1
-    echo "${PASSED}Every suite has passed, or is unchanged since it passed${PLAIN}"
-}
-
-function record {
-    mv -f "$PENDING" "$TEST_RECORD" || warn "cannot update $TEST_RECORD: the next build runs these suites again"
+    echo "${PASSED}Every suite passed or reused a cached pass${PLAIN}"
 }
 
 function build {
@@ -142,20 +130,27 @@ function clean {
     remove_unused "$TEST_PROJECT/*" "$@"
 }
 
-# Runs the suite unless the images its run uses are those of its last successful test; once it passes, or when it
-# is unchanged, it goes to the pending record
 function test_suite {
-    local suite=$1 previous=$2 images line
-    logged "$suite" "test image" prepare "$suite"
-    images=$(tests config --images "$suite" | sort)
-    line="$suite $(fingerprint "$images")"
-    if grep -qxF "$line" <<< "$previous"; then
-        echo "$suite: tests unchanged"
+    local suite=$1 fingerprint status
+    logged "$suite" "test image" prepare "$suite" || return
+    fingerprint=$(tests config --format json --no-path-resolution "$suite" |
+        python3 "$CACHE_HELPER" fingerprint "${TEST_RUN[@]}") || return
+    if ! clean_build && python3 "$CACHE_HELPER" contains "$TEST_CACHE" "$suite" "$fingerprint"; then
+        echo "$suite: tests skipped (cached pass for identical test inputs)"
     else
-        # No terminal, and no colours from tools that colour without one, such as Vitest under CI
-        logged "$suite" tests tests run --rm --no-TTY --env NO_COLOR=1 "$suite"
+        if logged "$suite" tests tests "${TEST_RUN[@]}" "$suite"; then
+            if ! python3 "$CACHE_HELPER" record "$TEST_CACHE" "$suite" "$fingerprint"; then
+                warn "cannot save $suite's passing fingerprint"
+            fi
+        else
+            status=$?
+            if ! python3 "$CACHE_HELPER" discard "$TEST_CACHE" "$suite" "$fingerprint"; then
+                warn "cannot invalidate $suite's passing fingerprint"
+            fi
+            return "$status"
+        fi
     fi
-    echo "$line" >> "$PENDING"
+    echo "$suite" >> "$TESTED_SUITES"
 }
 
 # Builds the suite's test image, and fetches the images of its services, whose IDs its fingerprint reads. Not with
@@ -166,11 +161,6 @@ function prepare {
     tests config --images "$1" | while read -r image; do
         docker image inspect "$image" > /dev/null 2>&1 || docker pull --quiet "$image" || return
     done
-}
-
-# The test configuration, with the IDs of the images
-function fingerprint {
-    { cat "$0" "$TESTS"; xargs docker image inspect --format '{{.Id}}' <<< "$1"; } | sha256sum | cut -d' ' -f1
 }
 
 # The services under the suite profile. Finding none fails, since a build without suites would push untested images.

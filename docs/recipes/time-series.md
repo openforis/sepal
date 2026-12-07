@@ -345,8 +345,8 @@ Known limitations and follow-ups are tracked in the [workplan](../design/workpla
 - `modules/gui/src/app/home/body/process/recipe/collections/classifiedOutputSources.test.jsx`: CCDC's and Phenology's retained
   classified outputs named in their choice and refusal - the label of the Classification selected before, the class
   fallback, the current label winning - with Apply refused, and while the Classification is read and after repair.
-  `retrieve/retrieveDestinationCompatibility.test.jsx`: Retrieve's kept selection named only as its
-  owner says.
+- `modules/gui/src/app/home/body/process/recipe/timeSeries/panels/retrieve/retrieveClassifiedOutputs.test.jsx`:
+  the retained indicator is named and held while its Classification is read, and is submitted once ready.
 - `lib/js/shared/test/recipe/output/type/ccdc.test.js`, `modules/gee/test/jobs/ee/ccdc/loadSegmentsReadiness.test.js`
   and `modules/gui/src/app/home/body/process/recipe/ccdc/tmaskRequirement.test.jsx`: the TMask rule per operation,
   presets and selections execution does not pass, the server refusal and the pair Earth Engine is given, and through

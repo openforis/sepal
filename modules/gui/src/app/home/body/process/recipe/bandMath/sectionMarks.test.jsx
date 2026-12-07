@@ -3,27 +3,31 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {Observable, of} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import {selectFrom} from '~/stateUtils'
+import * as formatter from '~/translate'
 import crudItemStyles from '~/widget/crudItem.module.css'
 import errorIndicatorStyles from '~/widget/errorIndicator.module.css'
 import listItemStyles from '~/widget/listItem.module.css'
 import toolbarButtonStyles from '~/widget/toolbar/toolbarButton.module.css'
+import {stubTooltipTexts} from '~/widget/tooltipTexts.test.fixtures'
 
 // What the Band Math editor marks about its sections: the toolbar buttons, and the rows of the lists their panels show,
 // each from what the section's own rules or the output read find - one section's problem never hiding another's. The
 // real toolbar, lists and commits over a real store and source runtime; Earth Engine answers each request when a test says
 // so.
 
-const earthEngine = vi.hoisted(() => ({requests: []}))
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', () => ({default: {
+const earthEngine = {requests: []}
+const io = {storage: null}
+const LISTING = [{id: 'band-math-1', name: 'Math', type: 'BAND_MATH', revision: 1}]
+stubPanelApi(() => ({
     gee: {
         bands$: request => new Observable(subscriber => {
             earthEngine.requests.push({request, subscriber})
@@ -31,29 +35,10 @@ vi.mock('~/apiRegistry', () => ({default: {
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
     },
     recipe: {save$: request => io.storage.save$(request), load$: () => new Observable(), loadAll$: () => of(LISTING)}
-}}))
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
-// Input imagery and Output bands are open; no other panel is, and no button is pressed.
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: ({id}) => Component => props => ['inputImagery', 'outputBands'].includes(id)
-        ? <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-        : null
 }))
-vi.mock('~/widget/activation/activator', () => ({
-    withActivators: () => Component => props => <Component {...props} activator={{
-        activatables: {button: {active: false, canActivate: true, toggle: () => {}}},
-        updateActivatables: () => {}
-    }}/>
-}))
-// A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
-    Tooltip: ({msg, disabled, children}) => !disabled && [msg].flat().some(line => typeof line === 'string')
-        ? <span data-tooltip={JSON.stringify([msg].flat().filter(line => typeof line === 'string'))}>{children}</span>
-        : children
-}))
+stubPanelFunctions(formatter, {msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key})
+stubTooltipTexts()
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: bandMath} = await import('./bandMath')
 const {BandMathToolbar} = await import('./panels/bandMathToolbar')
 const {commitRecipe} = await import('~/app/home/body/process/recipe/editing/derivedResult')
@@ -61,12 +46,11 @@ const {configurationGate, requestGate} = await import('../requirements/sourceReq
 const {EventShield} = await import('~/widget/eventShield')
 const {PortalContainer, PortalContext} = await import('~/widget/portal')
 
-addRecipeType(bandMath())
+registerPanelRecipeTypes(() => [bandMath()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const ID = 'band-math-1'
-const LISTING = [{id: ID, name: 'Math', type: 'BAND_MATH', revision: 1}]
 const ASSET = 'users/x/a'
 
 let root, container, store
@@ -97,7 +81,7 @@ describe('an output image left without bands by unselecting the band it output',
         expect(outputImageOf('i-1').outputBands).toEqual([])
         expect(inError(OUTPUT_BANDS)).toBe(true)
         expect(buttonTooltip(OUTPUT_BANDS)).toEqual(expect.stringContaining('process.bandMath.requirement.noOutputBands'))
-        expect(outputRowsInError()).toEqual(['i1'])
+        expect(await outputRowsInError()).toEqual(['i1'])
         expect(imageOutputGate()).toMatchObject({withdraw: true, code: 'CONFIGURATION_UNMET', section: OUTPUT_BANDS})
 
         await setModel(model => ({
@@ -109,7 +93,7 @@ describe('an output image left without bands by unselecting the band it output',
         await reopen()
 
         expect(inError(OUTPUT_BANDS)).toBe(false)
-        expect(outputRowsInError()).toEqual([])
+        expect(await outputRowsInError()).toEqual([])
     })
 })
 
@@ -122,7 +106,7 @@ describe('Output bands without any output image', () => {
         expect(inError(OUTPUT_BANDS)).toBe(false)
         expect(unfinished(OUTPUT_BANDS)).toBe(true)
         expect(buttonTooltip(OUTPUT_BANDS)).toEqual(expect.stringContaining('process.bandMath.requirement.noOutputImages'))
-        expect(document.body.textContent).toContain(OUTPUT_GUIDANCE)
+        expect(await outputBandsText()).toContain(OUTPUT_GUIDANCE)
         expect(ownConfigurationGate()).toMatchObject({code: 'CONFIGURATION_UNMET'})
         expect(imageOutputGate()).toMatchObject({withdraw: true, code: 'CONFIGURATION_UNMET', section: OUTPUT_BANDS})
 
@@ -142,7 +126,7 @@ describe('Output bands without any output image', () => {
         expect(imageOutputGate()).toMatchObject({withdraw: false})
         expect(inError(OUTPUT_BANDS)).toBe(false)
         expect(unfinished(OUTPUT_BANDS)).toBe(false)
-        expect(document.body.textContent).not.toContain(OUTPUT_GUIDANCE)
+        expect(await outputBandsText()).not.toContain(OUTPUT_GUIDANCE)
 
         await setModel(model => ({...model, outputBands: {outputImages: []}}))
 
@@ -215,7 +199,7 @@ describe('an output image of a calculation that is unmet', () => {
         }))
 
         expect(inError(OUTPUT_BANDS)).toBe(false)
-        expect(outputRowsInError()).toEqual([])
+        expect(await outputRowsInError()).toEqual([])
         expect(inError(CALCULATIONS)).toBe(true)
         expect(buttonTooltip(CALCULATIONS)).toEqual(expect.stringContaining('process.bandMath.requirement.unknownBand'))
         expect(imageOutputGate()).toMatchObject({code: 'CONFIGURATION_UNMET', section: CALCULATIONS})
@@ -230,7 +214,7 @@ describe('an output image of a calculation that is unmet', () => {
         expect(inError(OUTPUT_BANDS)).toBe(true)
         expect(buttonTooltip(OUTPUT_BANDS)).toEqual(expect.stringContaining('process.bandMath.requirement.noOutputBands'))
         expect(buttonTooltip(OUTPUT_BANDS)).not.toEqual(expect.stringContaining('process.requirement.prerequisiteUnmet'))
-        expect(outputRowsInError()).toEqual(['i1'])
+        expect(await outputRowsInError()).toEqual(['i1'])
     })
 })
 
@@ -246,7 +230,7 @@ describe('output bands named as Output bands refuses to apply', () => {
 
         expect(inError(OUTPUT_BANDS)).toBe(true)
         expect(buttonTooltip(OUTPUT_BANDS)).toEqual(expect.stringContaining(`process.bandMath.requirement.${message}`))
-        expect(outputRowsInError()).toEqual(rows)
+        expect(await outputRowsInError()).toEqual(rows)
         expect(imageOutputGate()).toMatchObject({withdraw: true, code: 'CONFIGURATION_UNMET', section: OUTPUT_BANDS})
     })
 })
@@ -338,7 +322,7 @@ const recipe = ({images = [input('i-1', 'i1', ['red', 'nir'])], calculations = [
 const tree = () =>
     <Provider store={store}>
         <SourceRuntimeProvider>
-            <Recipe id={ID}>
+            <PanelRecipe id={ID}>
                 <EventShield>
                     <PortalContainer/>
                     <PortalContainer id='panels'/>
@@ -346,7 +330,7 @@ const tree = () =>
                         <BandMathToolbar/>
                     </PortalContext>
                 </EventShield>
-            </Recipe>
+            </PanelRecipe>
         </SourceRuntimeProvider>
     </Provider>
 
@@ -358,7 +342,7 @@ async function open(recipe) {
             recipes: LISTING,
             recipeListing: {checkedAt: Date.now()},
             saveStates: {},
-            projects: [],
+            folders: [],
             tabs: [{id: ID}]
         },
         assets: {user: [], other: []},
@@ -394,10 +378,17 @@ async function setModel(change) {
 
 // An input removed through its row in Input imagery's list, as a user removes it: pressed, then confirmed.
 async function removeInput(source) {
+    await openPanel(ID, 'inputImagery')
     const row = [...document.querySelectorAll(`.${classOf(listItemStyles, 'verticalWrapper')}`)]
         .find(row => row.querySelector(`.${classOf(crudItemStyles, 'description')}`)?.textContent === source)
     await press(row.querySelector('svg[data-icon="trash"]').closest('button'))
     await press(button('button.remove'))
+    await closePanel()
+}
+
+// A panel is open only while it is read: an open panel's toolbar button says nothing of its section.
+async function closePanel() {
+    await press(button('button.close'))
 }
 
 async function press(element) {
@@ -452,7 +443,23 @@ const imageOutputGate = () => requestGate({state: store.getState(), recipe: sele
 // Why Band Math's own configuration refuses its image output, whatever its sources answer.
 const ownConfigurationGate = () => configurationGate({recipe: selectFrom(store.getState(), ['process.loadedRecipes', ID]), operation: 'IMAGE_OUTPUT'})
 
-const outputRowsInError = () => {
+const outputBandsText = async () => {
+    await openPanel(ID, 'outputBands')
+    await settled()
+    const text = document.body.textContent
+    await closePanel()
+    return text
+}
+
+const outputRowsInError = async () => {
+    await openPanel(ID, 'outputBands')
+    await settled()
+    const rows = rowsInError()
+    await closePanel()
+    return rows
+}
+
+const rowsInError = () => {
     const recipe = selectFrom(store.getState(), ['process.loadedRecipes', ID])
     const names = [...recipe.model.inputImagery.images, ...recipe.model.calculations.calculations].map(({name}) => name)
         .sort((a, b) => b.length - a.length)

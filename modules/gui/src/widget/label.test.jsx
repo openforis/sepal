@@ -2,17 +2,18 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-vi.mock('~/widget/userAgent', () => ({isMobile: () => true}))
-
 import {Label} from './label'
 import {DEFAULT_PORTAL_CONTAINER_ID} from './portal'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
+const TOUCH_DEVICE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148'
+
 describe('a label on a touch device', () => {
     let unmount
 
     beforeEach(() => {
+        vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(TOUCH_DEVICE)
         const portal = document.createElement('div')
         portal.id = DEFAULT_PORTAL_CONTAINER_ID
         document.body.appendChild(portal)
@@ -21,6 +22,7 @@ describe('a label on a touch device', () => {
     afterEach(() => {
         unmount?.()
         document.getElementById(DEFAULT_PORTAL_CONTAINER_ID).remove()
+        vi.restoreAllMocks()
     })
 
     const render = props => {

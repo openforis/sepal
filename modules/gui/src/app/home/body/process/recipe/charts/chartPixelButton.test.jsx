@@ -2,40 +2,32 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {MapContext} from '~/app/home/map/mapContext'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {EventShield} from '~/widget/eventShield'
+import {PortalContainer, PortalContext} from '~/widget/portal'
+import {Toolbar} from '~/widget/toolbar/toolbar'
+
+import ccdc from '../ccdc/ccdc'
+import {CHART_OPERATIONS as CCDC_CHART} from '../ccdc/panels/chartPixel'
+import {sourceProblemsOfState} from '../requirements/selectedSourceStatus'
+import {CHART_OPERATIONS as TIME_SERIES_CHART} from '../timeSeries/panels/chartPixel'
+import timeSeries from '../timeSeries/timeSeries'
+import {ChartPixelButton} from './chartPixelButton'
 
 // The chart action of a recipe whose chart runs operations at its pixel (`operations`): offered only while what the recipe's type
 // declares they require is met, and a pixel being chosen when that stops is no longer chosen. A recipe charting
 // segments alone is offered as its segment requirements say, whatever its observations would require. The
-// registrations, readiness and store are real; the map and the toolbar's widgets are replaced.
+// registrations, readiness, store and toolbar are real; the map is replaced.
 
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/user', () => ({}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/apiRegistry', () => ({default: {}}))
-vi.mock('~/widget/tooltip', () => ({Tooltip: ({children}) => children}))
-vi.mock('~/widget/keybinding', () => ({Keybinding: ({children}) => children}))
-vi.mock('~/widget/icon', () => ({Icon: () => null}))
-vi.mock('~/widget/toolbar/toolbar', () => ({
-    Toolbar: {Button: ({onClick, disabled}) => <button aria-label='chart' disabled={disabled} onClick={onClick}/>}
-}))
-
-const {addRecipeType} = await import('../../recipeTypeRegistry')
-const {default: ccdc} = await import('../ccdc/ccdc')
-const {default: timeSeries} = await import('../timeSeries/timeSeries')
-const {ChartPixelButton} = await import('./chartPixelButton')
-const {sourceProblemsOfState} = await import('../requirements/selectedSourceStatus')
-const {CHART_OPERATIONS: CCDC_CHART} = await import('../ccdc/panels/chartPixel')
-const {CHART_OPERATIONS: TIME_SERIES_CHART} = await import('../timeSeries/panels/chartPixel')
-
-addRecipeType(ccdc())
-addRecipeType(timeSeries())
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
+registerPanelRecipeTypes(() => [ccdc(), timeSeries()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -152,7 +144,7 @@ const classificationOver = (included, classifier = {type: 'RANDOM_FOREST'}) => (
     }
 })
 
-const chartButton = () => container.querySelector('button[aria-label=chart]')
+const chartButton = () => container.querySelector('button[class*=mainButton]')
 
 const editBreakpointBands = breakpointBands => act(() => actionBuilder('EDIT_BREAKPOINT_BANDS')
     .set(['process.loadedRecipes', ID, 'model.sources.breakpointBands'], breakpointBands)
@@ -180,6 +172,7 @@ const render = (type, classification, {operations = OPERATIONS[type], breakpoint
     const recipe = recipeOf(type, {breakpointBands})
     const map = mapOf()
     const initialState = {
+        dimensions: {width: 1024, height: 768},
         process: {
             loadedRecipes: Object.fromEntries([recipe, classification, MOSAIC].filter(Boolean).map(record => [record.id, record])),
             tabs: [{id: recipe.id}],
@@ -195,7 +188,15 @@ const render = (type, classification, {operations = OPERATIONS[type], breakpoint
         <Provider store={store}>
             <MapContext map={map}>
                 <Recipe id={recipe.id}>
-                    <ChartPixelButton operations={operations} onPixelSelected={() => {}}/>
+                    <EventShield>
+                        <PortalContainer/>
+                        <PortalContainer id='toolbar'/>
+                        <PortalContext id='toolbar'>
+                            <Toolbar vertical placement='top-right'>
+                                <ChartPixelButton operations={operations} onPixelSelected={() => {}}/>
+                            </Toolbar>
+                        </PortalContext>
+                    </EventShield>
                 </Recipe>
             </MapContext>
         </Provider>

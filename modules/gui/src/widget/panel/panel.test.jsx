@@ -7,16 +7,18 @@ import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/eventPublisher', () => ({publishError: () => {}}))
-
 import {Enabled, EnabledContext} from '~/enabled'
+import * as eventPublisher from '~/eventPublisher'
 import {initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 import {EventShield} from '../eventShield'
 import {Notifications} from '../notifications'
 import {DEFAULT_PORTAL_CONTAINER_ID, PortalContainer} from '../portal'
 import {Panel} from './panel'
+import styles from './panel.module.css'
+
+stubMessages(key => key)
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -28,14 +30,14 @@ const mousedown = target =>
     target.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true}))
 
 describe('a modal panel', () => {
-    let mounted
+    let mounted, publishError
 
     const mountModal = onBackdropClick => {
         const container = document.createElement('div')
         document.body.appendChild(container)
         const root = createRoot(container)
         const store = createStore((state = {}, action) => action.reduce ? action.reduce(state) : state)
-        initStore(store)
+        const restoreStore = initStore(store)
         act(() => root.render(
             <Provider store={store}>
                 <EventShield>
@@ -50,6 +52,7 @@ describe('a modal panel', () => {
         mounted.push(() => {
             act(() => root.unmount())
             container.remove()
+            restoreStore()
         })
         return container
     }
@@ -64,8 +67,14 @@ describe('a modal panel', () => {
         return document.getElementById('notificationButton')
     }
 
-    beforeEach(() => mounted = [])
-    afterEach(() => mounted.forEach(unmount => unmount()))
+    beforeEach(() => {
+        mounted = []
+        publishError = vi.spyOn(eventPublisher, 'publishError').mockImplementation(() => {})
+    })
+    afterEach(() => {
+        mounted.forEach(unmount => unmount())
+        publishError.mockRestore()
+    })
 
     it('closes on a click outside it', async () => {
         const onBackdropClick = vi.fn()
@@ -91,10 +100,10 @@ describe('a modal panel', () => {
 // What a panel's content does on being enabled - a chart drawing itself, which Dygraph sizes by its element - must find the
 // panel displayed: it is hidden while what it is in is disabled, and displayed again in the render that enables it.
 describe('a panel in what is disabled and enabled again', () => {
-    let root, container
+    let root, container, restoreStore
 
     beforeEach(() => {
-        initStore(createStore((state = {dimensions: {width: 1024, height: 768}}) => state))
+        restoreStore = initStore(createStore((state = {dimensions: {width: 1024, height: 768}}) => state))
         container = document.createElement('div')
         document.body.appendChild(container)
         root = createRoot(container)
@@ -102,6 +111,7 @@ describe('a panel in what is disabled and enabled again', () => {
     afterEach(() => {
         act(() => root.unmount())
         container.remove()
+        restoreStore()
     })
 
     // Whether its panel is hidden, as its content finds it each time it is told it is enabled or disabled.
@@ -110,7 +120,7 @@ describe('a panel in what is disabled and enabled again', () => {
         const enabled = useContext(EnabledContext)
         const element = useRef()
         useLayoutEffect(() => {
-            seen.push({enabled, hidden: Boolean(element.current.closest('[class*=disabled]'))})
+            seen.push({enabled, hidden: Boolean(element.current.closest(`.${styles.disabled}`))})
         }, [enabled])
         return <div ref={element}/>
     }

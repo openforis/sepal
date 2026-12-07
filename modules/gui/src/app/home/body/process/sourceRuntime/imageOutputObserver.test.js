@@ -1,10 +1,12 @@
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {Observable} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {processingEvidence, processingOfProducer} from '#sepal/recipe/changeAlerts/processing'
 
+import {stubPanelApi} from '../recipeSession/panelDependencies.test.fixtures'
 import {createRecipeImageOutputObserver} from './imageOutputObserver'
 
-// The GUI binding, exercised directly. Only the Earth Engine boundary is replaced: the shared graph builder,
+// The GUI binding, exercised directly. Only the Earth Engine boundary (the API's bands endpoint) is replaced: the shared graph builder,
 // registry, CCDC, MASKING and SAMPLING_DESIGN declarations, resolver and observer all really run, because what is under test
 // is whether this adapter connects them correctly.
 //
@@ -13,40 +15,30 @@ import {createRecipeImageOutputObserver} from './imageOutputObserver'
 // Persisted types, roles and diagnostic codes are written as literals: a production rename must not make
 // these pass.
 
-const state = vi.hoisted(() => ({
-    calls: [],
-    subscribers: new Map(),
-    subscribed: [],
-    torndown: []
-}))
+let state, observers
 
-vi.mock('~/apiRegistry', async () => {
-    const {Observable} = await import('rxjs')
-    return {
-        default: {
-            gee: {
-                bands$: params => {
-                    state.calls.push(params)
-                    const key = params.asset
-                        ? `ASSET:${params.asset}`
-                        : `RECIPE_REF:${params.recipe?.id}`
-                    return new Observable(subscriber => {
-                        state.subscribed.push(key)
-                        state.subscribers.set(key, subscriber)
-                        return () => state.torndown.push(key)
-                    })
-                }
-            }
+stubPanelApi(() => ({
+    gee: {
+        bands$: params => {
+            state.calls.push(params)
+            const key = params.asset
+                ? `ASSET:${params.asset}`
+                : `RECIPE_REF:${params.recipe?.id}`
+            return new Observable(subscriber => {
+                state.subscribed.push(key)
+                state.subscribers.set(key, subscriber)
+                return () => state.torndown.push(key)
+            })
         }
     }
-})
+}))
 
 beforeEach(() => {
-    state.calls = []
-    state.subscribers = new Map()
-    state.subscribed = []
-    state.torndown = []
+    state = {calls: [], subscribers: new Map(), subscribed: [], torndown: []}
+    observers = []
 })
+
+afterEach(() => observers.forEach(observer => observer.cancel()))
 
 const envelope = ({status, description = null, diagnostics = [], error = null, readiness}) =>
     ({status, description, diagnostics, error, readiness})
@@ -58,6 +50,7 @@ const MASK_BANDS = [{name: 'mask', arrayDimensions: 0}]
 
 const observerOver = () => {
     const observer = createRecipeImageOutputObserver()
+    observers.push(observer)
     const states = []
     let terminated = null
     observer.state$.subscribe({

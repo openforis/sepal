@@ -10,6 +10,7 @@ import {msg} from '~/translate'
 import {Aoi} from '../map/aoi'
 import {initializeLayers} from '../map/recipeImageLayerSource'
 import {bandPresentation} from './bands'
+import {remappingInputReferences} from './inputReferences'
 import {RemappingToolbar} from './panels/remappingToolbar'
 import {getDefaultModel} from './remappingRecipe'
 import {remappingInputRequirements, remappingRequirements} from './remappingRequirements'
@@ -62,5 +63,6 @@ export default () => ({
     },
     bandPresentation,
     getPreSetVisualizations,
-    sourceRequirements: [...remappingInputRequirements, ...remappingRequirements]
+    sourceRequirements: [...remappingInputRequirements, ...remappingRequirements],
+    inputReferences: remappingInputReferences
 })

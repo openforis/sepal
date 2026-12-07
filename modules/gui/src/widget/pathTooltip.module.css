@@ -1,0 +1,10 @@
+.path {
+    display: grid;
+    justify-items: start;
+    text-align: left;
+}
+
+.level {
+    padding-left: calc(var(--level) * .75em);
+    white-space: nowrap;
+}

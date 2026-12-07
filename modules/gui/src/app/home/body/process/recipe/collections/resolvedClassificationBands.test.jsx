@@ -3,21 +3,32 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {of} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as events from '~/eventPublisher'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {Form} from '~/widget/form'
+import {Notifications} from '~/widget/notifications'
 import {PortalContainer, PortalContext} from '~/widget/portal'
+
+import ccdc from '../ccdc/ccdc'
+import * as graphView from '../ccdc/ccdcGraph'
+import {ChartPixel as CcdcChartPixel} from '../ccdc/panels/chartPixel'
+import {ChartPixel as TimeSeriesChartPixel} from '../timeSeries/panels/chartPixel'
+import timeSeries from '../timeSeries/timeSeries'
 
 // The bands a Time Series or CCDC chart offers of the Classification its Sources select, where the session does not
 // hold that record: as the source runtime read it for the chart's own readiness, while that answer is current. The
 // regression an SVM does not provide is not offered, so it is never requested. The registrations, runtime, readiness, band rules and chart
 // are real; Earth Engine, storage, the graph renderer and the band picker's widget are replaced.
 
-const fake = vi.hoisted(() => ({stored: {}, listing: [], loads: [], observations: []}))
-vi.mock('~/apiRegistry', () => ({default: {
+const fake = {stored: {}, listing: [], loads: [], observations: []}
+stubPanelApi(() => ({
     gee: {
         loadTimeSeriesObservations$: ({bands}) => {
             fake.observations.push(bands)
@@ -35,37 +46,21 @@ vi.mock('~/apiRegistry', () => ({default: {
         loadAll$: () => of(fake.listing),
         save$: () => of()
     }
-}}))
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/user', () => ({}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('../ccdc/ccdcGraph', () => ({CCDCGraph: () => null}))
-vi.mock('~/widget/form', async importOriginal => {
-    const {Form} = await importOriginal()
-    return {
-        Form: {
-            ...Form,
-            Combo: ({input, options}) =>
-                <select aria-label='band' value={input.value || ''} onChange={event => input.set(event.target.value)}>
-                    {options.map(({value}) => <option key={value} value={value}>{value}</option>)}
-                </select>
-        }
-    }
+}))
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
+stubPanelFunctions(events, {publishEvent: () => {}})
+stubPanelFunctions(Notifications, {error: () => {}})
+stubPanelFunctions(graphView, {CCDCGraph: () => null})
+stubPanelFunctions(Form, {
+    Combo: ({input, options}) =>
+        <select aria-label='band' value={input.value || ''} onChange={event => input.set(event.target.value)}>
+            {options.map(({value}) => <option key={value} value={value}>{value}</option>)}
+        </select>
 })
 
-const {addRecipeType} = await import('../../recipeTypeRegistry')
-const {default: ccdc} = await import('../ccdc/ccdc')
-const {default: timeSeries} = await import('../timeSeries/timeSeries')
-const {ChartPixel: CcdcChartPixel} = await import('../ccdc/panels/chartPixel')
-const {ChartPixel: TimeSeriesChartPixel} = await import('../timeSeries/panels/chartPixel')
+registerPanelRecipeTypes(() => [ccdc(), timeSeries()])
 
-addRecipeType(ccdc())
-addRecipeType(timeSeries())
-
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
-
-let root, store
+let root, container, store
 
 beforeEach(() => {
     fake.stored = {[CLASSIFICATION]: classificationOf(SVM)}
@@ -74,11 +69,11 @@ beforeEach(() => {
     fake.observations = []
 })
 
-afterEach(disposeInstalledSessions)
-
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
+    container?.remove()
+    disposeInstalledSessions()
 })
 
 describe.each([
@@ -184,12 +179,13 @@ const openChart = async (type, ChartPixel) => {
             saveStates: {},
             recipes: fake.listing,
             recipeListing: {checkedAt: Date.now()},
-            projects: []
+            folders: []
         }
     }
     store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)
     installStore(store)
-    const container = document.createElement('div')
+    container?.remove()
+    container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
     await act(async () => root.render(

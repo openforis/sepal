@@ -107,7 +107,9 @@ const scanDir = async (enqueueUpdateGitHubPackage, baseDir, dir = '') => {
             }
         }
     } catch (error) {
-        log.error(error)
+        if (error.code !== 'ENOENT') {
+            log.error(error)
+        }
     }
 }
 

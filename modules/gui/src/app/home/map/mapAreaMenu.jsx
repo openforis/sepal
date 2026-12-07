@@ -19,7 +19,6 @@ import {Panel} from '~/widget/panel/panel'
 import {ScrubControl} from '~/widget/scrubControl'
 
 import {assetDisplayLabel} from '../body/process/mapLayout/assetLabel'
-import {layerSourceDescription} from '../body/process/mapLayout/layerSourceNames'
 import {recipePath} from '../body/process/recipe'
 import {withRecipe} from '../body/process/recipeContext'
 import {withLayers} from '../body/process/withLayers'
@@ -95,11 +94,11 @@ class _MapAreaMenuPanel extends React.Component {
     }
 
     getImageLayerSourceDescription() {
-        const {imageLayerSources, layers: {areas}, area, recipe} = this.props
+        const {imageLayerSources, layers: {areas}, area, describeSource} = this.props
         const {imageLayer} = areas[area]
 
         const source = imageLayerSources.find(({id}) => id === imageLayer.sourceId)
-        const description = layerSourceDescription({recipe, source})
+        const description = describeSource(source)
         return (
             <div>{description}</div>
         )
@@ -286,6 +285,7 @@ class _MapAreaMenuPanel extends React.Component {
                 })}
                 titleClassName={styles.overlayTitle}
                 titleTooltip={label}
+                titleTooltipClickTrigger={false}
                 titleTooltipDisabled={this.state.dragging}
                 titleTooltipPlacement='top'
                 tooltipPlacement={OVERLAY_ACTION_TOOLTIP_PLACEMENT}
@@ -506,11 +506,11 @@ class _MapAreaMenu extends React.Component {
     }
 
     getImageLayerSourceDescription() {
-        const {imageLayerSources, layers: {areas}, area, recipe} = this.props
+        const {imageLayerSources, layers: {areas}, area, describeSource} = this.props
         const {imageLayer} = areas[area]
 
         const source = imageLayerSources.find(({id}) => id === imageLayer.sourceId)
-        const description = layerSourceDescription({recipe, source})
+        const description = describeSource(source)
         return (
             <CrudItem title={msg(`imageLayerSources.${source.type}.label`)} description={description}/>
         )

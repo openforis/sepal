@@ -138,7 +138,9 @@
 
     - name: Copy env file to /etc/sepal/env
       copy:
-        src: "{{ env_file }}"
+        content: |
+          {{ lookup('file', env_file) }}
+          CONTAINER_MEMORY_LIMIT={{ (ansible_memtotal_mb / 2) | int }}m
         dest: "/etc/sepal/env"
 
     - name: Copy scripts to /usr/local/bin

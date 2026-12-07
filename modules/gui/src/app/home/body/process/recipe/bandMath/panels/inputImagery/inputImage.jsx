@@ -1,7 +1,8 @@
 import PropTypes from 'prop-types'
 import React from 'react'
 
-import {adoptOtherSources, appliedInputImageUpdates, DUPLICATE_SOURCE, inputSourceKey, isFreeSource, restoredInputName} from '~/app/home/body/process/inputImages'
+import {adoptOtherSources, appliedInputImageUpdates, DUPLICATE_SOURCE, inputSourceKey, isFreeSource} from '~/app/home/body/process/inputImages'
+import {restoredInputName} from '~/app/home/body/process/recipe/bandMath/inputReferences'
 import {RecipeFormPanel, recipeFormPanel} from '~/app/home/body/process/recipeFormPanel'
 import {SourceKind} from '~/app/home/body/process/sourceTypeButtons'
 import {compose} from '~/compose'

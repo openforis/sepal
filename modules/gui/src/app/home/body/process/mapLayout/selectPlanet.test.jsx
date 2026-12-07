@@ -2,33 +2,21 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
-// Editing a saved layer source through its form: what reaches the recipe's layers, and when. The panel is a
-// passthrough exposing its buttons, and activation is replaced by the props it would inject.
+import {Recipe, recipeActivationPath} from '~/app/home/body/process/recipeContext'
+import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {activateIn} from '~/widget/activation/activator'
+import {EventShield} from '~/widget/eventShield'
+import {PortalContainer} from '~/widget/portal'
 
-const {activatable} = vi.hoisted(() => ({activatable: {current: null}}))
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: () => Component => props => <Component {...props} activatable={activatable.current}/>
-}))
-vi.mock('~/apiRegistry', () => ({default: {planet: {validateApiKey$: vi.fn()}}}))
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/widget/panel/panel', () => {
-    const Panel = ({children}) => <div>{children}</div>
-    Panel.Header = ({title}) => <h1>{title}</h1>
-    Panel.Content = ({children}) => <div>{children}</div>
-    const Buttons = ({children}) => <div>{children}</div>
-    Buttons.Main = ({children}) => <div>{children}</div>
-    Buttons.Cancel = ({onClick}) => <button className='cancel' onClick={onClick}/>
-    Buttons.Add = ({onClick, disabled}) => <button className='add' disabled={disabled} onClick={onClick}/>
-    Buttons.Apply = ({onClick, disabled}) => <button className='apply' disabled={disabled} onClick={onClick}/>
-    Panel.Buttons = Buttons
-    return {Panel}
-})
+import {SelectPlanet} from './selectPlanet'
 
-const {Recipe} = await import('~/app/home/body/process/recipeContext')
-const {disposeInstalledSessions, installStore} = await import('~/app/home/body/process/recipeSession/recipeSession.test.fixtures')
-const {SelectPlanet} = await import('./selectPlanet')
+// Editing a saved layer source through its form: what reaches the recipe's layers, and when. The panel, activation and
+// form are real; the Planet service is not asked, since the source's key is already validated.
+
+stubMessages(key => key)
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -45,48 +33,51 @@ afterEach(async () => {
 })
 
 describe('editing a Planet layer source', () => {
-    it('changes nothing by opening the form', () => {
-        const layers = show()
+    it('changes nothing by opening the form', async () => {
+        const layers = await show()
 
         expect(savedLayers()).toBe(layers)
-        expect(container.querySelector('h1').textContent).toBe('map.layout.editImageLayerSource.types.Planet.description')
+        expect(formOpen()).toBe(true)
     })
 
-    it('changes nothing when cancelled after editing', async () => {
-        const layers = show()
+    it('changes nothing when cancelled after editing, closing the form', async () => {
+        const layers = await show()
         await type('description', 'Renamed')
 
-        await click('cancel')
+        await click('button.cancel')
 
         expect(savedLayers()).toBe(layers)
-        expect(activatable.current.deactivate).toHaveBeenCalled()
+        expect(formOpen()).toBe(false)
     })
 
     it('updates the source in place on Apply, keeping its identity and every area showing it', async () => {
-        const layers = show()
+        const layers = await show()
         await type('description', 'Renamed')
 
-        await click('apply')
+        await click('button.apply')
 
         expect(savedLayers().additionalImageLayerSources).toEqual([
             {id: 'planet-1', type: 'Planet', sourceConfig: {description: 'Renamed', planetApiKey: 'key-1'}}
         ])
         expect(savedLayers().areas).toEqual(layers.areas)
-        expect(activatable.current.deactivate).toHaveBeenCalled()
+        expect(formOpen()).toBe(false)
     })
 })
 
 const savedLayers = () => store.getState().process.loadedRecipes[OWNER].layers
 
+const formOpen = () => document.body.textContent.includes('map.layout.editImageLayerSource.types.Planet.description')
+
 const type = (name, value) => act(async () => {
-    const input = container.querySelector(`input[name="${name}"]`)
+    const input = document.body.querySelector(`input[name="${name}"]`)
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value)
     input.dispatchEvent(new Event('input', {bubbles: true}))
 })
 
-const click = className => act(async () => container.querySelector(`button.${className}`).click())
+const click = label => act(async () => [...document.body.querySelectorAll('button')]
+    .find(button => button.textContent === label).click())
 
-const show = () => {
+const show = async () => {
     const source = {id: 'planet-1', type: 'Planet', sourceConfig: {description: 'Planet', planetApiKey: 'key-1'}}
     const layers = {
         additionalImageLayerSources: [source],
@@ -96,14 +87,14 @@ const show = () => {
             right: {id: 'area-r', imageLayer: {sourceId: 'planet-1', layerConfig: {bands: 'cir', urlTemplate: 'https://tiles/y'}}, featureLayers: []}
         }
     }
-    activatable.current = {deactivate: vi.fn(), source}
     const initialState = {
         dimensions: {width: 1024, height: 768},
         process: {
             loadedRecipes: {[OWNER]: {id: OWNER, type: 'MOSAIC', model: {}, layers, ui: {}}},
             recipes: [],
-            projects: [],
-            tabs: []
+            folders: [],
+            saveStates: {},
+            tabs: [{id: OWNER}]
         }
     }
     store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)
@@ -111,12 +102,18 @@ const show = () => {
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
-    act(() => root.render(
+    await act(async () => root.render(
         <Provider store={store}>
-            <Recipe id={OWNER}>
-                <SelectPlanet/>
-            </Recipe>
+            <EventShield>
+                <PortalContainer/>
+                <Recipe id={OWNER}>
+                    <SelectPlanet/>
+                </Recipe>
+            </EventShield>
         </Provider>
     ))
+    await act(async () => {
+        expect(activateIn(recipeActivationPath(['activation'], OWNER), 'selectPlanet', {source})).toBe(true)
+    })
     return layers
 }

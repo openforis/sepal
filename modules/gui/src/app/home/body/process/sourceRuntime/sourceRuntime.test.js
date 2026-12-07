@@ -1,7 +1,11 @@
 import {Observable, Subject} from 'rxjs'
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {processingEvidence, processingOfProducer} from '#sepal/recipe/changeAlerts/processing'
+import * as globalStore from '~/store'
+
+import {stubPanelApi, stubPanelFunctions} from '../recipeSession/panelDependencies.test.fixtures'
+import {createSourceRuntime as createRuntime} from './sourceRuntime'
 
 // The one-shot source-runtime operation, exercised directly. The shared graph builder, registry, CCDC and MASKING
 // declarations, resolver, observer and the committed GUI observer adapter all really run; only the Earth Engine
@@ -12,68 +16,66 @@ import {processingEvidence, processingOfProducer} from '#sepal/recipe/changeAler
 //
 // Persisted types, statuses and error codes are written as literals: a production rename must not make these pass.
 
-const state = vi.hoisted(() => ({
-    bandsCalls: [],
-    subscribers: new Map(),
-    torndown: [],
-    recipeCalls: [],
-    recipeSubscribers: new Map(),
-    recipeTorndown: []
-}))
+let state
 
-vi.mock('~/apiRegistry', async () => {
-    const {Observable} = await import('rxjs')
-    return {
-        default: {
-            gee: {
-                assetVersions$: ({ids}) => ({
-                    subscribe: ({next}) => {
-                        next({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
-                        return {unsubscribe: () => {}}
-                    }
-                }),
-                bands$: params => {
-                    state.bandsCalls.push(params)
-                    const key = params.asset ? `ASSET:${params.asset}` : `RECIPE_REF:${params.recipe?.id}`
-                    return new Observable(subscriber => {
-                        state.subscribers.set(key, subscriber)
-                        return () => state.torndown.push(key)
-                    })
-                }
-            },
-            recipe: {
-                load$: id => {
-                    state.recipeCalls.push(id)
-                    return new Observable(subscriber => {
-                        state.recipeSubscribers.set(id, subscriber)
-                        return () => state.recipeTorndown.push(id)
-                    })
-                }
+stubPanelApi(() => ({
+    gee: {
+        assetVersions$: ({ids}) => ({
+            subscribe: ({next}) => {
+                next({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
+                return {unsubscribe: () => {}}
             }
+        }),
+        bands$: params => {
+            state.bandsCalls.push(params)
+            const key = params.asset ? `ASSET:${params.asset}` : `RECIPE_REF:${params.recipe?.id}`
+            return new Observable(subscriber => {
+                state.subscribers.set(key, subscriber)
+                return () => state.torndown.push(key)
+            })
+        }
+    },
+    recipe: {
+        load$: id => {
+            state.recipeCalls.push(id)
+            return new Observable(subscriber => {
+                state.recipeSubscribers.set(id, subscriber)
+                return () => state.recipeTorndown.push(id)
+            })
         }
     }
-})
+}))
 
 // The singleton store helpers must not be reachable from the runtime.
-vi.mock('~/store', () => ({
+stubPanelFunctions(globalStore, {
     select: () => {
         throw new Error('source runtime must not use the singleton select()')
     },
     subscribe: () => {
         throw new Error('source runtime must not use the singleton subscribe()')
     }
-}))
+})
 
-const {createSourceRuntime} = await import('./sourceRuntime')
+let disposers = []
 
 beforeEach(() => {
-    state.bandsCalls = []
-    state.subscribers = new Map()
-    state.torndown = []
-    state.recipeCalls = []
-    state.recipeSubscribers = new Map()
-    state.recipeTorndown = []
+    state = {
+        bandsCalls: [],
+        subscribers: new Map(),
+        torndown: [],
+        recipeCalls: [],
+        recipeSubscribers: new Map(),
+        recipeTorndown: []
+    }
 })
+
+afterEach(() => disposers.splice(0).reverse().forEach(dispose => dispose()))
+
+const createSourceRuntime = options => {
+    const runtime = createRuntime(options)
+    disposers.push(() => runtime.close())
+    return runtime
+}
 
 const emit = (key, bandNames) => {
     const subscriber = state.subscribers.get(key)
@@ -125,6 +127,7 @@ const environmentOf = () => {
     let closed = false
     let subscribeCount = 0
     let liveCount = 0
+    disposers.push(() => changes.complete())
     return {
         set: next => current = next,
         change: next => {

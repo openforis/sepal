@@ -96,12 +96,8 @@ export const deleteJson$ = (url, {query, body, headers, validStatuses, retry, ..
     }).pipe(toResponse)
 
 export const WebSocket = (url, retry) => {
-    const buildNumber = window._sepal_global_.buildNumber
     const upstream$ = webSocket({
-        url: webSocketUrl(url),
-        openObserver: {
-            next: () => upstream$.next({version: {buildNumber}})
-        }
+        url: webSocketUrl(url)
     })
 
     const downstream$ = upstream$.pipe(

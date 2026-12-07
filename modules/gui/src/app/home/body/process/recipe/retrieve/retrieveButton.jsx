@@ -10,8 +10,7 @@ import {msg} from '~/translate'
 import {ToolbarActivationButton} from '~/widget/toolbar/toolbarActivationButton'
 
 import {withRecipe} from '../../recipeContext'
-import {withSourceRuntime} from '../../sourceRuntime/sourceRuntimeContext'
-import {retrieveAvailability} from '../requirements/operationAvailability'
+import {withRecipeReads} from '../../sourceRuntime/sourceRuntimeContext'
 
 const mapRecipeToProps = recipe => ({
     recipe,
@@ -61,8 +60,8 @@ class _RetrieveButton extends React.Component {
 }
 
 // Not offered while Retrieve's prerequisites are being checked or are not met (operationAvailability.js).
-const mapStateToProps = (state, {recipe, sourceRuntime, disabled}) => ({
-    disabled: disabled || !retrieveAvailability({
+const mapStateToProps = (state, {recipe, sourceRuntime, recipeRetrieve, disabled}) => ({
+    disabled: disabled || !recipeRetrieve.availability({
         state, recipe, evidenceOwnerOf: id => sourceRuntime?.evidenceOwnerOf(id), heldFor: key => sourceRuntime?.heldFor(key), now: Date.now()
     }).available
 })
@@ -70,7 +69,7 @@ const mapStateToProps = (state, {recipe, sourceRuntime, disabled}) => ({
 export const RetrieveButton = compose(
     _RetrieveButton,
     connect(mapStateToProps),
-    withSourceRuntime(),
+    withRecipeReads(),
     withRecipe(mapRecipeToProps)
 )
 

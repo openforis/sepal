@@ -1,9 +1,10 @@
-"""The seeded Jenkins job of the weekly clean build: Sepal-test's job for dev, but disabled, scheduled and clean."""
+"""Test defaults and scheduling for the seeded Jenkins build jobs."""
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 JOBS = Path(__file__).resolve().parent.parent / 'config' / 'jobs'
+SKIP_TESTS = './/hudson.model.BooleanParameterDefinition[name="SKIP_TESTS"]'
 # The settings the weekly job has of its own, by their paths in the job configuration
 WEEKLY = {
     'disabled': 'true',
@@ -11,12 +12,17 @@ WEEKLY = {
     'builders/hudson.tasks.Shell/command': 'sepal-build "${BUILD_NUMBER}-weekly" --clean',
     'publishers/hudson.plugins.git.GitPublisher/tagsToPush/hudson.plugins.git.GitPublisher_-TagToPush/tagName':
         'build-${BUILD_NUMBER}-weekly',
-    './/hudson.model.BooleanParameterDefinition[name="SKIP_TESTS"]/defaultValue': 'false',
+    SKIP_TESTS + '/defaultValue': 'false',
 }
-OWN = ['description', 'triggers', './/hudson.model.BooleanParameterDefinition[name="SKIP_TESTS"]/description']
+OWN = ['description', 'triggers', SKIP_TESTS + '/description']
 
 
-class WeeklyJobTest(unittest.TestCase):
+class BuildJobTest(unittest.TestCase):
+    def test_regular_builds_run_tests_by_default(self):
+        for name in ('Sepal', 'Sepal-test', 'Sepal-hotfix'):
+            with self.subTest(job=name):
+                self.assertEqual(job(name).findtext(SKIP_TESTS + '/defaultValue'), 'false')
+
     def test_weekly_job_is_a_disabled_scheduled_clean_build_with_its_own_tag(self):
         weekly = job('Sepal-weekly')
         self.assertEqual({path: weekly.findtext(path) for path in WEEKLY}, WEEKLY)

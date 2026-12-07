@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {after, before, beforeEach, describe, mock, test} from 'node:test'
 
+import {ACCOUNT_MANAGEMENT_ROLE} from '#sepal/currentUser'
 import {configureNoLogging} from '#sepal/log'
 
 // routes -> userApi -> email/googleOAuth/recaptcha -> config.js (commander). Mock config before the chain.
@@ -136,6 +137,37 @@ describe('the user routes', () => {
         })
     })
 
+    describe('sensitive account operations', () => {
+        const operations = [
+            ['POST', '/current/password'],
+            ['POST', '/current/details'],
+            ['POST', '/current/acceptPrivacyPolicy'],
+            ['GET', '/current/ssh-keys'],
+            ['POST', '/current/ssh-keys'],
+            ['DELETE', '/current/ssh-keys/1'],
+            ['GET', '/google/access-request-url'],
+            ['GET', '/google/associate-account'],
+            ['POST', '/google/revoke-access'],
+            ['POST', '/google/project']
+        ]
+
+        for (const [method, path] of operations) {
+            test(`${method} ${path} requires account-management permission`, async () => {
+                for (const roles of [[], ADMIN_ROLES]) {
+                    const response = await request(method, path, {user: someone('bob', roles)})
+
+                    assert.equal(response.status, 403)
+                }
+            })
+        }
+
+        test('internal Google token refresh remains available without account-management permission', async () => {
+            const response = await request('POST', '/google/refresh-access-token', {user: someone('bob', [])})
+
+            assert.equal(response.status, 204)
+        })
+    })
+
     describe('for the current user\'s ssh keys', () => {
         test('refuse a request carrying no user', async () => {
             const response = await request('GET', '/current/ssh-keys')
@@ -222,7 +254,7 @@ describe('the user routes', () => {
         })
     }
 
-    const someone = (username, roles = []) => ({username, roles})
+    const someone = (username, roles = [ACCOUNT_MANAGEMENT_ROLE]) => ({username, roles})
 
     const aUser = (over = {}) => ({
         id: 1, uid: 1, gid: 1, name: 'Bob', username: 'bob', email: 'bob@example.org',

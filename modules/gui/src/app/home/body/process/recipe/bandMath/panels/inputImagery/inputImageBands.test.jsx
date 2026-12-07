@@ -2,22 +2,26 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {selectFrom} from '~/stateUtils'
+import * as formatter from '~/translate'
 import errorIndicatorStyles from '~/widget/errorIndicator.module.css'
+import * as legendView from '~/widget/legend/legend'
 import listItemStyles from '~/widget/listItem.module.css'
+import * as tooltipView from '~/widget/tooltip'
 
 // The bands of a Band Math input, as the panel editing it learns its source's, over a real store. What a source is
 // found to have is learned, not edited: opening an input edits nothing, and a band its source no longer has stays
 // selected, refused until the user removes it. Only switching to another source reconciles the bands.
 
-const fake = vi.hoisted(() => ({requests: []}))
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', async () => {
+const fake = {requests: []}
+const io = {storage: null}
+stubPanelApi(async () => {
     const {NEVER, of, Subject} = await import('rxjs')
     // Answered when a test answers, as Earth Engine answers: later, and not necessarily in order.
     const request = id => {
@@ -25,7 +29,7 @@ vi.mock('~/apiRegistry', async () => {
         fake.requests.push({id, answer$})
         return answer$
     }
-    return {default: {
+    return {
         recipe: {
             save$: request => io.storage.save$(request),
             load$: id => of({id, type: 'MOSAIC', revision: 1, model: {}}),
@@ -36,42 +40,31 @@ vi.mock('~/apiRegistry', async () => {
             datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}}),
             bands$: ({recipe}) => request(recipe.id)
         }
-    }}
-})
-vi.mock('~/app/home/body/process/recipeTypeRegistry', async importOriginal => ({
-    ...await importOriginal(),
-    getRecipeType: id => ({id, imageSource: true, getPreSetVisualizations: () => []})
-}))
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : `${key}`}))
-// The panel editing one input is open for the input it was activated with, until it closes.
-const activation = vi.hoisted(() => ({imageId: null}))
-vi.mock('~/widget/activation/activatable', async () => {
-    const {useState} = await import('react')
-    return {
-        withActivatable: ({id}) => Component => props => {
-            const [active, setActive] = useState(true)
-            return id === 'inputImage' && active
-                ? <Component {...props} activatable={{active, imageId: activation.imageId, activate: () => setActive(true), deactivate: () => setActive(false)}}/>
-                : null
-        }
     }
 })
+registerPanelRecipeTypes(() => ['STACK', 'CLASSIFICATION', 'MOSAIC', 'BAND_MATH', 'REMAPPING'].map(id => ({
+    id,
+    sourceRequirements: [],
+    getPreSetVisualizations: () => []
+})))
+stubPanelFunctions(formatter, {msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : `${key}`})
+
 // A categorical band's legend, standing in for the legend widget, whose editor needs a panel activation: its entries,
 // and an edit as that editor reports one.
-vi.mock('~/widget/legend/legend', () => ({
+stubPanelFunctions(legendView, {
     Legend: ({entries, onUpdate}) =>
         <div data-legend={entries.map(({label}) => label).join(',')}>
             <button type='button' onClick={() => onUpdate([...entries, {id: 'edited', value: 9, label: 'edited', color: '#000000'}])}>
                 edit legend
             </button>
         </div>
-}))
+})
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltipView, {
     Tooltip: ({msg, disabled, children}) => msg && !disabled && typeof msg !== 'function'
         ? <span data-tooltip={JSON.stringify([msg].flat().filter(Boolean))}>{children}</span>
         : children
-}))
+})
 
 const {InputImage} = await import('./inputImage')
 const {EventShield} = await import('~/widget/eventShield')
@@ -540,7 +533,6 @@ const input = ({type, id, includedBands, imageId = 'input-a', name = 'i1'}) => (
 })
 
 const editInput = async (images, imageId = images[0].imageId) => {
-    activation.imageId = imageId
     const initialState = {
         process: {
             loadedRecipes: {
@@ -556,7 +548,7 @@ const editInput = async (images, imageId = images[0].imageId) => {
             ],
             recipeListing: {checkedAt: Date.now()},
             saveStates: {},
-            projects: [],
+            folders: [],
             tabs: [{id: ID}]
         },
         assets: {
@@ -575,7 +567,7 @@ const editInput = async (images, imageId = images[0].imageId) => {
     root = createRoot(container)
     await act(async () => root.render(
         <Provider store={store}>
-            <Recipe id={ID}>
+            <PanelRecipe id={ID}>
                 <EventShield>
                     <PortalContainer/>
                     <PortalContainer id='panels'/>
@@ -583,9 +575,10 @@ const editInput = async (images, imageId = images[0].imageId) => {
                         <InputImage/>
                     </PortalContext>
                 </EventShield>
-            </Recipe>
+            </PanelRecipe>
         </Provider>
     ))
+    await openPanel(ID, 'inputImage', {imageId})
     await settled()
 }
 

@@ -5,6 +5,7 @@ services:
       service: logger
     image: "redis:6"
     container_name: gateway-redis
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     # Holds sessions and the authoritative user records: evicting a key logs users out or breaks
     # authentication.
     # maxmemory is a guard rail, not a cache budget: with noeviction, reaching it makes writes fail.
@@ -29,14 +30,13 @@ services:
     build:
       context: ../..
       dockerfile: ./modules/gateway/Dockerfile
-      args:
-        BUILD_NUMBER: "${BUILD_NUMBER:-}"
       ulimits:
         nofile:
           soft: 65536
           hard: 65536
-    image: "${DOCKER_REGISTRY_HOST:-localhost}/openforis/gateway:${SEPAL_VERSION:-latest}"
+    image: "${GATEWAY_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/gateway:${SEPAL_VERSION:-latest}}"
     container_name: gateway
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     init: true
     environment:
       DEPLOY_ENVIRONMENT: "${DEPLOY_ENVIRONMENT}"

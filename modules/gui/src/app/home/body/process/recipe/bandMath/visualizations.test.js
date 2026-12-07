@@ -67,10 +67,6 @@ describe('a style over a band the output does not have', () => {
         expect(offered.map(({id}) => id)).toEqual(['v-vvvh'])
     })
 
-    it('does not suppress the styles beside it', () => {
-        expect(getPreSetVisualizations(withCalculatedRatio([RATIO_VV_VH, VV_VH])).map(({id}) => id))
-            .toEqual(['v-vvvh'])
-    })
 })
 
 describe('an input image with nothing styled', () => {

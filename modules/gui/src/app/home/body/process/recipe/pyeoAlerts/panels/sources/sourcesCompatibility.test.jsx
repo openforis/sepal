@@ -5,11 +5,16 @@ import {legacy_createStore as createStore} from 'redux'
 import {of} from 'rxjs'
 import {afterEach, expect, it, vi} from 'vitest'
 
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as formatter from '~/translate'
 import {EventShield} from '~/widget/eventShield'
+import * as assetView from '~/widget/form/assetCombo'
+import {Notifications} from '~/widget/notifications'
 import {PortalContainer, PortalContext} from '~/widget/portal'
+import * as tooltipView from '~/widget/tooltip'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
 
 // A Sources draft judged, before Apply, by what PyEO's shared definition requires of it (sourcesRequirements.js,
@@ -19,28 +24,24 @@ import {tooltipText} from '~/widget/tooltip.test.fixtures'
 const assetMetadata$ = vi.fn()
 const bands$ = vi.fn()
 const loadRecipe$ = vi.fn()
-vi.mock('~/apiRegistry', () => ({default: {
+stubPanelApi(() => ({
     gee: {
         assetMetadata$: (...args) => assetMetadata$(...args),
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))}),
         bands$: (...args) => bands$(...args)
     },
     recipe: {load$: (...args) => loadRecipe$(...args), save$: () => of()}
-}}))
-vi.mock('~/translate', () => ({msg: (key, args) => [key, ...(args ? Object.values(args) : [])].join(' ')}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/widget/form/assetCombo', () => ({FormAssetCombo: () => null}))
-vi.mock('~/widget/tooltip', () => ({
+}))
+stubPanelFunctions(formatter, {msg: (key, args) => [key, ...(args ? Object.values(args) : [])].join(' ')})
+stubPanelFunctions(Notifications, {error: () => {}})
+stubPanelFunctions(assetView, {FormAssetCombo: () => null})
+stubPanelFunctions(tooltipView, {
     Tooltip: ({msg, children}) => msg ? <><span data-message>{[msg].flat().map(tooltipText).join(' ')}</span>{children}</> : children
-}))
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: () => Component => props => (
-        <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-    )
-}))
+})
+
 // Filled in once the declarations are imported: importing them from within the mock would never resolve.
-const registry = vi.hoisted(() => ({}))
-vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({getRecipeType: type => registry[type]}))
+const registry = {}
+registerPanelRecipeTypes(() => Object.values(registry))
 
 const {Sources} = await import('./sources')
 const {sourcesRequirements} = await import('../../sourcesRequirements')
@@ -188,7 +189,7 @@ async function open({dataSets = {LANDSAT: ['LANDSAT_9']}, dates = {monitoringSta
             recipes: CLASSIFICATIONS.map(({id}) => ({id, name: id, type: 'CLASSIFICATION', revision: 1})),
             recipeListing: {checkedAt: Date.now()},
             saveStates: {},
-            projects: [],
+            folders: [],
             tabs: []
         }
     }
@@ -204,14 +205,15 @@ async function open({dataSets = {LANDSAT: ['LANDSAT_9']}, dates = {monitoringSta
                 <PortalContainer id='test-portal'/>
                 <PortalContext id='test-portal'>
                     <EventShield>
-                        <Recipe id={ID}>
+                        <PanelRecipe id={ID}>
                             <Sources/>
-                        </Recipe>
+                        </PanelRecipe>
                     </EventShield>
                 </PortalContext>
             </SourceRuntimeProvider>
         </Provider>
     ))
+    await openPanel(ID, 'sources')
     await settled()
 }
 

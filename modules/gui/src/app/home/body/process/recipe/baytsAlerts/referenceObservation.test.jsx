@@ -6,9 +6,11 @@ import {of, Subject, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {stubPanelApi} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import {selectFrom} from '~/stateUtils'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 // Where the processing BAYTS Alerts monitors with comes from, and that observing it configures nothing.
 //
@@ -22,20 +24,15 @@ import {selectFrom} from '~/stateUtils'
 const assetMetadata$ = vi.fn()
 const loadRecipe$ = vi.fn()
 // The token Earth Engine reports for every asset: the update time the asset store lists for it.
-const versions = vi.hoisted(() => ({current: 0}))
-vi.mock('~/apiRegistry', async () => {
-    const {of} = await import('rxjs')
-    return {default: {
-        gee: {
-            assetMetadata$: (...args) => assetMetadata$(...args),
-            assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: `v${versions.current}`}))})
-        },
-        recipe: {load$: (...args) => loadRecipe$(...args)}
-    }}
-})
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/widget/form/assetCombo', () => ({FormAssetCombo: () => null}))
-vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({getRecipeType: () => ({})}))
+const versions = {current: 0}
+stubPanelApi(() => ({
+    gee: {
+        assetMetadata$,
+        assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: `v${versions.current}`}))})
+    },
+    recipe: {load$: loadRecipe$}
+}))
+stubMessages(key => key)
 
 const {SourceEvidenceSync} = await import('../sources/sourceEvidenceSync')
 const {baytsAlertsObservation} = await import('./referenceObservation')
@@ -58,13 +55,11 @@ beforeEach(() => {
     loadRecipe$.mockReset().mockReturnValue(throwError(() => new Error('Recipe not found')))
 })
 
-afterEach(disposeInstalledSessions)
-
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
-    vi.restoreAllMocks()
+    disposeInstalledSessions()
 })
 
 describe('the producer a selection stands for', () => {
@@ -252,7 +247,7 @@ const sync = ({selection, options = {}}) => {
                 }
             },
             recipes: [],
-            projects: [],
+            folders: [],
             // No open tab: autosave is triggered from there and is not what synchronization exercises.
             tabs: [{id: ALERTS}]
         },

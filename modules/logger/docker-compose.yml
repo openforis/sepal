@@ -3,8 +3,9 @@ services:
     build:
       context: ../..
       dockerfile: ./modules/logger/Dockerfile
-    image: "${DOCKER_REGISTRY_HOST:-localhost}/openforis/logger:${SEPAL_VERSION:-latest}"
+    image: "${LOGGER_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/logger:${SEPAL_VERSION:-latest}}"
     container_name: logger
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     volumes:
       - /var/log/sepal:/var/log/sepal
     networks:

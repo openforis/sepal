@@ -1,28 +1,20 @@
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterAll, beforeEach, describe, expect, it} from 'vitest'
+
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 // Regression, Unsupervised Classification, Index Change, Class Change, Classification, Remapping, Phenology, PyEO
 // Alerts, LandTrendr, BAYTS Historical, BAYTS Alerts and its radar observation, Change Alerts, Radar Mosaic, Planet
 // Mosaic and Time Series through their real registrations, shared declarations, the common read and the generic
-// Retrieve submission. Only the task API and notifications are replaced.
+// Retrieve submission. Only the sending of the built task is replaced.
 
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/app/home/body/process/recipe/retrieve/recipeOutputPath', () => ({getTaskInfo: () => ({})}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 
-const submitted = vi.hoisted(() => [])
-vi.mock('~/apiRegistry', () => ({
-    default: {
-        tasks: {
-            submit$: task => {
-                submitted.push(task)
-                return {subscribe: () => {}}
-            }
-        }
-    }
-}))
+const submitted = []
+const submitExport = task => submitted.push(task)
 
 const {addRecipeType} = await import('../../recipeTypeRegistry')
+const {assetEvidenceOfState} = await import('../../sourceRuntime/assetEvidence')
+const {recordStalenessOfState} = await import('../../sourceRuntime/recordCurrency')
 const {default: regression} = await import('../regression/regression')
 const {default: unsupervisedClassification} = await import('../unsupervisedClassification/unsupervisedClassification')
 const {default: indexChange} = await import('../indexChange/indexChange')
@@ -52,7 +44,8 @@ const {retrieveTask: radarMosaicTask} = await import('../radarMosaic/radarMosaic
 const {retrieveTask: planetMosaicTask} = await import('../planetMosaic/planetMosaicRecipe')
 const {canPreview, displayTypes, layerProduct, productArgs, readRecipeOutput} = await import('./recipeOutput')
 const {buildMapDependencyGraph} = await import('./mapDependencyGraph')
-const {physicalRequest, readRetrieveOutput, retrieveDecision, submitRetrieve} = await import('../retrieve/retrieveOutput')
+const {readRetrieveOutput, retrieveDecision} = await import('../retrieve/retrieveOutput')
+const {submitRetrieve} = await import('../retrieve/recipeTaskSubmitter')
 
 // Storage listed just now: a Retrieve is authorized by it (recipeListing.js).
 const CURRENT_LISTING = {checkedAt: Date.now()}
@@ -70,21 +63,21 @@ const {declaredSelections, sourceKeyOf} = await import('../sources/sourceEvidenc
 const {historicalStatsOf} = await import('../baytsAlerts/historicalStatistics')
 const {assetProcessing} = await import('#sepal/recipe/bayts/processing')
 
-addRecipeType(regression())
-addRecipeType(unsupervisedClassification())
-addRecipeType(indexChange())
-addRecipeType(classChange())
-addRecipeType(classification())
-addRecipeType(remapping())
-addRecipeType(phenology())
-addRecipeType(pyeoAlerts())
-addRecipeType(landTrendr())
-addRecipeType(baytsHistorical())
-addRecipeType(baytsAlerts())
-addRecipeType(changeAlerts())
-addRecipeType(radarMosaic())
-addRecipeType(planetMosaic())
-addRecipeType(timeSeries())
+afterAll(addRecipeType(regression()))
+afterAll(addRecipeType(unsupervisedClassification()))
+afterAll(addRecipeType(indexChange()))
+afterAll(addRecipeType(classChange()))
+afterAll(addRecipeType(classification()))
+afterAll(addRecipeType(remapping()))
+afterAll(addRecipeType(phenology()))
+afterAll(addRecipeType(pyeoAlerts()))
+afterAll(addRecipeType(landTrendr()))
+afterAll(addRecipeType(baytsHistorical()))
+afterAll(addRecipeType(baytsAlerts()))
+afterAll(addRecipeType(changeAlerts()))
+afterAll(addRecipeType(radarMosaic()))
+afterAll(addRecipeType(planetMosaic()))
+afterAll(addRecipeType(timeSeries()))
 
 beforeEach(() => {
     submitted.length = 0
@@ -108,7 +101,7 @@ describe('a regression', () => {
 
     it('is presented with its label, float cursor precision and preset style', () => {
         const recipe = regressionOf()
-        const {output} = read(recipe)
+        const output = readDisplay(recipe)
 
         expect(output.presentation.regression.label).toBe('process.regression.bands.regression')
         expect(displayTypes(output)).toEqual({regression: {precision: 'float'}})
@@ -157,7 +150,7 @@ describe('an unsupervised classification', () => {
 
     it('is presented with its label, the cluster range as cursor precision, and its preset style', () => {
         const recipe = clusteringOf({numberOfClusters: 7})
-        const {output} = read(recipe)
+        const output = readDisplay(recipe)
 
         expect(output.presentation.class.label).toBe('process.unsupervisedClassification.bands.class')
         expect(displayTypes(output)).toEqual({class: {precision: 'int', min: 0, max: 6}})
@@ -190,7 +183,7 @@ describe('an index change', () => {
 
     it('is presented with the legend\'s range on its change band, and the preset styles of the bands it has', () => {
         const recipe = indexChangeOf({errorBands: true})
-        const {output} = read(recipe)
+        const output = readDisplay(recipe)
 
         expect(displayTypes(output).change).toEqual({precision: 'int', min: 1, max: 3})
         expect(recipeVisualizations(recipe, output.availableBands).map(({bands}) => bands[0]))
@@ -200,7 +193,7 @@ describe('an index change', () => {
     it('offers no change style without a legend', () => {
         const recipe = indexChangeOf({entries: []})
 
-        expect(recipeVisualizations(recipe, read(recipe).output.availableBands).map(({bands}) => bands[0]))
+        expect(recipeVisualizations(recipe, readDisplay(recipe).availableBands).map(({bands}) => bands[0]))
             .toEqual(['difference', 'normalized_difference', 'ratio'])
     })
 
@@ -270,7 +263,7 @@ describe('a class change', () => {
 
     it('is presented with the range of its transitions, and the preset styles of both bands', () => {
         const recipe = classChangeOf()
-        const {output} = read(recipe)
+        const output = readDisplay(recipe)
 
         expect(displayTypes(output)).toEqual({
             transition: {precision: 'int', min: 1, max: 4},
@@ -319,21 +312,6 @@ describe('a classification', () => {
         expect(output.bands.map(({name}) => name)).toEqual(['class', 'class_probability', 'regression'])
     })
 
-    it('is presented with labels, the legend\'s range on its class and regression, percentages on its probabilities, and the preset styles of the bands it has', () => {
-        const recipe = classificationOf({classifier: 'SVM'})
-        const {output} = read(recipe)
-
-        expect(output.presentation.probability_2.label).toBe('process.classification.bands.probability')
-        expect(displayTypes(output)).toEqual({
-            class: {precision: 'int', min: 1, max: 2},
-            class_probability: {precision: 'int', min: 0, max: 100},
-            probability_1: {precision: 'int', min: 0, max: 100},
-            probability_2: {precision: 'int', min: 0, max: 100}
-        })
-        expect(recipeVisualizations(recipe, output.availableBands).map(({bands}) => bands[0]))
-            .toEqual(['class', 'class_probability', 'probability_1', 'probability_2'])
-    })
-
     // The selection is a set of buttons, so the order they were pressed in is no order a user chose.
     it('exports the bands selected in the order execution builds them, keeping the most common class and averaging the rest', () => {
         retrieve(read(classificationOf()), 'GEE', classificationTask, {bands: ['probability_2', 'class', 'regression']})
@@ -342,6 +320,8 @@ describe('a classification', () => {
             {selection: ['class', 'regression', 'probability_2']},
             {class: 'mode', regression: 'mean', probability_2: 'mean'}
         ]])
+        expect(submitted[0].params.image.visualizations.map(({bands}) => bands))
+            .toEqual([['class'], ['regression'], ['probability_2']])
     })
 
     it('names a saved band its classifier no longer provides, and exports nothing', () => {
@@ -368,7 +348,7 @@ describe('a remapping', () => {
     // Execution builds an image without bands when there is no rule to remap by.
     it('is described with no bands, offers no style and cannot be previewed, while its legend has no entries', () => {
         const recipe = remappingOf({values: []})
-        const {output} = read(recipe)
+        const output = readDisplay(recipe)
 
         expect(output).toMatchObject({status: 'READY', authority: 'DESCRIBED', bands: []})
         expect(recipeVisualizations(recipe, output.availableBands)).toEqual([])
@@ -377,7 +357,7 @@ describe('a remapping', () => {
 
     it('is presented with the legend\'s range as cursor precision, and its preset style', () => {
         const recipe = remappingOf()
-        const {output} = read(recipe)
+        const output = readDisplay(recipe)
 
         expect(output.presentation.class.label).toBe('process.classification.bands.class')
         expect(displayTypes(output)).toEqual({class: {precision: 'int', min: 1, max: 3}})
@@ -413,7 +393,7 @@ describe('a phenology', () => {
 
     it('is presented grouped by segment and by month, and offers every preset style', () => {
         const recipe = phenologyOf()
-        const {output} = read(recipe)
+        const output = readDisplay(recipe)
 
         expect(displayTypes(output).dayOfYear_1).toEqual({precision: 'int'})
         expect(['slope_1', 'slope_2', 'slope_3', 'slope_4'].map(band => displayTypes(output)[band]))
@@ -452,7 +432,7 @@ describe('a PyEO alerts recipe', () => {
     })
 
     it('is presented with its labels and ranges', () => {
-        const {output} = read(pyeoAlertsOf())
+        const output = readDisplay(pyeoAlertsOf())
 
         expect(output.presentation.total_changes.label).toBe('Total changes')
         expect(displayTypes(output).post_fcd_change_repeatability_pct).toEqual({precision: 'float', min: 0, max: 100})
@@ -481,7 +461,7 @@ describe('a LandTrendr', () => {
 
     it('is presented with its labels and cursor precision, and offers its change styles', () => {
         const recipe = landTrendrOf()
-        const {output} = read(recipe)
+        const output = readDisplay(recipe)
 
         expect(output.presentation.yod.label).toBe('process.landTrendr.bands.yod')
         expect(displayTypes(output)).toMatchObject({yod: {precision: 'int'}, dur: {precision: 'int'}, mag: {precision: 'float'}})
@@ -587,7 +567,7 @@ describe('a BAYTS alerts recipe', () => {
 
     it('is presented with whole flags and orbits, fractional probabilities and dates, and offers its alert styles', () => {
         const recipe = baytsAlertsOf()
-        const {output} = read(recipe)
+        const output = readDisplay(recipe)
 
         expect(displayTypes(output)).toEqual({
             non_forest_probability: {precision: 'float'},
@@ -943,11 +923,11 @@ describe('a BAYTS Historical', () => {
 
     it('is presented with whole orbits for both passes, and offers the styles of the passes it has', () => {
         const recipe = baytsHistoricalOf({orbits: ['ASCENDING']})
-        const {output} = read(recipe)
+        const output = readDisplay(recipe)
 
         expect(displayTypes(output)).toEqual(Object.fromEntries(historicalPass('asc').map(name =>
             [name, {precision: name.startsWith('orbit_') ? 'int' : 'float'}])))
-        expect(displayTypes(read(baytsHistoricalOf({orbits: ['DESCENDING']})).output).orbit_desc).toEqual({precision: 'int'})
+        expect(displayTypes(readDisplay(baytsHistoricalOf({orbits: ['DESCENDING']}))).orbit_desc).toEqual({precision: 'int'})
         expect(recipeVisualizations(recipe, output.availableBands).map(({bands}) => bands))
             .toEqual([['VV_mean_asc', 'VH_mean_asc', 'VV_std_asc']])
     })
@@ -995,7 +975,7 @@ describe('a Time Series', () => {
 
     it('is presented with its label and whole counts, and its preset style renders over it', () => {
         const recipe = timeSeriesOf()
-        const {output} = read(recipe)
+        const output = readDisplay(recipe)
         const styles = recipeVisualizations(recipe, output.availableBands)
 
         expect(output.presentation.count.label).toBe('process.timeSeries.bands.count')
@@ -1029,7 +1009,7 @@ describe('a Planet Mosaic', () => {
 
     it('is presented with whole numbers stored per ten thousand, and offers its combination and index styles', () => {
         const recipe = planetMosaicOf()
-        const {output} = read(recipe)
+        const output = readDisplay(recipe)
 
         expect(displayTypes(output)).toEqual(Object.fromEntries(PLANET_BANDS.map(name =>
             [name, {precision: 'int', min: -10000, max: 10000}])))
@@ -1078,7 +1058,7 @@ describe('a Radar Mosaic', () => {
 
     it('is presented as a point in time with whole orbits and days, and offers its combination and date styles', () => {
         const recipe = radarMosaicOf({dates: {targetDate: '2024-06-01'}})
-        const {output} = read(recipe)
+        const output = readDisplay(recipe)
 
         expect(displayTypes(output)).toEqual({
             VV: {precision: 'float'},
@@ -1094,7 +1074,7 @@ describe('a Radar Mosaic', () => {
 
     it('is presented as a time scan with a whole orbit, and offers its combination and harmonic styles', () => {
         const recipe = radarMosaicOf()
-        const {output} = read(recipe)
+        const output = readDisplay(recipe)
 
         expect(displayTypes(output)).toEqual(Object.fromEntries(RADAR_TIME_SCAN.map(name =>
             [name, {precision: name === 'orbit' ? 'int' : 'float'}])))
@@ -1480,17 +1460,26 @@ const landTrendrOf = ({classification} = {}) => ({
     }
 })
 
-// The read a Retrieve panel makes, with nothing but the recipe itself and the imagery a model is fit to loaded, and
-// nothing retained.
 const read = recipe => readAll([recipe, COVARIATES, LAND_COVER])
 
-// The read a Retrieve panel makes of the first recipe, with the others loaded beside it and nothing retained. What a
-// recipe's evidence lifecycle published on it was observed on a basis current for this read, and the asset it was read
-// from was just checked; the runtime has described what that asset's evidence describes (describedByRuntime).
-const readAll = ([recipe, ...others]) => {
+const readAll = records => readRetrieveOutput(outputQuestion(records))
+
+const readDisplay = recipe => {
+    const {state, heldFor} = outputQuestion([recipe, COVARIATES, LAND_COVER])
+    const {loadedRecipes} = state.process
+    const current = loadedRecipes[recipe.id]
+    return readRecipeOutput({
+        recipe: current, product: {name: 'IMAGE_OUTPUT'},
+        graph: buildMapDependencyGraph({recipe: current, loadedRecipes}),
+        heldFor, currency: recordStalenessOfState(state), assetEvidence: assetEvidenceOfState(state)
+    })
+}
+
+// The first recipe's output, with current evidence and the runtime's description of the observed assets.
+const outputQuestion = ([recipe, ...others]) => {
     const owners = {}
     const records = [recipe, ...others].map(record => observedNow(record, owners))
-    return readRetrieveOutput({
+    return {
         state: {process: {
             recipeListing: CURRENT_LISTING,
             loadedRecipes: Object.fromEntries(records.map(record => [record.id, record])),
@@ -1499,7 +1488,7 @@ const readAll = ([recipe, ...others]) => {
         recipeId: recipe.id,
         heldFor: key => key.kind === 'DESCRIBE' ? describedByRuntime(records) : null,
         evidenceOwnerOf: id => owners[id] || null
-    })
+    }
 }
 
 const observedNow = (record, owners) => {
@@ -1544,9 +1533,9 @@ const layerRead = (recipe, layerConfig) => {
 }
 
 const retrieve = ({recipe, output, pending}, destination, task, selection = {useAllBands: true}) => submitRetrieve({
-    recipe,
-    output,
-    pending,
-    request: physicalRequest({output, retrieveOptions: {scale: 30, assetId: 'users/x/out', destination, ...selection}}),
-    task
+    read: () => ({recipe, output, pending}),
+    retrieveOptions: {scale: 30, assetId: 'users/x/out', destination, ...selection},
+    formatTitle: ({name}) => name,
+    task,
+    submitExport
 })

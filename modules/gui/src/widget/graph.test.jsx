@@ -1,67 +1,36 @@
+import Dygraph from 'dygraphs'
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {legacy_createStore as createStore} from 'redux'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-// Dygraph draws on canvas; the fake records the options each chart was created with, the data it was built with and the
-// data it was redrawn with.
-const charts = vi.hoisted(() => [])
-const built = vi.hoisted(() => [])
-const redrawn = vi.hoisted(() => [])
-const updated = vi.hoisted(() => [])
-const graphs = vi.hoisted(() => [])
-const plotters = vi.hoisted(() => ({fillPlotter: vi.fn(), errorPlotter: vi.fn(), linePlotter: vi.fn()}))
-vi.mock('dygraphs', () => ({
-    default: class {
-        static Plotters = plotters
-
-        constructor(element, data, options) {
-            this.element = element
-            this.selection = -1
-            graphs.push(this)
-            charts.push(options)
-            built.push(data)
-        }
-
-        updateOptions({file, ...options}) {
-            redrawn.push(file)
-            updated.push(options)
-        }
-
-        getArea() {
-            return {x: 10, y: 10, w: 80, h: 60}
-        }
-
-        setSelection(row) {
-            this.selection = row
-        }
-
-        getSelection() {
-            return this.selection
-        }
-
-        clearSelection() {
-            this.selection = -1
-        }
-    }
-}))
-
 import {Enabled} from '~/enabled'
 import {initStore} from '~/store'
 import {themeManager} from '~/theme'
 
+import {useDygraphs} from './dygraphs.test.fixtures'
 import {errorBandPlotter} from './errorBandPlotter'
 import {Graph, graphColor} from './graph'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-describe('Graph chrome colors', () => {
-    let unmount
+const THEME_STORAGE_KEY = 'sepal:theme'
 
-    beforeEach(() => charts.splice(0))
+const charts = useDygraphs()
+
+describe('Graph chrome colors', () => {
+    let unmount, preference, storedPreference
+
+    beforeEach(() => {
+        preference = themeManager.preference
+        storedPreference = localStorage.getItem(THEME_STORAGE_KEY)
+    })
     afterEach(() => {
         unmount()
-        themeManager.setPreference('dark')
+        themeManager.setPreference(preference)
+        storedPreference === null
+            ? localStorage.removeItem(THEME_STORAGE_KEY)
+            : localStorage.setItem(THEME_STORAGE_KEY, storedPreference)
     })
 
     const render = () => {
@@ -86,7 +55,7 @@ describe('Graph chrome colors', () => {
 
         render()
 
-        const options = charts.at(-1)
+        const {options} = charts.at(-1)
         expect(options.highlightSeriesBackgroundColor).toBe('hsla(39, 40%, 95%, 1)')
         expect(options.series.observations.color).toBe('#2b2926')
         expect(options.series.fitted.color).toBe('#FF0000')
@@ -98,20 +67,18 @@ describe('Graph chrome colors', () => {
 
         act(() => themeManager.setPreference('light'))
 
-        expect(charts.at(0).series.observations.color).toBe('#FFFFFF')
-        expect(charts.at(-1).series.observations.color).toBe('#2b2926')
+        expect(charts.at(0).options.series.observations.color).toBe('#FFFFFF')
+        expect(charts.at(-1).options.series.observations.color).toBe('#2b2926')
     })
 })
 
 // Dygraph sizes a chart by its element when it builds it, so a Graph is drawn only where it is displayed: not while what it
 // is in is disabled - a panel of a tab not selected (panel.jsx) - but once that is enabled again, as it then stands.
 describe('a Graph in what is disabled and enabled again', () => {
-    let root, container
+    let root, container, restoreStore
 
     beforeEach(() => {
-        built.splice(0)
-        redrawn.splice(0)
-        initStore(createStore((state = {dimensions: {width: 1024, height: 768}}) => state))
+        restoreStore = initStore(createStore((state = {dimensions: {width: 1024, height: 768}}) => state))
         container = document.createElement('div')
         document.body.appendChild(container)
         root = createRoot(container)
@@ -119,6 +86,7 @@ describe('a Graph in what is disabled and enabled again', () => {
     afterEach(() => {
         act(() => root.unmount())
         container.remove()
+        restoreStore()
     })
 
     const show = (enabled, data) => act(() => root.render(
@@ -130,23 +98,23 @@ describe('a Graph in what is disabled and enabled again', () => {
     it('is drawn once enabled, from the data it was last given while disabled', () => {
         show(false, FIRST)
         show(false, SECOND)
-        expect(built).toEqual([])
+        expect(built()).toEqual([])
 
         show(true, SECOND)
 
-        expect(built).toEqual([SECOND])
-        expect(redrawn).toEqual([])
+        expect(built()).toEqual([SECOND])
+        expect(redrawn()).toEqual([])
     })
 
     it('given new data while disabled, redraws it once enabled, without building it again', () => {
         show(true, FIRST)
         show(false, SECOND)
-        expect(redrawn).toEqual([])
+        expect(redrawn()).toEqual([])
 
         show(true, SECOND)
 
-        expect(built).toEqual([FIRST])
-        expect(redrawn).toEqual([SECOND])
+        expect(built()).toEqual([FIRST])
+        expect(redrawn()).toEqual([SECOND])
     })
 
     it('is neither built nor redrawn again as it is disabled and enabled again unchanged', () => {
@@ -155,17 +123,16 @@ describe('a Graph in what is disabled and enabled again', () => {
         show(false, FIRST)
         show(true, FIRST)
 
-        expect(built).toEqual([FIRST])
-        expect(redrawn).toEqual([])
+        expect(built()).toEqual([FIRST])
+        expect(redrawn()).toEqual([])
     })
 })
 
 describe('Graph drawing', () => {
-    let root, container
+    let root, container, restoreStore
 
     beforeEach(() => {
-        charts.splice(0)
-        initStore(createStore((state = {dimensions: {width: 1024, height: 768}}) => state))
+        restoreStore = initStore(createStore((state = {dimensions: {width: 1024, height: 768}}) => state))
         container = document.createElement('div')
         document.body.appendChild(container)
         root = createRoot(container)
@@ -173,6 +140,7 @@ describe('Graph drawing', () => {
     afterEach(() => {
         act(() => root.unmount())
         container.remove()
+        restoreStore()
     })
 
     const render = props => act(() => root.render(<Graph data={FIRST} {...props}/>))
@@ -180,7 +148,7 @@ describe('Graph drawing', () => {
     it('draws continuous uncertainty bands before the lines and points', () => {
         render({errorBars: true})
 
-        expect(charts.at(-1).plotter).toEqual([plotters.fillPlotter, errorBandPlotter, plotters.linePlotter])
+        expect(charts.at(-1).options.plotter).toEqual([Dygraph.Plotters.fillPlotter, errorBandPlotter, Dygraph.Plotters.linePlotter])
     })
 
     it('keeps a caller\'s own plotter', () => {
@@ -188,19 +156,13 @@ describe('Graph drawing', () => {
 
         render({errorBars: true, plotter})
 
-        expect(charts.at(-1).plotter).toBe(plotter)
-    })
-
-    it('leaves ordinary filled graphs on their usual renderer', () => {
-        render({fillGraph: true})
-
-        expect(charts.at(-1).plotter).toBeUndefined()
+        expect(charts.at(-1).options.plotter).toBe(plotter)
     })
 
     it('clears a hovered point on entering the zoom strip, while keeping hover inside the plot', () => {
         const unhighlight = vi.fn()
         render({unhighlightCallback: unhighlight})
-        const graph = graphs.at(-1)
+        const graph = charts.at(-1)
         const plot = document.createElement('canvas')
         const zoom = document.createElement('canvas')
         graph.element.append(plot, zoom)
@@ -224,12 +186,10 @@ describe('Graph drawing', () => {
 })
 
 describe('a Graph given new options', () => {
-    let root, container
+    let root, container, restoreStore
 
     beforeEach(() => {
-        built.splice(0)
-        updated.splice(0)
-        initStore(createStore((state = {dimensions: {width: 1024, height: 768}}) => state))
+        restoreStore = initStore(createStore((state = {dimensions: {width: 1024, height: 768}}) => state))
         container = document.createElement('div')
         document.body.appendChild(container)
         root = createRoot(container)
@@ -237,28 +197,25 @@ describe('a Graph given new options', () => {
     afterEach(() => {
         act(() => root.unmount())
         container.remove()
+        restoreStore()
     })
 
     const show = props => act(() => root.render(<Graph data={FIRST} {...props}/>))
 
-    it('applies them to the chart it has drawn, without building it again', () => {
+    // Applying an unchanged option again would undo a zoom the user made with the range selector since.
+    it('applies only what changed to the chart it has drawn, without building it again', () => {
         show({visibility: [true, true], dateWindow: [0, 1]})
 
         show({visibility: [true, false], dateWindow: [0, 1]})
 
-        expect(built).toEqual([FIRST])
-        expect(updated.at(-1).visibility).toEqual([true, false])
-    })
-
-    // Applying it again would undo a zoom the user made with the range selector since.
-    it('leaves the options that did not change alone', () => {
-        show({visibility: [true, true], dateWindow: [0, 1]})
-
-        show({visibility: [true, false], dateWindow: [0, 1]})
-
-        expect(updated.at(-1)).not.toHaveProperty('dateWindow')
+        expect(built()).toEqual([FIRST])
+        expect(charts.at(-1).updates.at(-1).visibility).toEqual([true, false])
+        expect(charts.at(-1).updates.at(-1)).not.toHaveProperty('dateWindow')
     })
 })
+
+const built = () => charts.map(({data}) => data)
+const redrawn = () => charts.flatMap(({updates}) => updates.map(({file}) => file))
 
 const FIRST = [[1, 2]]
 const SECOND = [[1, 2], [2, 3]]

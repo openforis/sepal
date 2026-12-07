@@ -334,9 +334,9 @@
   },
   "footer": {
     "buildNumber": "",
-    "buildNumberCopied": "",
     "gitCommit": "",
-    "gitCommitCopied": ""
+    "sourceCode": "",
+    "version": ""
   },
   "format": {
     "dollars": "",
@@ -4431,38 +4431,6 @@
       },
       "tabPlaceholder": ""
     },
-    "projects": {
-      "title": "",
-      "label": "",
-      "tooltip": "",
-      "noProjects": "",
-      "search.placeholder": "",
-      "selected": "",
-      "add": ""
-    },
-    "project": {
-      "title": "",
-      "description": "",
-      "form": {
-        "name.label": "",
-        "name.required": "",
-        "name.unique": ""
-      },
-      "edit": {
-        "tooltip": ""
-      },
-      "remove": {
-        "tooltip": "",
-        "title": "",
-        "confirm": "",
-        "error": ""
-      },
-      "update": {
-        "error": ""
-      },
-      "noProject": "",
-      "noProjectOption": ""
-    },
     "recipe": {
       "lastUpdate": "",
       "loading": "",
@@ -5485,10 +5453,7 @@
     },
     "recipeInput": {
       "label": "",
-      "placeholder": "",
-      "all": {
-        "tooltip": ""
-      }
+      "placeholder": ""
     },
     "safetyButton": {
       "label": ""

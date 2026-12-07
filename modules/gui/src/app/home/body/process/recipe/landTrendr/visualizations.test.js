@@ -1,6 +1,6 @@
-import {vi} from 'vitest'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
-vi.mock('~/translate', () => ({msg: id => id}))
+stubMessages(id => id)
 
 const {getPreSetVisualizations, visualizationOptions} = await import('./visualizations')
 

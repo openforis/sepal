@@ -4,7 +4,7 @@ import React from 'react'
 import {isClassifiedOutput} from '#sepal/recipe/classifiedOutputs'
 import {MosaicRetrievePanel} from '~/app/home/body/process/recipe/retrieve/retrievePanel'
 import {withRecipe} from '~/app/home/body/process/recipeContext'
-import {withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import {withRecipeReads} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import {compose} from '~/compose'
 import {connect} from '~/connect'
 import {groupedBandOptions, toDataSetIds} from '~/sources'
@@ -13,7 +13,6 @@ import {msg} from '~/translate'
 
 import {draftDisagreementsOfState} from '../../../../sourceRuntime/recordCurrency'
 import {chosenBandLabel, classificationNaming, selectedClassificationId, selectedClassificationOfState} from '../../../collections/selectedClassification'
-import {retrievedRecordOf} from '../../../retrieve/retrieveOutput'
 import {RecipeActions} from '../../timeSeriesRecipe'
 
 // A download is held, whatever indicators it names, to the recipe's image output - the analysis prerequisites of its
@@ -28,8 +27,8 @@ const mapRecipeToProps = recipe =>
     })
 
 // What is offered of the Classification its Sources select, as the output read of what is retrieved resolved it.
-const mapStateToProps = (state, {recipe, sourceRuntime}) =>
-    offeredClassificationOfState(state, recipe, retrievedRecordOf(state, recipe.id, sourceRuntime))
+const mapStateToProps = (state, {recipe, sourceRuntime, recipeRetrieve}) =>
+    offeredClassificationOfState(state, recipe, recipeRetrieve.retrievedRecordOf(state, recipe.id, sourceRuntime))
 
 class _Retrieve extends React.Component {
     constructor(props) {
@@ -61,11 +60,13 @@ class _Retrieve extends React.Component {
     // indicator not offered, or not yet established. A submission is judged by the same, so what is offered is judged as
     // it stands then, not as last rendered.
     requestGate(state, selected) {
-        const {recipeId, sourceRuntime} = this.props
+        const {recipeId, sourceRuntime, recipeRetrieve} = this.props
         const recipe = selectFrom(state, ['process.loadedRecipes', recipeId])
-        return recipe
-            ? offerHoldOf(selected, requestOffer(recipe, offeredClassificationOfState(state, recipe, retrievedRecordOf(state, recipeId, sourceRuntime))))
-            : null
+        if (!recipe) {
+            return null
+        }
+        const recordOf = recipeRetrieve.retrievedRecordOf(state, recipeId, sourceRuntime)
+        return offerHoldOf(selected, requestOffer(recipe, offeredClassificationOfState(state, recipe, recordOf)))
     }
 
     retrieve(retrieveOptions) {
@@ -116,7 +117,7 @@ const offerHoldOf = (selected, {options, pending}) => {
 export const Retrieve = compose(
     _Retrieve,
     connect(mapStateToProps),
-    withSourceRuntime(),
+    withRecipeReads(),
     withRecipe(mapRecipeToProps)
 )
 

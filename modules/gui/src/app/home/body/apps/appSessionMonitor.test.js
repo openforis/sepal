@@ -1,19 +1,5 @@
 import {describe, expect, it, vi} from 'vitest'
 
-// appSessionMonitor imports ~/api/ws for event$; importing the real module
-// triggers a live WebSocket connection (needs window._sepal_global_), which
-// isn't set up in the test environment — stub it so we can exercise the
-// pure handlers below without pulling that in. Same for the api registry
-// (re-assert), translate and notifications (takeover message).
-vi.mock('~/api/ws', () => ({
-    event$: {pipe: () => ({subscribe: () => ({unsubscribe: () => {}})})},
-    clientId$: {subscribe: () => ({unsubscribe: () => {}})},
-    getClientId: () => undefined
-}))
-vi.mock('~/apiRegistry', () => ({default: {apps: {}}}))
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/widget/notifications', () => ({Notifications: {warning: () => {}}}))
-
 import {closeTabsForClosedSessions, closeTabsForDissociatedApp, closeTabsForSession, createReportSweep, createSessionReassert} from './appSessionMonitor'
 
 describe('closeTabsForSession', () => {

@@ -169,6 +169,10 @@ const webSocketEndpoints = [
     {
         module: 'message',
         target: `ws://${modules.message}/ws`
+    },
+    {
+        module: 'recipe',
+        target: `ws://${modules.recipe}/ws`
     }
 ]
 
@@ -176,6 +180,12 @@ const webSocketPath = '/api/ws'
 
 // User-module endpoints only the ssh-gateway may call, module-to-module: the /api/user endpoint
 // would otherwise forward them to anyone.
-export const internalPaths = ['/api/user/auth', '/api/user/nss']
+// Served to other modules only.
+export const internalPaths = [
+    '/api/user/auth',
+    '/api/user/nss',
+    '/api/user/google/refresh-access-token',
+    '/api/user/sandbox-user'
+]
 
 export {endpoints, webSocketEndpoints, webSocketPath}

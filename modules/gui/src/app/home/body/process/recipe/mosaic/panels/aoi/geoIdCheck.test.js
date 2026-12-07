@@ -1,7 +1,9 @@
 import {Observable, Subject} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-vi.mock('~/translate', () => ({msg: key => key}))
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+stubMessages(key => key)
 
 const {allowsApply, GeoIdCheck, readBufferMeters} = await import('./geoIdCheck')
 

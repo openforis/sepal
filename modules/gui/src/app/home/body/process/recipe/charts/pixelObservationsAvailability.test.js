@@ -1,24 +1,14 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
 
-// Whether a Time Series' or a CCDC's pixel chart may read observations, through their real registrations and the
-// shared readiness of PIXEL_OBSERVATIONS: the Classification their Sources select must be one the collection's images
-// can feed, and trainable, whatever band is charted (type/timeSeries.js, ccdc.js), judged at whatever pixel is chosen,
-// so the AOI is no concern of it. Either problem withdraws the observations, naming Sources, where it is said. What the session does not hold is
-// waited for, under a key naming the operation, and an answer the runtime holds for another question never stands in.
+import {classificationReferenceFeedback, classifiedOutputRequirements, collectionClassifierRequirements} from '../collections/collectionClassifierRequirements'
+import {pixelOperationsAvailability} from '../requirements/operationAvailability'
+import {readOperationReadiness} from '../requirements/operationReadiness'
 
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/apiRegistry', () => ({default: {}}))
-
-const {addRecipeType, getRecipeType} = await import('../../recipeTypeRegistry')
-const {default: ccdc} = await import('../ccdc/ccdc')
-const {default: timeSeries} = await import('../timeSeries/timeSeries')
-const {pixelOperationsAvailability} = await import('../requirements/operationAvailability')
-const {readOperationReadiness} = await import('../requirements/operationReadiness')
-
-addRecipeType(ccdc())
-addRecipeType(timeSeries())
+const types = Object.fromEntries(['CCDC', 'TIME_SERIES'].map(type => {
+    const section = {id: 'sources', label: `process.${type === 'CCDC' ? 'ccdc' : 'timeSeries'}.panel.sources.button`}
+    return [type, {sourceRequirements: [...collectionClassifierRequirements(section), classifiedOutputRequirements(section, 'breakpointBands'), classificationReferenceFeedback(section)]}]
+}))
+const recipeTypeOf = type => types[type]
 
 describe.each(['CCDC', 'TIME_SERIES'])('a %s\'s pixel observations', type => {
     it('are not available where its classification\'s classifier the images cannot feed, said in Sources', () => {
@@ -91,6 +81,72 @@ describe.each(['CCDC', 'TIME_SERIES'])('a %s\'s pixel observations', type => {
     })
 })
 
+// What a chart is computed from decides whether it reads again (pixelChartUpdate): an edit it depends on changes it, one
+// it does not read leaves it.
+describe.each(['CCDC', 'TIME_SERIES'])('what a %s\'s pixel chart is computed from', type => {
+    const computationOf = (recipe, classification) => assess(recipe, classification).computation
+
+    it.each([
+        ['the bands its classifier reads', () => trainable({included: ['red', 'nir', 'ndvi']})],
+        ['its classifier\'s settings', () => trainable({classifier: {type: 'RANDOM_FOREST', numberOfTrees: 50}})]
+    ])('changes with %s', (_edit, edited) => {
+        const recipe = recipeOf(type)
+
+        expect(computationOf(recipe, edited())).not.toEqual(computationOf(recipe, trainable()))
+    })
+
+    it('is kept by edits it does not read: titles, layout and UI state, an AOI the observations do not read, and an unrelated recipe', () => {
+        const recipe = recipeOf(type)
+        const classification = trainable()
+        const unrelated = {id: 'other-1', type: 'MOSAIC', model: {}}
+        const edited = {
+            ...recipeOf(type, {aoi: {type: 'RECIPE', id: 'another-aoi'}}),
+            title: 'Renamed',
+            layers: {areas: {center: {}}},
+            ui: {initialized: true}
+        }
+        const withUnrelated = pixelOperationsAvailability({
+            recipeTypeOf,
+            state: {process: {loadedRecipes: {...loadedRecipesOf(edited, {...classification, title: 'Renamed classification'}), [unrelated.id]: unrelated}}},
+            recipe: edited,
+            heldFor: () => null,
+            operations: ['PIXEL_OBSERVATIONS']
+        })
+
+        expect(withUnrelated.computation).toEqual(computationOf(recipe, classification))
+    })
+
+    it('is the same while an edit to the classification is being saved, though the chart is held', () => {
+        const recipe = recipeOf(type)
+        const classification = trainable()
+        const saving = assess(recipe, classification, () => null, savingState())
+
+        expect(saving.computation).toEqual(computationOf(recipe, classification))
+        expect(saving.gate).toMatchObject({wait: true, withdraw: false})
+        expect(assess(recipe, classification, () => null, savedState()).available).toBe(true)
+    })
+})
+
+describe('a CCDC chart\'s segments', () => {
+    const operations = ['PIXEL_OBSERVATIONS', 'PIXEL_SEGMENTS']
+    const svm = (breakpointBands, over = {}) => ({...recipeOf('CCDC', over), model: {...recipeOf('CCDC', over).model, sources: {...recipeOf('CCDC').model.sources, breakpointBands}}})
+    const unsupportedClassifier = () => trainable({classifier: {type: 'SVM', svmType: 'C_SVC'}})
+
+    it('are refused, withdrawing the chart, where the classification no longer provides a breakpoint band, though observations need none', () => {
+        const recipe = svm(['regression'])
+
+        expect(assess(recipe, unsupportedClassifier(), () => null, undefined, ['PIXEL_OBSERVATIONS']).available).toBe(true)
+        expect(assess(recipe, unsupportedClassifier(), () => null, undefined, ['PIXEL_SEGMENTS']).gate)
+            .toMatchObject({withdraw: true, code: 'CONFIGURATION_UNMET'})
+    })
+
+    it('are read at the clicked pixel over an AOI the session cannot resolve, which segmenting at the pixel does not read', () => {
+        const recipe = svm(['ndvi'], {aoi: {type: 'RECIPE', id: 'aoi-recipe'}})
+
+        expect(assess(recipe, trainable(), () => null, undefined, operations).available).toBe(true)
+    })
+})
+
 // The Classification a Time Series' pixel observations resolved, which the session does not hold: as the runtime read it
 // for the answer it holds now, current by the runtime's own rules (outputRegistry.js) - never from an answer that
 // failed, or one it no longer holds: superseded, expired or never read.
@@ -150,14 +206,14 @@ const MOSAIC = {
 }
 
 // A Classification of two classes over optical bands of that mosaic, storing points unless `points` is false.
-const trainable = ({points = true} = {}) => ({
+const trainable = ({points = true, included = ['red', 'nir'], classifier = {type: 'RANDOM_FOREST'}} = {}) => ({
     id: CLASSIFICATION,
     type: 'CLASSIFICATION',
     model: {
-        inputImagery: {images: [{imageId: 'i-1', type: 'RECIPE_REF', id: MOSAIC.id, bandSetSpecs: [{id: 'b', type: 'IMAGE_BANDS', included: ['red', 'nir']}]}]},
+        inputImagery: {images: [{imageId: 'i-1', type: 'RECIPE_REF', id: MOSAIC.id, bandSetSpecs: [{id: 'b', type: 'IMAGE_BANDS', included}]}]},
         legend: {entries: [{value: 1}, {value: 2}]},
         trainingData: {dataSets: points ? [{dataSetId: 'collected', type: 'COLLECTED', referenceData: [{x: 1, y: 1, class: 1}, {x: 2, y: 2, class: 2}]}] : []},
-        classifier: {type: 'RANDOM_FOREST'}
+        classifier
     }
 })
 
@@ -166,8 +222,11 @@ const isObservationsKey = ({kind, operation}) => kind === 'READINESS' && operati
 const loadedRecipesOf = (recipe, classification) =>
     Object.fromEntries([recipe, classification, classification && MOSAIC].filter(Boolean).map(record => [record.id, record]))
 
-const assess = (recipe, classification, heldFor = () => null) =>
-    pixelOperationsAvailability({state: {process: {loadedRecipes: loadedRecipesOf(recipe, classification)}}, recipe, heldFor, operations: ['PIXEL_OBSERVATIONS']})
+const savedState = () => ({tabs: [{id: ID}, {id: CLASSIFICATION}], saveStates: {[CLASSIFICATION]: {status: 'SAVED', revision: 1, model: trainable().model}}})
+const savingState = () => ({tabs: [{id: ID}, {id: CLASSIFICATION}], saveStates: {[CLASSIFICATION]: {status: 'SAVING', revision: 1}}})
+
+const assess = (recipe, classification, heldFor = () => null, process = {}, operations = ['PIXEL_OBSERVATIONS']) =>
+    pixelOperationsAvailability({recipeTypeOf, state: {process: {...process, loadedRecipes: loadedRecipesOf(recipe, classification)}}, recipe, heldFor, operations})
 
 const readHeld = (recipe, heldFor) =>
     readOperationReadiness({recipe, operation: 'PIXEL_OBSERVATIONS', loadedRecipes: loadedRecipesOf(recipe), heldFor})
@@ -176,5 +235,5 @@ const read = (recipe, classification) =>
     readOperationReadiness({recipe, operation: 'PIXEL_OBSERVATIONS', loadedRecipes: loadedRecipesOf(recipe, classification)})
 
 // Where the type says what its classifier inputs need, as its Sources toolbar button does.
-const sourcesSectionOf = type => getRecipeType(type).sourceRequirements
+const sourcesSectionOf = type => recipeTypeOf(type).sourceRequirements
     .find(({id}) => id === 'sources.classification.classifierInputs').section.label

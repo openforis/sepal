@@ -3,15 +3,19 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {of} from 'rxjs'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, openStoredRecipe} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as formatter from '~/translate'
 import {EventShield} from '~/widget/eventShield'
+import {Notifications} from '~/widget/notifications'
 import {PortalContainer, PortalContext} from '~/widget/portal'
+import * as tooltipView from '~/widget/tooltip'
 
 // A PyEO Alerts whose Classification's input changes from optical to radar imagery: the optical monitoring data can no
 // longer feed its classifier, so the analysis cannot run, gate or no gate. Only the classification repairs that: Sources
@@ -23,41 +27,35 @@ import {PortalContainer, PortalContext} from '~/widget/portal'
 // store, source runtime and recipe types are real; storage answers as the recipe module does, Earth Engine an asset's
 // bands at once.
 
-const stored = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', () => ({default: {
+const stored = {storage: null}
+stubPanelApi(() => ({
     gee: {
         bands$: ({asset}) => of((ASSET_BANDS[asset] || ['red', 'nir']).map(name => ({name, arrayDimensions: 0}))),
         assetMetadata$: () => of({bandNames: ['red', 'nir'], properties: {}}),
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
     },
     recipe: {load$: id => stored.storage.load$(id), loadAll$: () => of(LISTING), save$: request => stored.storage.save$(request)}
-}}))
-vi.mock('~/translate', () => ({msg: (key, values) => {
-    const text = [key].flat().join('.')
-    return values ? `${text} ${JSON.stringify(values)}` : text
-}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
+}))
+stubPanelFunctions(formatter, {
+    msg: (key, values) => {
+        const text = [key].flat().join('.')
+        return values ? `${text} ${JSON.stringify(values)}` : text
+    }
+})
+stubPanelFunctions(Notifications, {error: () => {}})
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltipView, {
     Tooltip: ({msg, disabled, children}) => !disabled && [msg].flat().some(line => typeof line === 'string')
         ? <span data-tooltip={JSON.stringify([msg].flat().filter(line => typeof line === 'string'))}>{children}</span>
         : children
-}))
-// The Sources panel is open.
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: () => Component => props => (
-        <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-    )
-}))
+})
 
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: pyeoAlerts} = await import('./pyeoAlerts')
 const {default: classification} = await import('../classification/classification')
 const {Sources} = await import('./panels/sources/sources')
 const {sourceProblemsOfState} = await import('../requirements/selectedSourceStatus')
 
-addRecipeType(pyeoAlerts())
-addRecipeType(classification())
+registerPanelRecipeTypes(() => [pyeoAlerts(), classification()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -271,7 +269,7 @@ async function open({gate, inputs}) {
             recipes: LISTING,
             recipeListing: {checkedAt: Date.now()},
             saveStates: {},
-            projects: []
+            folders: []
         }
     }
     store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)
@@ -288,14 +286,15 @@ async function open({gate, inputs}) {
                 <PortalContainer id='test-portal'/>
                 <PortalContext id='test-portal'>
                     <EventShield>
-                        <Recipe id={PYEO}>
+                        <PanelRecipe id={PYEO}>
                             <Sources/>
-                        </Recipe>
+                        </PanelRecipe>
                     </EventShield>
                 </PortalContext>
             </SourceRuntimeProvider>
         </Provider>
     ))
+    await openPanel(PYEO, 'sources')
     await settled()
 }
 

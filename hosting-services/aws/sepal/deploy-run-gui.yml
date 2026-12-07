@@ -1,0 +1,33 @@
+# The last step of a deploy, once every host runs its other modules: the gui's start makes the gateway tell browsers
+# running another gui to reload, and their reload must find every other module back.
+- name: Run the gui
+  hosts: all
+  user: ec2-user
+  become: yes
+  gather_facts: false
+
+  tasks:
+    # The footer's build number and commit, which the gui serves from this folder. Not in the env file, so the gui
+    # container keeps running across deploys of an unchanged gui.
+    - name: Create the release dir
+      file:
+        path: /var/lib/sepal/release
+        state: directory
+        mode: "0755"
+
+    - name: Write the release
+      copy:
+        dest: /var/lib/sepal/release/release.json
+        content: "{{ {'buildNumber': version | string, 'gitCommit': lookup('env', 'RELEASE_COMMIT')} | to_json }}\n"
+        mode: "0644"
+
+    - name: Run gui
+      include_role:
+        name: run-module
+      vars:
+        module: gui
+
+    - name: Start monit
+      systemd:
+        name: monit
+        state: started

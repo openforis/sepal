@@ -2,8 +2,6 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import tasks from './tasks'
 
-vi.mock('./ws.js', () => ({moduleWebSocket$: () => null}))
-
 let requests
 
 describe('submitting a task', () => {

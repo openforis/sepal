@@ -1,249 +1,307 @@
-// What the sessions panel does around its list: starting a new session through the instance picker, and
-// stopping them all. The
-// panel, list and picker reach the store and the DOM in ways a unit test cannot serve, so they are
-// passthroughs; the HOCs are replaced by the props they would inject.
+// What the sessions panel does around its list: starting a new session through the instance picker, and stopping
+// them all, over the real panel, activation, list, picker and confirmation. The user and sessions services answer
+// from here.
 
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
-import {of, throwError} from 'rxjs'
+import {Provider} from 'react-redux'
+import {legacy_createStore as createStore} from 'redux'
+import {NEVER, of, Subject, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-vi.mock('~/connect', () => ({connect: () => component => component}))
-vi.mock('~/subscription', () => ({withSubscriptions: () => component => component}))
-vi.mock('~/widget/activation/activatable', () => ({withActivatable: () => component => component}))
-vi.mock('~/store', () => ({select: () => null}))
-vi.mock('~/user', () => ({startCurrentUserSession$: vi.fn(), stopCurrentUserSession$: vi.fn()}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: vi.fn()}}))
-vi.mock('~/app/home/monitoring/sessionMonitor', () => ({refreshSessions: vi.fn()}))
-vi.mock('~/widget/sessionName', () => ({SessionName: ({name, type}) => <span>{`${name} ${type}`}</span>}))
-vi.mock('./userSessionList', () => ({
-    UserSessionList: ({stoppingAll}) => <div className='list' data-stopping-all={String(stoppingAll)}/>
-}))
-vi.mock('./userSession', () => ({UserSession: () => <div className='session-editor'/>}))
-// Confirms at once; what it would ask is on the element, for the confirmation tests to read.
-vi.mock('~/widget/modalConfirmationButton', () => ({
-    ModalConfirmationButton: ({label, message, disabled, busy, onConfirm, children}) =>
-        <div className='stop-all' data-disabled={String(disabled)} data-busy={String(busy)}>
-            <button onClick={onConfirm}>{label}</button>
-            <div className='confirmation'>{message}{children}</div>
-        </div>
-}))
-vi.mock('../body/apps/instancePicker', () => ({
-    InstancePicker: ({app, onConfirm, onCancel}) =>
-        <div className='picker' data-app={String(app)}>
-            <button className='pick' onClick={() => onConfirm({instanceType: 'M6aXlarge'})}/>
-            <button className='cancel' onClick={onCancel}/>
-        </div>
-}))
-vi.mock('~/widget/panel/panel', () => {
-    const Panel = ({children}) => <div>{children}</div>
-    Panel.Header = ({title, label}) => <h1>{title}<span className='label'>{label}</span></h1>
-    Panel.Content = ({children}) => <div>{children}</div>
-    const Buttons = ({children}) => <div>{children}</div>
-    Buttons.Main = ({children}) => <div>{children}</div>
-    Buttons.Extra = ({children}) => <div>{children}</div>
-    Buttons.Close = ({onClick}) => <button className='close' onClick={onClick}/>
-    Buttons.Add = ({label, onClick, busy}) => <button className='add' data-busy={String(busy)} onClick={onClick}>{label}</button>
-    Panel.Buttons = Buttons
-    return {Panel}
-})
-
-import {setLanguage, TranslationProvider} from '~/translate'
-import {startCurrentUserSession$, stopCurrentUserSession$} from '~/user'
-import {Notifications} from '~/widget/notifications'
+import {pressButton} from '~/accountsInteraction.test.fixtures'
+import {stubPanelApi} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
+import * as sessionMonitor from '~/app/home/monitoring/sessionMonitor'
+import * as events from '~/eventPublisher'
+import {useEnglishCatalog} from '~/scopedCatalog.test.fixtures'
+import {initStore} from '~/store'
+import {msg} from '~/translate'
+import * as user from '~/user'
+import {ActivationContext} from '~/widget/activation/activationContext'
+import {activateIn} from '~/widget/activation/activator'
+import buttonStyles from '~/widget/button.module.css'
+import crudStyles from '~/widget/crudItem.module.css'
+import {EventShield} from '~/widget/eventShield'
+import {published$} from '~/widget/notificationPublisher'
+import {PortalContainer} from '~/widget/portal'
+import sessionNameStyles from '~/widget/sessionName.module.css'
 
 import {UserSessions} from './userSessions'
+import {aSession, useEnglish} from './userSessions.test.fixtures'
+
+useEnglish()
+
+const T3 = {id: 'T3aSmall', name: 't3a.small', tag: 't1', cpuCount: 1, ramGiB: 2, hourlyCost: 0.0204, gpuCount: 0}
+const M6 = {id: 'M6aXlarge', name: 'm6a.xlarge', tag: 'm4', cpuCount: 4, ramGiB: 16, hourlyCost: 0.1926, gpuCount: 0}
+
+stubPanelApi(() => ({
+    user: {loadCurrentUserReport$: () => of({sessions: [], instanceTypes: [M6, T3]})},
+    sessions: {sessionUsage$: () => NEVER}
+}))
+
+useEnglishCatalog()
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-setLanguage('en')
+const CONTEXT_PATH = ['activation', 'contexts', 'root']
+const REFRESH_INTERVAL_MS = 10000
+
+const humbleRobin = aSession({
+    id: 's1', name: 'humble-robin', apps: [{path: '/sandbox/jupyter', label: 'Jupyter'}]
+})
+const lunarOwl = aSession({
+    id: 's2', name: 'lunar-owl', instanceType: {...aSession().instanceType, tag: 'm2'}
+})
+
+let root, container, restoreStore, startSession, stopSession, refreshSessions, publishError, subscription, notifications
+
+beforeEach(() => {
+    startSession = vi.spyOn(user, 'startCurrentUserSession$')
+    stopSession = vi.spyOn(user, 'stopCurrentUserSession$')
+    refreshSessions = vi.spyOn(sessionMonitor, 'refreshSessions').mockImplementation(() => {})
+    publishError = vi.spyOn(events, 'publishError').mockImplementation(() => {})
+    notifications = []
+    subscription = published$.subscribe(notification => notifications.push(notification))
+})
+
+afterEach(() => {
+    act(() => root.unmount())
+    container.remove()
+    restoreStore()
+    subscription.unsubscribe()
+    startSession.mockRestore()
+    stopSession.mockRestore()
+    refreshSessions.mockRestore()
+    publishError.mockRestore()
+    vi.useRealTimers()
+})
 
 describe('the sessions panel', () => {
-    let mounted
-
-    const render = ({starting = false, stopping = false, selectedSessionId, sessions = []} = {}) => {
-        // connect() is mocked away, so the stream prop it would inject subscribes directly.
-        const active = {START_USER_SESSION: starting, STOP_ALL_USER_SESSIONS: stopping}
-        const stream = (name, stream$, onNext, onError) => {
-            stream$?.subscribe({next: onNext, error: onError})
-            return {active: active[name]}
-        }
-        const subscriptions = []
-        const container = document.createElement('div')
-        document.body.appendChild(container)
-        const root = createRoot(container)
-        act(() => root.render(
-            <TranslationProvider>
-                <UserSessions
-                    stream={stream}
-                    selectedSessionId={selectedSessionId}
-                    sessions={sessions}
-                    activatable={{deactivate: vi.fn()}}
-                    addSubscription={subscription => subscriptions.push(subscription)}/>
-            </TranslationProvider>
-        ))
-        mounted.push(() => {
-            act(() => root.unmount())
-            subscriptions.forEach(subscription => subscription.unsubscribe())
-            container.remove()
-        })
-        return container
-    }
-
-    beforeEach(() => {
-        mounted = []
-        vi.mocked(startCurrentUserSession$).mockReset()
-        vi.mocked(stopCurrentUserSession$).mockReset()
-        vi.mocked(Notifications.error).mockReset()
-    })
-    afterEach(() => mounted.forEach(unmount => unmount()))
-
     it('lists the sessions', () => {
-        const container = render()
+        render({sessions: [humbleRobin, lunarOwl]})
 
-        expect(container.querySelector('h1').firstChild.textContent).toBe('Sessions')
-        expect(container.querySelector('.list')).not.toBeNull()
+        expect(document.body.textContent).toContain('Sessions')
+        expect(listed()).toEqual(['humble-robin', 'lunar-owl'])
     })
 
     it('counts the active sessions in the header', () => {
-        const container = render({sessions: [{id: 's1', apps: []}, {id: 's2', apps: []}]})
+        render({sessions: [humbleRobin, lunarOwl]})
 
-        expect(container.querySelector('h1 .label').textContent).toBe('2 active')
+        expect(document.body.textContent).toContain('2 active')
     })
 
     it('shows no count when no session is active', () => {
-        expect(render().querySelector('h1 .label').textContent).toBe('')
+        render()
+
+        expect(document.body.textContent).not.toMatch(/\d+ active/)
     })
 
     it('shows the selected session for editing instead of the list', () => {
-        const container = render({selectedSessionId: 's1'})
+        render({sessions: [humbleRobin], selectedSessionId: 's1'})
 
-        expect(container.querySelector('.session-editor')).not.toBeNull()
-        expect(container.querySelector('.list')).toBeNull()
+        expect(document.body.textContent).toContain('humble-robin')
+        expect(listed()).toEqual([])
+        expect(buttonLabelled('Start')).toBeUndefined()
     })
 
-    it('picks a new instance, not one for an app, when adding a session', () => {
-        const container = render()
+    it('refreshes the sessions while it is open, as the figures it shows drift', () => {
+        vi.useFakeTimers()
+        render()
 
-        act(() => container.querySelector('.add').click())
+        act(() => vi.advanceTimersByTime(2 * REFRESH_INTERVAL_MS))
 
-        expect(container.querySelector('.picker').dataset.app).toBe('undefined')
-        expect(container.querySelector('.list')).toBeNull()
+        expect(refreshSessions).toHaveBeenCalledTimes(2)
     })
 
-    it('starts a session of the picked instance type and returns to the list', () => {
-        vi.mocked(startCurrentUserSession$).mockReturnValue(of({id: 's2'}))
-        const container = render()
-        act(() => container.querySelector('.add').click())
+    describe('starting a session', () => {
+        it('picks a new instance type, not one for an app', () => {
+            render({sessions: [humbleRobin]})
 
-        act(() => container.querySelector('.pick').click())
+            act(() => buttonLabelled('Start').click())
 
-        expect(startCurrentUserSession$).toHaveBeenCalledWith('M6aXlarge')
-        expect(container.querySelector('.picker')).toBeNull()
-        expect(container.querySelector('.list')).not.toBeNull()
-    })
+            expect(document.body.textContent).toContain('Start new instance')
+            expect(listed()).toEqual([])
+        })
 
-    it('starts nothing when the pick is cancelled', () => {
-        const container = render()
-        act(() => container.querySelector('.add').click())
+        it('starts a session of the instance type picked, not the one preselected, and returns to the list', () => {
+            startSession.mockReturnValue(of({id: 's2'}))
+            render({sessions: [humbleRobin]})
+            act(() => buttonLabelled('Start').click())
 
-        act(() => container.querySelector('.cancel').click())
+            confirmPicked(M6_OPTION)
 
-        expect(startCurrentUserSession$).not.toHaveBeenCalled()
-        expect(container.querySelector('.list')).not.toBeNull()
-    })
+            expect(startSession).toHaveBeenCalledWith(M6.id)
+            expect(listed()).toEqual(['humble-robin'])
+        })
 
-    it('tells the user when the session could not be started', () => {
-        const error = new Error('budget exceeded')
-        vi.mocked(startCurrentUserSession$).mockReturnValue(throwError(() => error))
-        const container = render()
-        act(() => container.querySelector('.add').click())
+        it('starts nothing when the pick is cancelled', () => {
+            render({sessions: [humbleRobin]})
+            act(() => buttonLabelled('Start').click())
 
-        act(() => container.querySelector('.pick').click())
+            act(() => buttonLabelled('Cancel').click())
 
-        expect(Notifications.error).toHaveBeenCalledWith({message: 'Could not start session.', error})
-    })
+            expect(startSession).not.toHaveBeenCalled()
+            expect(listed()).toEqual(['humble-robin'])
+        })
 
-    // No capacity for the type in SEPAL's region, or not offered there: nothing SEPAL can fix, and
-    // the user can pick another type or wait.
-    it('blames AWS when it cannot provide the instance type', () => {
-        vi.mocked(startCurrentUserSession$).mockReturnValue(throwError(() =>
-            ({status: 503, response: {code: 'INSTANCE_UNAVAILABLE', message: 'Insufficient capacity.'}})))
-        const container = render()
-        act(() => container.querySelector('.add').click())
+        it('tells the user when the session could not be started', () => {
+            const error = new Error('budget exceeded')
+            startSession.mockReturnValue(throwError(() => error))
+            render()
+            act(() => buttonLabelled('Start').click())
 
-        act(() => container.querySelector('.pick').click())
+            confirmPicked()
 
-        expect(Notifications.error).toHaveBeenCalledWith({
-            title: 'Could not start session.',
-            message: expect.stringMatching(/^Amazon Web Services \(AWS\) cannot provide this instance type/)
+            expect(notifications).toEqual([expect.objectContaining({level: 'error', message: 'Could not start session.', error})])
+        })
+
+        // No capacity for the type in SEPAL's region, or not offered there: nothing SEPAL can fix, and the user can
+        // pick another type or wait.
+        it('blames AWS when it cannot provide the instance type', () => {
+            startSession.mockReturnValue(throwError(() =>
+                ({status: 503, response: {code: 'INSTANCE_UNAVAILABLE', message: 'Insufficient capacity.'}})))
+            render()
+            act(() => buttonLabelled('Start').click())
+
+            confirmPicked()
+
+            expect(notifications).toEqual([expect.objectContaining({
+                level: 'error',
+                title: 'Could not start session.',
+                message: expect.stringMatching(/^Amazon Web Services \(AWS\) cannot provide this instance type/)
+            })])
+        })
+
+        it('marks the start button busy while a session is being started', () => {
+            startSession.mockReturnValue(NEVER)
+            render()
+            act(() => buttonLabelled('Start').click())
+
+            confirmPicked()
+
+            expect(buttonLabelled('Start').classList.contains(buttonStyles.busy)).toBe(true)
         })
     })
 
-    it('marks the add button busy while a session is being started', () => {
-        const container = render({starting: true})
-
-        expect(container.querySelector('.add').dataset.busy).toBe('true')
-    })
-
-    it('offers to start a session', () => {
-        expect(render().querySelector('.add').textContent).toBe('Start')
-    })
-
     describe('stop all', () => {
-        const humbleRobin = {id: 's1', name: 'humble-robin', instanceType: {tag: 't1'}, apps: [{path: '/sandbox/jupyter', label: 'Jupyter'}]}
-        const lunarOwl = {id: 's2', name: 'lunar-owl', instanceType: {tag: 'm2'}, apps: []}
+        it('stops every session once confirmed', () => {
+            stopSession.mockReturnValue(of(null))
+            render({sessions: [humbleRobin, lunarOwl]})
 
-        const stopAll = container => act(() => container.querySelector('.stop-all button').click())
+            act(() => pressButton(stopAllButton()))
+            expect(stopSession).not.toHaveBeenCalled()
+            act(() => confirmStopAll())
 
-        it('stops every session', () => {
-            vi.mocked(stopCurrentUserSession$).mockReturnValue(of(null))
-            const container = render({sessions: [humbleRobin, lunarOwl]})
-
-            stopAll(container)
-
-            expect(vi.mocked(stopCurrentUserSession$).mock.calls).toEqual([[humbleRobin], [lunarOwl]])
-            expect(Notifications.error).not.toHaveBeenCalled()
+            expect(stopSession.mock.calls).toEqual([[humbleRobin], [lunarOwl]])
+            expect(notifications).toEqual([])
         })
 
         // The confirmation is the last thing between a user and instances they cannot get back.
         it('asks first, naming each instance and what runs on it', () => {
-            const confirmation = render({sessions: [humbleRobin, lunarOwl]}).querySelector('.confirmation')
+            render({sessions: [humbleRobin, lunarOwl]})
 
-            expect(confirmation.textContent).toContain('You are stopping all your instances (2).')
-            expect([...confirmation.querySelectorAll('li')].map(({textContent}) => textContent))
-                .toEqual(['humble-robin t1 — Jupyter', 'lunar-owl m2'])
+            act(() => pressButton(stopAllButton()))
+
+            expect(document.body.textContent).toContain('You are stopping all your instances (2).')
+            expect([...document.querySelectorAll('li')].map(instance)).toEqual([
+                {tag: ['humble-robin', 't1'], running: '— Jupyter'},
+                {tag: ['lunar-owl', 'm2'], running: ''}
+            ])
         })
 
         it('keeps stopping the others when one fails, and says so once', () => {
             const error = new Error('gone')
-            vi.mocked(stopCurrentUserSession$)
+            stopSession
                 .mockReturnValueOnce(throwError(() => error))
                 .mockReturnValueOnce(of(null))
-            const container = render({sessions: [humbleRobin, lunarOwl]})
+            render({sessions: [humbleRobin, lunarOwl]})
+            act(() => pressButton(stopAllButton()))
 
-            stopAll(container)
+            act(() => confirmStopAll())
 
-            expect(stopCurrentUserSession$).toHaveBeenCalledWith(lunarOwl)
-            expect(Notifications.error).toHaveBeenCalledTimes(1)
-            expect(Notifications.error).toHaveBeenCalledWith({message: 'Could not stop all sessions.', error})
+            expect(stopSession).toHaveBeenCalledWith(lunarOwl)
+            expect(notifications).toEqual([expect.objectContaining({level: 'error', message: 'Could not stop all sessions.', error})])
         })
 
         it('is disabled when there is nothing to stop', () => {
-            expect(render().querySelector('.stop-all').dataset.disabled).toBe('true')
-        })
+            render()
 
-        it('is busy while the sessions are being stopped', () => {
-            const container = render({sessions: [humbleRobin], stopping: true})
-
-            expect(container.querySelector('.stop-all').dataset.busy).toBe('true')
+            expect(stopAllButton().disabled).toBe(true)
         })
 
         // Nothing on an instance that is on its way out may be used.
-        it('tells the list, so no session can be used meanwhile', () => {
-            const container = render({sessions: [humbleRobin], stopping: true})
+        it('is busy, and disables every session, while the sessions are being stopped', () => {
+            stopSession.mockReturnValue(new Subject())
+            render({sessions: [humbleRobin, lunarOwl]})
+            act(() => pressButton(stopAllButton()))
 
-            expect(container.querySelector('.list').dataset.stoppingAll).toBe('true')
+            act(() => confirmStopAll())
+
+            expect(stopAllButton().classList.contains(buttonStyles.busy)).toBe(true)
+            expect(rowStopButtons().map(button => button.disabled)).toEqual([true, true])
         })
     })
 })
+
+const render = ({sessions = [], selectedSessionId} = {}) => {
+    const store = createStore(
+        (state = {
+            dimensions: {width: 1024, height: 768},
+            user: {currentUserReport: {sessions}},
+            ui: {selectedSessionId}
+        }, action) => action.reduce ? action.reduce(state) : state
+    )
+    restoreStore = initStore(store)
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    act(() => root.render(
+        <Provider store={store}>
+            <EventShield>
+                <PortalContainer/>
+                <ActivationContext id='root'>
+                    <UserSessions/>
+                </ActivationContext>
+            </EventShield>
+        </Provider>
+    ))
+    act(() => {
+        expect(activateIn(CONTEXT_PATH, 'userSessions')).toBe(true)
+    })
+}
+
+const listed = () => [...document.querySelectorAll(`.${crudStyles.title}`)]
+    .map(title => title.querySelector(`.${sessionNameStyles.name}`).textContent)
+
+const buttons = () => [...document.querySelectorAll('button')]
+
+const buttonLabelled = label => buttons().find(button => button.textContent === label)
+
+const stopAllButton = () => buttonLabelled(msg('user.userSession.stopAll.label'))
+
+// The confirmation's button carries the same label as the one that asked for it, and comes after it.
+const confirmStopAll = () => buttons().filter(button => button.textContent === msg('user.userSession.stopAll.label')).at(-1).click()
+
+const T3_OPTION = 't11 CPU · 2 GB · $0.02/h'
+const M6_OPTION = 'm44 CPU · 16 GB · $0.19/h'
+
+// The dialog's choice is made explicitly, rather than left to what it preselects.
+const pickInstanceType = optionText => {
+    act(() => document.querySelector('[class*=inputContainer]').dispatchEvent(new MouseEvent('click', {bubbles: true})))
+    const option = [...document.querySelectorAll('#defaultPortalContainer [data-hook=option]')]
+        .find(({textContent}) => textContent === optionText)
+    act(() => option.dispatchEvent(new MouseEvent('click', {bubbles: true})))
+}
+
+const confirmPicked = (optionText = T3_OPTION) => {
+    pickInstanceType(optionText)
+    act(() => buttonLabelled('Confirm').click())
+}
+
+const rowStopButtons = () => buttons().filter(button => button.closest(`.${crudStyles.container}`)
+    && button.querySelector('svg[data-icon="trash"], svg[data-icon="spinner"]'))
+
+const instance = li => {
+    const tag = [...li.querySelectorAll(`.${sessionNameStyles.name}, .${sessionNameStyles.type}`)].map(({textContent}) => textContent)
+    return {tag, running: li.textContent.replace(tag.join(''), '').trim()}
+}

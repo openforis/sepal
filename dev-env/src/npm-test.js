@@ -14,6 +14,7 @@ const runTests = async (module, modulePath, testArgs = []) => {
         args: [
             `--user=${USER_UID}:${USER_GID}`,
             '--rm',
+            `--name=${module}-npm-test`,
             module,
             'npm',
             'run',

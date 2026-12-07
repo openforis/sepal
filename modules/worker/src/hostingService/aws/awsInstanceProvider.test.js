@@ -89,6 +89,13 @@ const describeResponse = instances => ({
 
 const emptyDescribeResponse = () => ({Reservations: []})
 
+const advanceBackoff = async (context, ...delays) => {
+    for (const delay of delays) {
+        await new Promise(resolve => setImmediate(resolve))
+        context.mock.timers.tick(delay)
+    }
+}
+
 // The provider's public surface speaks catalog IDS ("T3aSmall"); EC2 speaks NAMES ("t3a.small").
 // Getting this backwards breaks every AWS deployment: RunInstances rejects an id, the
 // `instance-type` filter matches nothing, and an instance read back with a name-shaped `type`
@@ -1488,9 +1495,8 @@ describe('best-effort auto-cleanup — cleanup failure does not reject sweep', (
         ec2Mock.restore()
     })
 
-    test('sweep() resolves, and idleInstances() still returns the survivor, when terminateOldIdle always fails', {
-        timeout: 15_000
-    }, async () => {
+    test('sweep() resolves, and idleInstances() still returns the survivor, when terminateOldIdle always fails', async context => {
+        context.mock.timers.enable({apis: ['setTimeout']})
         const oldIdle = makeAwsInstance({
             InstanceId: 'i-old-cleanup',
             Tags: [
@@ -1522,15 +1528,16 @@ describe('best-effort auto-cleanup — cleanup failure does not reject sweep', (
 
         const provider = createAwsInstanceProvider(CONFIG)
 
-        assert.equal(await provider.sweep(), undefined)
+        const sweep = provider.sweep()
+        await advanceBackoff(context, 1000, 2000)
+        assert.equal(await sweep, undefined)
         const result = await provider.idleInstances()
         const found = result.find(i => i.id === 'i-current-idle')
         assert.notEqual(found, undefined)
     })
 
-    test('sweep() resolves, and reservedInstances() still returns the survivor, when terminateUntagged always fails', {
-        timeout: 15_000
-    }, async () => {
+    test('sweep() resolves, and reservedInstances() still returns the survivor, when terminateUntagged always fails', async context => {
+        context.mock.timers.enable({apis: ['setTimeout']})
         const twoMinutesAgo = new Date(Date.now() - 2 * 60_000).toISOString()
         const untaggedOld = {
             InstanceId: 'i-untagged-cleanup',
@@ -1564,7 +1571,9 @@ describe('best-effort auto-cleanup — cleanup failure does not reject sweep', (
 
         const provider = createAwsInstanceProvider(CONFIG)
 
-        assert.equal(await provider.sweep(), undefined)
+        const sweep = provider.sweep()
+        await advanceBackoff(context, 1000, 2000)
+        assert.equal(await sweep, undefined)
         const result = await provider.reservedInstances()
         const found = result.find(i => i.id === 'i-res-survives')
         assert.notEqual(found, undefined)
@@ -1574,14 +1583,15 @@ describe('best-effort auto-cleanup — cleanup failure does not reject sweep', (
         )
     })
 
-    test('caller-initiated terminate() DOES reject after all retries fail', {
-        timeout: 15_000
-    }, async () => {
+    test('caller-initiated terminate() DOES reject after all retries fail', async context => {
+        context.mock.timers.enable({apis: ['setTimeout']})
         ec2Mock.on(TerminateInstancesCommand).rejects(new Error('persistent failure'))
 
         const provider = createAwsInstanceProvider(CONFIG)
 
-        await assert.rejects(provider.terminate('i-caller-fail'), /persistent failure/)
+        const failure = assert.rejects(provider.terminate('i-caller-fail'), /persistent failure/)
+        await advanceBackoff(context, 1000, 2000)
+        await failure
     })
 })
 
@@ -1597,9 +1607,8 @@ describe('terminate retry(2)', () => {
         ec2Mock.restore()
     })
 
-    test('retries up to 3 total attempts on TerminateInstancesCommand failure', {
-        timeout: 15_000
-    }, async () => {
+    test('retries up to 3 total attempts on TerminateInstancesCommand failure', async context => {
+        context.mock.timers.enable({apis: ['setTimeout']})
         let callCount = 0
         ec2Mock.on(TerminateInstancesCommand).callsFake(() => {
             callCount++
@@ -1608,14 +1617,15 @@ describe('terminate retry(2)', () => {
 
         const provider = createAwsInstanceProvider(CONFIG)
 
-        await assert.rejects(provider.terminate('i-fail'), /EC2 throttle/)
+        const failure = assert.rejects(provider.terminate('i-fail'), /EC2 throttle/)
+        await advanceBackoff(context, 1000, 2000)
+        await failure
         // retry(2) loop: retries = 0, 1, 2 → 3 total attempts
         assert.equal(callCount, 3)
-    })  // allow time for exponential backoff (1s + 2s = 3s)
+    })
 
-    test('succeeds on second attempt if first fails', {
-        timeout: 5_000
-    }, async () => {
+    test('succeeds on second attempt if first fails', async context => {
+        context.mock.timers.enable({apis: ['setTimeout']})
         let callCount = 0
         ec2Mock.on(TerminateInstancesCommand).callsFake(() => {
             callCount++
@@ -1624,7 +1634,11 @@ describe('terminate retry(2)', () => {
         })
 
         const provider = createAwsInstanceProvider(CONFIG)
-        await provider.terminate('i-retry-ok')
+        const terminated = provider.terminate('i-retry-ok')
+        await advanceBackoff(context, 999)
+        assert.equal(callCount, 1)
+        context.mock.timers.tick(1)
+        await terminated
         assert.equal(callCount, 2)
     })
 })
@@ -1641,9 +1655,8 @@ describe('tagInstance retry(4)', () => {
         ec2Mock.restore()
     })
 
-    test('terminates instance and throws FailedToTagInstance when all 5 tag attempts fail', {
-        timeout: 60_000
-    }, async () => {
+    test('terminates instance and throws FailedToTagInstance when all 5 tag attempts fail', {timeout: 5000}, async context => {
+        context.mock.timers.enable({apis: ['setTimeout']})
         let tagCallCount = 0
         let terminateCallCount = 0
 
@@ -1661,6 +1674,7 @@ describe('tagInstance retry(4)', () => {
         ec2Mock.on(DescribeImagesCommand).resolves({Images: [{ImageId: 'ami-x'}]})
 
         const provider = createAwsInstanceProvider(CONFIG)
+        context.after(provider.stop)
         await provider.start()
 
         ec2Mock.reset()
@@ -1678,13 +1692,14 @@ describe('tagInstance retry(4)', () => {
         tagCallCount = 0
         terminateCallCount = 0
 
-        await assert.rejects(provider.launchIdle('T3aSmall', 1), /FailedToTagInstance/)
-        provider.stop()
+        const failure = assert.rejects(provider.launchIdle('T3aSmall', 1), /FailedToTagInstance/)
+        await advanceBackoff(context, 1000, 2000, 4000, 8000)
+        await failure
 
         // retry(4) = 5 total attempts
         assert.equal(tagCallCount, 5)
         assert.equal(terminateCallCount, 1)
-    })  // Allow for exponential backoff across 5 attempts (up to ~31s)
+    })
 })
 
 describe('fetchImageId', () => {

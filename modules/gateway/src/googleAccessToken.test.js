@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import {before, beforeEach, describe, mock, test} from 'node:test'
 
-import {filter, firstValueFrom, of, Subject} from 'rxjs'
+import {filter, finalize, firstValueFrom, of, Subject} from 'rxjs'
 
+import {ACCOUNT_MANAGEMENT_ROLE} from '#sepal/currentUser'
 import {GOOGLE_ACCESS_TOKEN_ADDED, GOOGLE_ACCESS_TOKEN_REMOVED, GOOGLE_ACCESS_TOKEN_UPDATED, USER_DOWN, USER_UP} from '#sepal/event/definitions'
 import {configureNoLogging} from '#sepal/log'
 
@@ -12,6 +13,7 @@ let backendUser
 let backendResponse$
 let backendLoadStarted
 let refreshRequests
+let revokeRequests
 
 mock.module('#sepal/httpClient', {
     exports: {
@@ -21,8 +23,10 @@ mock.module('#sepal/httpClient', {
         },
         postJson$: url => {
             if (url.endsWith('/google/revoke-access')) {
+                revokeRequests++
                 return of({body: backendUser})
             }
+            assert.ok(url.endsWith('/google/refresh-access-token'), `Unexpected POST: ${url}`)
             refreshRequests++
             refreshStarted.resolve()
             return refreshResponse$
@@ -41,6 +45,7 @@ const admin = () => ({
     name: 'Alice', revision: 1, googleTokens: oldTokens
 })
 const demoted = () => ({...admin(), admin: false, roles: [], name: 'Updated Alice', revision: 2})
+const reconnected = () => ({...demoted(), googleTokens: newTokens()})
 
 before(() => configureNoLogging())
 
@@ -51,7 +56,28 @@ beforeEach(() => {
     backendResponse$ = undefined
     backendLoadStarted = Promise.withResolvers()
     refreshRequests = 0
+    revokeRequests = 0
 })
+
+// A refresh answer describes the grant the refresh started from. A reconnect that reached the cache meanwhile is newer
+// and is kept, even at the revision it was cached with.
+for (const revoked of [false, true]) {
+    test(`a late ${revoked ? 'revoked' : 'refreshed'} answer keeps a grant connected meanwhile`, async () => {
+        const {store} = fixture()
+        const req = {headers: {'sepal-user': JSON.stringify(admin())}, originalUrl: '/api/gee/job'}
+        const {googleAccessTokenMiddleware} = GoogleAccessTokenMiddleware(store)
+        const reconnected = {accessToken: 'reconnected', accessTokenExpiryDate: Date.now() + 3600000}
+
+        const pending = googleAccessTokenMiddleware(req, response(), mock.fn())
+        await refreshStarted.promise
+        await firstValueFrom(store.setUser$({...demoted(), googleTokens: reconnected}))
+        completeRefresh(revoked)
+        await pending
+
+        assert.deepEqual((await firstValueFrom(store.getUser$('alice'))).googleTokens, reconnected)
+        assert.deepEqual(JSON.parse(req.headers['sepal-user']).googleTokens, reconnected)
+    })
+}
 
 for (const revoked of [false, true]) {
     const result = revoked ? 'revoked' : 'refreshed'
@@ -101,6 +127,65 @@ for (const revoked of [false, true]) {
     })
 }
 
+for (const cacheWriteFails of [false, true]) {
+    test(`a delayed 204 preserves a newer Google connection ${cacheWriteFails ? 'after a cache write failure' : 'in the forwarded request and cache'}`, async () => {
+        const {store, redis, events} = fixture()
+        const req = {headers: {'sepal-user': JSON.stringify(admin())}, originalUrl: '/api/gee/job'}
+        const next = mock.fn()
+        const {googleAccessTokenMiddleware} = GoogleAccessTokenMiddleware(store)
+        const current = reconnected()
+        const reconnect = async () => {
+            await firstValueFrom(store.setUser$(current))
+            events.length = 0
+        }
+
+        const pending = googleAccessTokenMiddleware(req, response(), next)
+        await refreshStarted.promise
+        if (cacheWriteFails) {
+            const compareAndSet = redis.eval
+            redis.eval = async () => {
+                redis.eval = compareAndSet
+                await reconnect()
+                throw new Error('Redis write failed')
+            }
+        } else {
+            await reconnect()
+        }
+        completeRefresh(true)
+        await pending
+
+        assert.equal(next.mock.callCount(), 1)
+        assertCurrentIdentity(JSON.parse(req.headers['sepal-user']), current.googleTokens)
+        assert.deepEqual(await firstValueFrom(store.getUser$('alice')), current)
+        assert.deepEqual(events, [])
+    })
+}
+
+test('a background refresh returning 204 preserves a newer Google connection', {timeout: 5000}, async t => {
+    const {store, event$, events} = fixture()
+    const current = reconnected()
+    const finished = Promise.withResolvers()
+    const updateGoogleTokens$ = store.updateGoogleTokens$
+    t.mock.method(store, 'updateGoogleTokens$', update => updateGoogleTokens$(update).pipe(
+        finalize(finished.resolve)
+    ))
+    t.after(() => {
+        event$.next({type: USER_DOWN, data: {user: current}})
+        event$.complete()
+    })
+    initializeGoogleAccessTokenRefresher({userStore: store, event$})
+
+    event$.next({type: USER_UP, data: {user: admin()}})
+    await refreshStarted.promise
+    await firstValueFrom(store.setUser$(current))
+    events.length = 0
+    completeRefresh(true)
+    await finished.promise
+
+    assert.deepEqual(await firstValueFrom(store.getUser$('alice')), current)
+    assert.deepEqual(events, [])
+})
+
 test('a demotion between the cache read and write causes a retry', async () => {
     const {store, redis, events} = fixture()
     const compareAndSet = redis.eval
@@ -115,7 +200,7 @@ test('a demotion between the cache read and write causes a retry', async () => {
     })
     const googleTokens = newTokens()
 
-    const user = await firstValueFrom(store.updateGoogleTokens$({username: 'Alice', googleTokens}))
+    const user = await firstValueFrom(store.updateGoogleTokens$({username: 'Alice', previousGoogleTokens: oldTokens, googleTokens}))
 
     assert.deepEqual(user, {...demoted(), googleTokens})
     assert.deepEqual(await firstValueFrom(store.getUser$('alice')), user)
@@ -127,7 +212,7 @@ test('adding tokens preserves other user fields and announces the addition', asy
     const {store, events} = fixture(initial)
     const googleTokens = newTokens()
 
-    const user = await firstValueFrom(store.updateGoogleTokens$({username: 'alice', googleTokens}))
+    const user = await firstValueFrom(store.updateGoogleTokens$({username: 'alice', previousGoogleTokens: undefined, googleTokens}))
 
     assert.deepEqual(user, {...initial, googleTokens})
     assert.deepEqual(events.map(({type}) => type), ['userUpdated', GOOGLE_ACCESS_TOKEN_ADDED])
@@ -138,7 +223,9 @@ test('a missing cache record reloads current backend identity instead of recreat
     redis.values.clear()
     backendUser = demoted()
 
-    const user = await firstValueFrom(store.updateGoogleTokens$({username: 'alice', googleTokens: newTokens()}))
+    const user = await firstValueFrom(store.updateGoogleTokens$({
+        username: 'alice', previousGoogleTokens: oldTokens, googleTokens: newTokens()
+    }))
 
     assert.deepEqual(user, backendUser)
     assert.equal(redis.eval.mock.callCount(), 0)
@@ -150,7 +237,9 @@ test('a delayed initial cache fill cannot overwrite a demotion', async () => {
     redis.values.clear()
     backendResponse$ = new Subject()
 
-    const pending = firstValueFrom(store.updateGoogleTokens$({username: 'alice', googleTokens: newTokens()}))
+    const pending = firstValueFrom(store.updateGoogleTokens$({
+        username: 'alice', previousGoogleTokens: oldTokens, googleTokens: newTokens()
+    }))
     await backendLoadStarted.promise
     await firstValueFrom(store.setUser$(demoted()))
     events.length = 0
@@ -226,7 +315,7 @@ for (const outcome of ['refreshed', 'revoked', 'refresh failed', 'cache write fa
         await pending
 
         assert.equal(next.mock.callCount(), 1)
-        assertCurrentIdentity(JSON.parse(req.headers['sepal-user']), googleTokens)
+        assertCurrentIdentity(JSON.parse(req.headers['sepal-user']), googleTokens, [])
         assert.equal(JSON.parse(req.headers['sepal-user']).systemUser, false)
         const cachedOwner = await firstValueFrom(store.getUser$(owner.username))
         assert.partialDeepStrictEqual(cachedOwner, {roles: owner.roles, admin: true, systemUser: true})
@@ -253,6 +342,24 @@ for (const revoked of [false, true]) {
         assert.equal(res.status.mock.callCount(), 0)
         assertCurrentIdentity(JSON.parse(req.headers['sepal-user']), googleTokens)
         assert.deepEqual(await firstValueFrom(store.getUser$('alice')), demoted())
+    })
+
+    test(`a failed cache write forwards a grant connected meanwhile instead of the late ${revoked ? 'revoked' : 'refreshed'} answer`, async () => {
+        const {store, redis} = fixture()
+        const req = {headers: {'sepal-user': JSON.stringify(admin())}, originalUrl: '/api/gee/job'}
+        const {googleAccessTokenMiddleware} = GoogleAccessTokenMiddleware(store)
+        const reconnected = {accessToken: 'reconnected', accessTokenExpiryDate: Date.now() + 3600000}
+
+        const pending = googleAccessTokenMiddleware(req, response(), mock.fn())
+        await refreshStarted.promise
+        redis.eval = async () => {
+            redis.values.set('user:alice', JSON.stringify({...demoted(), googleTokens: reconnected}))
+            throw new Error('Redis write failed')
+        }
+        completeRefresh(revoked)
+        await pending
+
+        assert.deepEqual(JSON.parse(req.headers['sepal-user']).googleTokens, reconnected)
     })
 }
 
@@ -303,6 +410,22 @@ test('a refresh failure with unavailable current identity does not forward the r
     assert.equal(res.end.mock.callCount(), 1)
 })
 
+// The user module has already cleared the grant Google rejected. Revoking afterwards would revoke whatever grant is
+// current by then, which can be one the user connected since.
+test('a refresh the user module answers without tokens revokes nothing more', async () => {
+    const {store} = fixture()
+    const req = {headers: {'sepal-user': JSON.stringify(admin())}, originalUrl: '/api/gee/job'}
+    const {googleAccessTokenMiddleware} = GoogleAccessTokenMiddleware(store)
+
+    const pending = googleAccessTokenMiddleware(req, response(), mock.fn())
+    await refreshStarted.promise
+    completeRefresh(true)
+    await pending
+
+    assert.equal(revokeRequests, 0)
+    assert.equal((await firstValueFrom(store.getUser$('alice'))).googleTokens, undefined)
+})
+
 test('a request with valid Google tokens needs no refresh', async () => {
     const user = {...admin(), googleTokens: newTokens()}
     const {store} = fixture(user)
@@ -324,10 +447,10 @@ const completeRefresh = revoked => {
     return googleTokens
 }
 
-const assertCurrentIdentity = (user, googleTokens) => {
+const assertCurrentIdentity = (user, googleTokens, roles = [ACCOUNT_MANAGEMENT_ROLE]) => {
     assert.equal(user.username, 'alice')
     assert.equal(user.admin, false)
-    assert.deepEqual(user.roles, [])
+    assert.deepEqual(user.roles, roles)
     assert.deepEqual(user.googleTokens, googleTokens)
 }
 

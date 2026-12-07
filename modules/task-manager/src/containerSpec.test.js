@@ -5,8 +5,7 @@ import {containerSpec, LABELS} from './containerSpec.js'
 import {createTask, State} from './task.js'
 
 const CONFIG = {
-    sepalVersion: '1953',
-    dockerRegistryHost: 'registry.test',
+    taskImage: 'registry.test/openforis/task@sha256:abc',
     sepalHostDataDir: '/data',
     sepalHostProjectDir: '/src/sepal',
     deployEnvironment: 'PROD',
@@ -16,11 +15,11 @@ const CONFIG = {
 }
 const TASK = createTask({id: 't-1', state: State.ACTIVE, username: 'alice', operation: 'image.GEE'})
 
-test('runs the image of the release that launched it, under a name and labels that identify the task', () => {
+test('runs the configured task image, under a name and labels that identify the task', () => {
     const spec = containerSpec({task: TASK, apiKey: 'task_key', config: CONFIG})
 
     assert.equal(spec.name, 'task.alice.t-1')
-    assert.equal(spec.Image, 'registry.test/openforis/task:1953')
+    assert.equal(spec.Image, CONFIG.taskImage)
     assert.deepEqual(
         spec.Labels,
         {[LABELS.MANAGED]: 'true', [LABELS.TASK_ID]: 't-1', [LABELS.USERNAME]: 'alice'}

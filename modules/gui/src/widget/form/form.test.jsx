@@ -1,9 +1,10 @@
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {Provider} from 'react-redux'
+import {legacy_createStore as createStore} from 'redux'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
-// withForm composes with the Redux connect HOC, which the form contract itself needs nothing from.
-vi.mock('~/connect', () => ({connect: () => Component => Component}))
+import {initStore} from '~/store'
 
 import {withForm} from './form'
 import {FormField} from './property'
@@ -26,13 +27,16 @@ describe('withForm dirty state', () => {
             return null
         }
         const Wrapped = withForm({fields})(Harness)
+        const store = createStore((state = {}) => state)
+        const restoreStore = initStore(store)
         const container = document.createElement('div')
         document.body.appendChild(container)
         const root = createRoot(container)
-        act(() => root.render(<Wrapped values={values}/>))
+        act(() => root.render(<Provider store={store}><Wrapped values={values}/></Provider>))
         mounted.push(() => {
             act(() => root.unmount())
             container.remove()
+            restoreStore()
         })
         form.onDirtyChanged(dirty => notifications.push(dirty))
     }

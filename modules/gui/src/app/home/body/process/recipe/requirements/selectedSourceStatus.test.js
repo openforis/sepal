@@ -1,14 +1,16 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
 
-import {heldSourceStatusOfState, sectionStatusOf, sourceProblemsOfState} from './selectedSourceStatus'
-import {CHECKED, CHECKING, SUPPORTED, UNSUPPORTED} from './sourceRequirements'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+import {heldSourceStatusOfState, sectionProblemsOf, sectionStatusOf} from './selectedSourceStatus'
+import {CHECKED, CHECKING, readSourceRequirements, SUPPORTED, UNSUPPORTED} from './sourceRequirements'
 
 // Whether a section's status advises of other sections' settings no longer suiting its source, over reads of one
 // selection as the requirement reader makes them (sourceRequirements.js).
 
-vi.mock('~/translate', () => ({msg: key => key}))
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 // A type requiring something of its own configuration that no recipe of it meets.
-const unmetConfiguration = vi.hoisted(() => ({
+const unmetConfiguration = {
     id: 'CALCULATIONS_COMPLETE',
     section: {id: 'calculations', label: 'calculations'},
     requirement: {
@@ -18,10 +20,9 @@ const unmetConfiguration = vi.hoisted(() => ({
     },
     localFacts: () => ({}),
     operations: []
-}))
-vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({
-    getRecipeType: type => type === 'CONFIGURED' ? {sourceRequirements: [unmetConfiguration]} : undefined
-}))
+}
+const CONFIGURED = {sourceRequirements: [unmetConfiguration]}
+const recipeTypeOf = type => type === 'CONFIGURED' ? CONFIGURED : undefined
 
 describe('a section whose source suits it, while another section\'s setting does not', () => {
     it('advises of that section where the requirement names it to', () => {
@@ -39,12 +40,14 @@ describe('a section whose source suits it, while another section\'s setting does
 
 describe('the problems of a recipe\'s sections', () => {
     it('are said, and said again, while the session holds no recipe listing', () => {
-        const state = {process: {loadedRecipes: {'recipe-1': {id: 'recipe-1', type: 'CONFIGURED', model: {}}}}}
+        const recipe = {id: 'recipe-1', type: 'CONFIGURED', model: {}}
+        const state = {process: {loadedRecipes: {[recipe.id]: recipe}}}
+        const sourceProblems = () => sectionProblemsOf(state, readSourceRequirements({state, recipe, recipeTypeOf})).sourceProblems
 
-        const problems = sourceProblemsOfState(state, 'recipe-1')
+        const problems = sourceProblems()
 
         expect(problems).toEqual({calculations: 'calculations are incomplete'})
-        expect(sourceProblemsOfState(state, 'recipe-1')).toBe(problems)
+        expect(sourceProblems()).toBe(problems)
     })
 })
 

@@ -1,30 +1,19 @@
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {throwError} from 'rxjs'
+import {describe, expect, it} from 'vitest'
 
-const {publishEvent, submit$, subscribe, notifyError, isGoogleAccount, select} = vi.hoisted(() => ({
-    publishEvent: vi.fn(),
-    subscribe: vi.fn(),
-    submit$: vi.fn(() => ({subscribe: vi.fn()})),
-    notifyError: vi.fn(),
-    isGoogleAccount: vi.fn(),
-    select: vi.fn()
-}))
-submit$.mockReturnValue({subscribe})
+import {allocationReviewInputs, allocationReviewState} from '#sepal/recipe/samplingDesign/allocationReview'
+import {stratumFrameQuestion} from '#sepal/recipe/samplingDesign/stratumFrame'
+import {probabilitySourceQuestion, stratumProbabilitiesQuestion} from '#sepal/recipe/samplingDesign/stratumProbabilities'
+import {registerPanelRecipeTypes} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
-vi.mock('~/eventPublisher', () => ({publishEvent}))
-vi.mock('~/apiRegistry', () => ({default: {tasks: {submit$}}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: notifyError}}))
-vi.mock('~/user', () => ({isGoogleAccount}))
-vi.mock('~/store', () => ({select}))
-vi.mock('~/translate', () => ({msg: (key, args) => args ? `${key}:${JSON.stringify(args)}` : key}))
-vi.mock('~/app/home/body/process/recipe', () => ({recipeActionBuilder: () => ({})}))
-vi.mock('~/app/home/body/process/recipe/retrieve/recipeOutputPath', () => ({getTaskInfo: () => ({})}))
-vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({getRecipeType: () => ({sourceRequirements: requirements})}))
+import {useRetrieveDelivery} from '../retrieve/retrieveDelivery.test.fixtures'
+import {samplingDesignRequirements} from './freshnessRequirements'
+import {submitRetrieveRecipeTask} from './samplingDesignRecipe'
 
-const {submitRetrieveRecipeTask} = await import('./samplingDesignRecipe')
-const {samplingDesignRequirements: requirements} = await import('./freshnessRequirements')
-const {stratumFrameQuestion} = await import('#sepal/recipe/samplingDesign/stratumFrame')
-const {probabilitySourceQuestion, stratumProbabilitiesQuestion} = await import('#sepal/recipe/samplingDesign/stratumProbabilities')
-const {allocationReviewInputs, allocationReviewState} = await import('#sepal/recipe/samplingDesign/allocationReview')
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
+registerPanelRecipeTypes(() => [{id: 'SAMPLING_DESIGN', sourceRequirements: samplingDesignRequirements}])
+const delivery = useRetrieveDelivery()
 
 const FRAME = 'SAMPLING_STRATUM_FRAME'
 const PROBABILITY = 'SAMPLING_PROBABILITY_SOURCE'
@@ -91,25 +80,23 @@ const savedWithoutEvidence = designOf(reviewed({
 const recipe = withCurrentFrame(withAreaEvidence(savedWithoutEvidence))
 
 describe('Sampling Design retrieve submission', () => {
-    beforeEach(() => vi.clearAllMocks())
-
     it('does not publish while asset roots are still loading (pending), and notifies', () => {
         submitRetrieveRecipeTask(recipe, {googleAccount: true, assetRoots: undefined})
-        expect(notifyError).toHaveBeenCalledTimes(1)
-        expect(notifyError.mock.calls[0][0].error).toContain('pending')
-        expect(publishEvent).not.toHaveBeenCalled()
-        expect(submit$).not.toHaveBeenCalled()
+        expect(delivery.notifications).toHaveLength(1)
+        expect(delivery.notifications[0].error).toContain('pending')
+        expect(delivery.events).toEqual([])
+        expect(delivery.tasks).toEqual([])
     })
 
     it('refuses a design whose areas were saved without calculation evidence, saying to calculate them once', () => {
         submitRetrieveRecipeTask(withCurrentFrame(savedWithoutEvidence), {googleAccount: true, assetRoots: ['users/me']})
 
-        expect(notifyError).toHaveBeenCalledTimes(1)
-        expect(notifyError.mock.calls[0][0]).toMatchObject({
+        expect(delivery.notifications).toHaveLength(1)
+        expect(delivery.notifications[0]).toMatchObject({
             message: 'process.samplingDesign.retrieve.freshness.title',
             error: 'process.samplingDesign.sectionStatus.stratification.UNKNOWN'
         })
-        expect(submit$).not.toHaveBeenCalled()
+        expect(delivery.tasks).toEqual([])
     })
 
     it('refuses a design whose frame evidence outlived its authority before the runtime read it again', () => {
@@ -117,11 +104,11 @@ describe('Sampling Design retrieve submission', () => {
 
         submitRetrieveRecipeTask(expired, {googleAccount: true, assetRoots: ['users/me']})
 
-        expect(notifyError.mock.calls[0][0]).toMatchObject({
+        expect(delivery.notifications[0]).toMatchObject({
             message: 'process.samplingDesign.retrieve.freshness.title',
             error: 'process.samplingDesign.retrieve.evidence.SOURCE_EXPIRED'
         })
-        expect(submit$).not.toHaveBeenCalled()
+        expect(delivery.tasks).toEqual([])
     })
 
     it('refuses a design whose allocation was not reviewed for it, saying to review it', () => {
@@ -129,8 +116,8 @@ describe('Sampling Design retrieve submission', () => {
 
         submitRetrieveRecipeTask(unreviewed, {googleAccount: true, assetRoots: ['users/me']})
 
-        expect(notifyError.mock.calls[0][0].error).toBe('process.samplingDesign.retrieve.invalid.reviewRequired')
-        expect(submit$).not.toHaveBeenCalled()
+        expect(delivery.notifications[0].error).toBe('process.samplingDesign.retrieve.invalid.reviewRequired')
+        expect(delivery.tasks).toEqual([])
     })
 
     it('submits an unstratified design whose automatic proportions are current, with no area evidence in its samples', () => {
@@ -155,9 +142,9 @@ describe('Sampling Design retrieve submission', () => {
 
         submitRetrieveRecipeTask(design, {googleAccount: true, assetRoots: ['users/me']})
 
-        expect(notifyError).not.toHaveBeenCalled()
-        expect(submit$).toHaveBeenCalledTimes(1)
-        const {params: {recipe: submitted, properties}} = submit$.mock.calls[0][0]
+        expect(delivery.notifications).toEqual([])
+        expect(delivery.tasks).toHaveLength(1)
+        const {params: {recipe: submitted, properties}} = delivery.tasks[0]
         expect(submitted.model.proportions.probabilityPerStratumCalculatedFrom).toEqual(calculatedFrom)
         expect(JSON.stringify(properties)).not.toMatch(/probabilityPerStratumCalculatedFrom|stratumFrameEvidence|strataCalculatedFrom|reviewedInputs/)
     })
@@ -172,15 +159,23 @@ describe('Sampling Design retrieve submission', () => {
 
         submitRetrieveRecipeTask(withCurrentFrame(withAreaEvidence(designOf(model))), {googleAccount: true, assetRoots: ['users/me']})
 
-        const {params: {recipe: submitted}} = submit$.mock.calls[0][0]
+        const {params: {recipe: submitted}} = delivery.tasks[0]
         expect(submitted.model.sampleAllocation.allocation[0].sampleSize).toBe(30)
         expect(allocationReviewState(JSON.parse(JSON.stringify(submitted.model)))).toBe('REVIEWED')
     })
 
     it('publishes and submits when linked with a loaded, non-empty root list', () => {
         submitRetrieveRecipeTask(recipe, {googleAccount: true, assetRoots: ['users/me']})
-        expect(notifyError).not.toHaveBeenCalled()
-        expect(publishEvent).toHaveBeenCalledWith('submit_task', expect.objectContaining({recipe_type: 'SAMPLING_DESIGN'}))
-        expect(submit$).toHaveBeenCalledTimes(1)
+        expect(delivery.notifications).toEqual([])
+        expect(delivery.events).toEqual([{event: 'submit_task', props: expect.objectContaining({recipe_type: 'SAMPLING_DESIGN'})}])
+        expect(delivery.tasks).toHaveLength(1)
+    })
+
+    it('tells the user why when the task service rejects the design after the panel has closed', () => {
+        delivery.response = throwError(() => ({response: {message: 'quota exceeded'}}))
+
+        submitRetrieveRecipeTask(recipe, {googleAccount: true, assetRoots: ['users/me']})
+
+        expect(delivery.notifications).toEqual([{message: 'process.retrieve.error.submit', error: 'quota exceeded'}])
     })
 })

@@ -2,7 +2,18 @@ import React, {act, useRef} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
+import {Observable} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+
+import {listingRequest, mergedListing, touchedListing} from '~/app/home/body/process/recipeSession/recipeListing'
+import * as globalStore from '~/store'
+
+import {buildMapDependencyGraph} from '../recipe/outputs/mapDependencyGraph'
+import {readRecipeOutput} from '../recipe/outputs/recipeOutput'
+import {stubPanelApi, stubPanelFunctions} from '../recipeSession/panelDependencies.test.fixtures'
+import {createReduxSourceEnvironment} from './reduxSourceEnvironment'
+import {createSourceRuntime} from './sourceRuntime'
+import {SourceRuntimeProvider, useSourceRuntime, withSourceRuntime} from './sourceRuntimeContext'
 
 // The Redux boundary and the provider, against a REAL store and the real lazy adapter. A mocked store or action
 // builder is more permissive than Redux itself, and the ordering guarantee this runtime depends on - subscribers
@@ -10,41 +21,36 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 //
 // Only the Earth Engine bands API is replaced.
 
-const state = vi.hoisted(() => ({bandsCalls: [], subscribers: new Map(), torndown: [], listings: []}))
+let state
 
-vi.mock('~/apiRegistry', async () => {
-    const {Observable} = await import('rxjs')
-    return {
-        default: {
-            gee: {
-                assetVersions$: ({ids}) => ({
-                    subscribe: ({next}) => {
-                        next({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
-                        return {unsubscribe: () => {}}
-                    }
-                }),
-                bands$: params => {
-                    state.bandsCalls.push(params)
-                    const key = params.asset ? `ASSET:${params.asset}` : `RECIPE_REF:${params.recipe?.id}`
-                    return new Observable(subscriber => {
-                        state.subscribers.set(key, subscriber)
-                        return () => state.torndown.push(key)
-                    })
-                }
-            },
-            // Listings are answered only when a test says so.
-            recipe: {
-                loadAll$: () => new Observable(subscriber => {
-                    state.listings.push(subscriber)
-                })
+stubPanelApi(() => ({
+    gee: {
+        assetVersions$: ({ids}) => ({
+            subscribe: ({next}) => {
+                next({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))})
+                return {unsubscribe: () => {}}
             }
+        }),
+        bands$: params => {
+            state.bandsCalls.push(params)
+            const key = params.asset ? `ASSET:${params.asset}` : `RECIPE_REF:${params.recipe?.id}`
+            return new Observable(subscriber => {
+                state.subscribers.set(key, subscriber)
+                return () => state.torndown.push(key)
+            })
         }
+    },
+    // Listings are answered only when a test says so.
+    recipe: {
+        loadAll$: () => new Observable(subscriber => {
+            state.listings.push(subscriber)
+        })
     }
-})
+}))
 
 // The singleton helpers must not be reachable from this boundary. Any production use fails here rather than
 // silently binding the runtime to the ambient store.
-vi.mock('~/store', () => ({
+stubPanelFunctions(globalStore, {
     select: () => {
         throw new Error('source runtime must not use the singleton select()')
     },
@@ -57,14 +63,9 @@ vi.mock('~/store', () => ({
     dispatch: () => {
         throw new Error('source runtime must not use the singleton dispatch()')
     }
-}))
+})
 
-const {buildMapDependencyGraph} = await import('../recipe/outputs/mapDependencyGraph')
-const {readRecipeOutput} = await import('../recipe/outputs/recipeOutput')
-const {createReduxSourceEnvironment} = await import('./reduxSourceEnvironment')
-const {createSourceRuntime} = await import('./sourceRuntime')
-const {SourceRuntimeProvider, useSourceRuntime, withSourceRuntime} = await import('./sourceRuntimeContext')
-const {listingRequest, mergedListing, touchedListing} = await import('~/app/home/body/process/recipeSession/recipeListing')
+const disposers = []
 
 const ccdc = (id = 'ccdc-1') => ({id, type: 'CCDC', model: {}})
 
@@ -98,11 +99,10 @@ const withLoaded = (current, recipes) => ({
 const storeWith = () => createStore(reducer)
 
 beforeEach(() => {
-    state.bandsCalls = []
-    state.subscribers = new Map()
-    state.torndown = []
-    state.listings = []
+    state = {bandsCalls: [], subscribers: new Map(), torndown: [], listings: []}
 })
+
+afterEach(() => disposers.splice(0).reverse().forEach(dispose => dispose()))
 
 const runtimeFor = store => {
     const environment = createReduxSourceEnvironment({store})
@@ -112,6 +112,7 @@ const runtimeFor = store => {
         sessionChanges$: environment.sessionChanges$,
         updateRecipeListing: environment.updateRecipeListing
     })
+    disposers.push(() => environment.close(), () => runtime.close())
     return {environment, runtime}
 }
 
@@ -177,32 +178,6 @@ describe('the lazy Redux adapter', () => {
         expect(state.bandsCalls).toEqual([{recipe: inner}, MASK_CALL])
     })
 
-    // Deliberately conservative: a replaced credential container invalidates, because the runtime may not inspect
-    // credentials to tell a refresh from an account change.
-    it('invalidates in-flight work when the credential container is replaced', () => {
-        const store = storeWith()
-        const {runtime} = runtimeFor(store)
-        store.dispatch({type: 'SET', state: withLoaded(store.getState(), [ccdc()])})
-        const states = []
-        runtime.resolveImageOutput$({recipe: masking({primary: {type: 'RECIPE_REF', id: 'ccdc-1'}})})
-            .subscribe(published => states.push(published))
-
-        const current = store.getState()
-        store.dispatch({type: 'SET', state: {...current, user: {currentUser: {googleTokens: {accessToken: 'fresh'}}}}})
-
-        expect(states[states.length - 1]).toEqual({
-            status: 'UNAVAILABLE',
-            description: null,
-            diagnostics: [],
-            error: expect.objectContaining({code: 'SOURCE_IDENTITY_CHANGED'}),
-            // The closure had completed; only the observation of its one source was cut short.
-            dependencyValidity: {status: 'VALID', diagnostics: []},
-            basis: expect.any(Array),
-            assets: expect.any(Array),
-            observedAt: expect.anything()
-        })
-    })
-
     it('does not invalidate on an unrelated update or the same credential container', () => {
         const store = storeWith()
         const {runtime} = runtimeFor(store)
@@ -218,7 +193,9 @@ describe('the lazy Redux adapter', () => {
         expect(states.map(({status}) => status)).toEqual(['LOADING'])
     })
 
-    it('never copies credential material into an emitted envelope', () => {
+    // Deliberately conservative: a replaced credential container invalidates, because the runtime may not inspect
+    // credentials to tell a refresh from an account change.
+    it('invalidates in-flight work when the credential container is replaced, copying no credential material into the envelope', () => {
         const store = storeWith()
         const {runtime} = runtimeFor(store)
         store.dispatch({type: 'SET', state: withLoaded(store.getState(), [ccdc()])})
@@ -277,6 +254,7 @@ describe('the environment snapshot', () => {
         const {environment$} = createReduxSourceEnvironment({store})
         const emissions = []
         const subscription = environment$.subscribe(value => emissions.push(value))
+        disposers.push(() => subscription.unsubscribe())
         return {emissions, subscription}
     }
 
@@ -289,7 +267,8 @@ describe('the environment snapshot', () => {
         expect(getState).not.toHaveBeenCalled()
         expect(subscribe).not.toHaveBeenCalled()
 
-        environment$.subscribe()
+        const subscription = environment$.subscribe()
+        disposers.push(() => subscription.unsubscribe())
         expect(getState).toHaveBeenCalled()
         expect(subscribe).toHaveBeenCalled()
     })

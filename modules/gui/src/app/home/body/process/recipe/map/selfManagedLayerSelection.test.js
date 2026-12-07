@@ -1,45 +1,37 @@
-import {describe, expect, it, vi} from 'vitest'
+import {Observable, of} from 'rxjs'
+import {describe, expect, it} from 'vitest'
+
+import baytsAlerts from '~/app/home/body/process/recipe/baytsAlerts/baytsAlerts'
+import changeAlerts from '~/app/home/body/process/recipe/changeAlerts/changeAlerts'
+import landTrendr from '~/app/home/body/process/recipe/landTrendr/landTrendr'
+import {registerPanelRecipeTypes, stubPanelApi} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+import {recipeRendererFor} from '../../recipeImageLayers'
+import {describedByRuntime, observedSegmentsAsset, segmentsAssetMetadata} from '../changeAlerts/observedReference.test.fixtures'
+import {buildMapDependencyGraph} from '../outputs/mapDependencyGraph'
+import {layerProduct, readRecipeOutput} from '../outputs/recipeOutput'
+import {layerFormMount, stubLayerFormShell} from './recipeLayerForm.test.fixtures'
 
 // The layer forms that choose their own visualization - BAYTS Alerts, Change Alerts and LandTrendr - hold it to the
 // rule every recipe layer does (visualizationMatching.js, visualizations.js), over the real read of the product their
-// config names and the presets their picker offers. The area merges each write into the layer config, as the map does,
-// and runs the form's update with it until the form writes nothing more. Only the selections written are asserted: how
-// each form settles its own mode, filter and year is its own concern.
+// config names and the presets their picker offers. Each is the renderer the registry names, in a map area that merges
+// each write into the layer config, as the map does. Only the selections written are asserted: how each form settles its
+// own mode, filter and year is its own concern.
 
-vi.mock('~/compose', () => ({
-    compose: Component => Component,
-    composeHoC: () => Component => Component
-}))
-
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-
-vi.mock('~/app/home/body/process/recipeTypeRegistry', async () => {
-    const registered = {
-        BAYTS_ALERTS: await import('../baytsAlerts/bands'),
-        CHANGE_ALERTS: await import('../changeAlerts/bands'),
-        LANDTRENDR: await import('../landTrendr/bands')
-    }
-    return {
-        getRecipeType: type => {
-            const {bandPresentation, mapProducts} = registered[type] || {}
-            return {bandPresentation, mapProducts}
-        }
-    }
-})
-
-const {BaytsAlertsImageLayer} = await import('../baytsAlerts/baytsAlertsImageLayer')
-const {ChangeAlertsImageLayer} = await import('../changeAlerts/changeAlertsImageLayer')
-const {LandTrendrImageLayer} = await import('../landTrendr/landTrendrImageLayer')
-const {buildMapDependencyGraph} = await import('../outputs/mapDependencyGraph')
-const {layerProduct, readRecipeOutput} = await import('../outputs/recipeOutput')
-const {describedByRuntime, observedSegmentsAsset, segmentsAssetMetadata} = await import('../changeAlerts/observedReference.test.fixtures')
+stubPanelApi(() => ({recipe: {save$: () => new Observable(), load$: () => new Observable(), loadAll$: () => of([])}}))
+stubMessages(key => [key].flat().join('.'))
+registerPanelRecipeTypes(() => [baytsAlerts(), changeAlerts(), landTrendr()])
+stubLayerFormShell()
+const mount = layerFormMount()
 
 const DRAWN_AOI = {type: 'POLYGON', path: [[-60.1, -3.1], [-60, -3.1], [-60, -3], [-60.1, -3.1]]}
 
 const FORMS = [
     {
         name: 'BAYTS Alerts',
-        Form: BaytsAlertsImageLayer,
+        type: 'BAYTS_ALERTS',
+        prefix: 'process.baytsAlerts',
         recipe: ({initialized = true, reference = {type: 'ASSET', id: 'users/x/bayts-historical'}} = {}) => ({
             id: 'bayts-1',
             type: 'BAYTS_ALERTS',
@@ -58,7 +50,8 @@ const FORMS = [
     },
     {
         name: 'Change Alerts',
-        Form: ChangeAlertsImageLayer,
+        type: 'CHANGE_ALERTS',
+        prefix: 'process.changeAlerts',
         // A segments asset it has observed, as its evidence lifecycle publishes it; a recipe reference not yet resolved
         // has nothing observed.
         recipe: ({initialized = true, reference = {type: 'ASSET', id: 'users/x/segments'}} = {}) => ({
@@ -89,7 +82,8 @@ const FORMS = [
     },
     {
         name: 'LandTrendr',
-        Form: LandTrendrImageLayer,
+        type: 'LANDTRENDR',
+        prefix: 'process.landTrendr',
         recipe: ({initialized = true, aoi = DRAWN_AOI} = {}) => ({
             id: 'landtrendr-1',
             type: 'LANDTRENDR',
@@ -109,52 +103,52 @@ const FORMS = [
     }
 ]
 
-describe.each(FORMS)('the $name layer form', ({Form, recipe, unresolved, layerConfig, ownBand, transition}) => {
+describe.each(FORMS)('the $name layer form', ({type, prefix, recipe, unresolved, layerConfig, ownBand, transition}) => {
     const OWN_STYLE = {id: 'own-style', bands: [ownBand], type: 'continuous', min: [0], max: [1]}
 
     describe('in another recipe\'s map', () => {
-        it('selects a style the shown recipe owns first, as its picker offers it', () => {
-            const shown = area(Form, {recipe: withOwnStyles(recipe(), [OWN_STYLE]), layerConfig, inAnotherRecipe: true})
+        it('selects a style the shown recipe owns first, as its picker offers it', async () => {
+            const shown = await area(type, {recipe: withOwnStyles(recipe(), [OWN_STYLE]), layerConfig, inAnotherRecipe: true})
 
             expect(shown.selections()).toEqual([OWN_STYLE])
         })
 
-        it('keeps that style selected however often the layer re-renders', () => {
-            const shown = area(Form, {
+        it('keeps that style selected however often the layer re-renders', async () => {
+            const shown = await area(type, {
                 recipe: withOwnStyles(recipe(), [OWN_STYLE]),
                 layerConfig: {...layerConfig, visParams: OWN_STYLE},
                 inAnotherRecipe: true
             })
 
-            shown.rerender()
-            shown.rerender()
+            await shown.rerender()
+            await shown.rerender()
 
             expect(shown.selections()).toEqual([])
         })
     })
 
-    it('selects nothing before the recipe is set up', () => {
-        const shown = area(Form, {recipe: recipe({initialized: false}), layerConfig})
+    it('selects nothing before the recipe is set up', async () => {
+        const shown = await area(type, {recipe: recipe({initialized: false}), layerConfig})
 
-        shown.rerender()
-
-        expect(shown.selections()).toEqual([])
-    })
-
-    it('selects nothing while the dependencies are unresolved', () => {
-        const shown = area(Form, {recipe: recipe(unresolved), layerConfig})
-
-        shown.rerender()
+        await shown.rerender()
 
         expect(shown.selections()).toEqual([])
     })
 
-    it('selects the first style of the mode it switches to, once', () => {
-        const shown = area(Form, {recipe: recipe(), layerConfig})
+    it('selects nothing while the dependencies are unresolved', async () => {
+        const shown = await area(type, {recipe: recipe(unresolved), layerConfig})
+
+        await shown.rerender()
+
+        expect(shown.selections()).toEqual([])
+    })
+
+    it('selects the first style of the mode it switches to, once', async () => {
+        const shown = await area(type, {recipe: recipe(), layerConfig})
         shown.writes.length = 0
 
-        shown.chooseMode(transition.to)
-        shown.rerender()
+        await shown.chooseMode(`${prefix}.imageLayerForm.visualizationType.${transition.to}.label`)
+        await shown.rerender()
 
         expect(shown.selections().map(({bands}) => bands)).toEqual([transition.first])
     })
@@ -162,55 +156,23 @@ describe.each(FORMS)('the $name layer form', ({Form, recipe, unresolved, layerCo
 
 const withOwnStyles = (recipe, styles) => ({...recipe, layers: {userDefinedVisualizations: {'this-recipe': styles}}})
 
-// A map area showing the recipe's layer, mounted - on the recipe's own map, or on another recipe's that shows it
-// through a layer source of its own. A form that keeps writing never settles, and fails here.
-const area = (Form, {recipe, layerConfig, inAnotherRecipe = false}) => {
-    const writes = []
-    const pending = []
-    const currentRecipe = inAnotherRecipe ? {id: 'host-1', type: 'MOSAIC', model: {}, ui: {initialized: true}} : recipe
-    const propsFor = layerConfig => ({
-        initialized: currentRecipe.ui.initialized,
-        map: {},
-        layer: null,
-        currentRecipe,
-        recipe,
-        source: {id: inAnotherRecipe ? 'layer-source-1' : 'this-recipe'},
-        dates: recipe.model.dates,
-        layerConfig,
-        imageOutput: readRecipeOutput({
-            recipe,
-            product: layerProduct(recipe, layerConfig),
-            graph: buildMapDependencyGraph({recipe, loadedRecipes: {[recipe.id]: recipe}}),
-            heldFor: key => key.kind === 'DESCRIBE' ? describedByRuntime([recipe]) : null
-        }),
-        mapArea: {updateLayerConfig: changes => pending.push(changes)}
-    })
-    const instance = new Form(propsFor(layerConfig))
-    const settle = () => {
-        for (let rounds = 0; pending.length; rounds++) {
-            if (rounds === 10) {
-                throw new Error(`The layer form did not settle: ${JSON.stringify(pending)}`)
-            }
-            const changes = pending.shift()
-            writes.push(changes)
-            const previous = instance.props
-            instance.props = propsFor({...instance.props.layerConfig, ...changes})
-            instance.componentDidUpdate(previous)
-        }
-    }
-    instance.componentDidMount()
-    settle()
+const read = (recipe, layerConfig) => readRecipeOutput({
+    recipe,
+    product: layerProduct(recipe, layerConfig),
+    graph: buildMapDependencyGraph({recipe, loadedRecipes: {[recipe.id]: recipe}}),
+    heldFor: key => key.kind === 'DESCRIBE' ? describedByRuntime([recipe]) : null
+})
+
+// A map area showing the recipe's layer - on the recipe's own map, or on another recipe's that shows it through a layer
+// source of its own.
+async function area(type, {recipe, layerConfig, inAnotherRecipe = false}) {
+    // The form reads its dates and set-up from the map's own recipe, so the host is a recipe of the same kind.
+    const host = inAnotherRecipe ? {...recipe, id: 'host-1', layers: undefined} : null
+    const mounted = await mount({Form: recipeRendererFor(type), recipe, layerConfig, read, host})
     return {
-        writes,
-        selections: () => writes.filter(changes => 'visParams' in changes).map(({visParams}) => visParams),
-        layerConfig: () => instance.props.layerConfig,
-        rerender: () => {
-            instance.componentDidUpdate(instance.props)
-            settle()
-        },
-        chooseMode: visualizationType => {
-            instance.renderVisualizationType().props.onChange(visualizationType)
-            settle()
-        }
+        writes: mounted.writes,
+        selections: () => mounted.writes.filter(changes => 'visParams' in changes).map(({visParams}) => visParams),
+        rerender: mounted.rerender,
+        chooseMode: mounted.choose
     }
 }

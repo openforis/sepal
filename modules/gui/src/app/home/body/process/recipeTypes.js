@@ -24,29 +24,33 @@ import timeSeries from './recipe/timeSeries/timeSeries'
 import unsupervisedClassification from './recipe/unsupervisedClassification/unsupervisedClassification'
 import {addRecipeType} from './recipeTypeRegistry'
 
+// Returns the function that withdraws the registrations
 export const registerRecipeTypes = () => {
-    addRecipeType(opticalMosaic())
-    addRecipeType(radarMosaic())
-    addRecipeType(planetMosaic())
-    addRecipeType(classification())
-    addRecipeType(unsupervisedClassification())
-    addRecipeType(regression())
-    addRecipeType(stack())
-    addRecipeType(bandMath())
-    addRecipeType(timeSeries())
-    addRecipeType(ccdc())
-    addRecipeType(ccdcSlice())
-    addRecipeType(classChange())
-    addRecipeType(indexChange())
-    addRecipeType(remapping())
-    addRecipeType(changeAlerts())
-    addRecipeType(dias())
-    addRecipeType(pyeoAlerts())
-    addRecipeType(baytsHistorical())
-    addRecipeType(baytsAlerts())
-    addRecipeType(phenology())
-    addRecipeType(landTrendr())
-    addRecipeType(masking())
-    addRecipeType(asset())
-    addRecipeType(samplingDesign())
+    const withdrawals = [
+        opticalMosaic,
+        radarMosaic,
+        planetMosaic,
+        classification,
+        unsupervisedClassification,
+        regression,
+        stack,
+        bandMath,
+        timeSeries,
+        ccdc,
+        ccdcSlice,
+        classChange,
+        indexChange,
+        remapping,
+        changeAlerts,
+        dias,
+        pyeoAlerts,
+        baytsHistorical,
+        baytsAlerts,
+        phenology,
+        landTrendr,
+        masking,
+        asset,
+        samplingDesign
+    ].map(recipeType => addRecipeType(recipeType()))
+    return () => withdrawals.forEach(withdraw => withdraw())
 }

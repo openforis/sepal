@@ -6,8 +6,9 @@ services:
     build:
       context: ../..
       dockerfile: ./modules/budget/Dockerfile
-    image: "${DOCKER_REGISTRY_HOST:-localhost}/openforis/budget:${SEPAL_VERSION:-latest}"
+    image: "${BUDGET_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/budget:${SEPAL_VERSION:-latest}}"
     container_name: budget
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     init: true
     environment:
       DEPLOY_ENVIRONMENT: "${DEPLOY_ENVIRONMENT}"

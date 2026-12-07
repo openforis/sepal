@@ -6,8 +6,6 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {BlurDetector} from './blurDetector'
 import {EventShield} from './eventShield'
 
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
-
 const SKIP_INITIAL_EVENTS_MS = 100
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))

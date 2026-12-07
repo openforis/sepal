@@ -6,16 +6,38 @@ import {defer, finalize, of, Subject, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
+import * as assetDestination from '~/app/home/body/process/recipe/retrieve/assetDestination'
 import {Recipe, withRecipe} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, openStoredRecipe} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider, useSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import {compose} from '~/compose'
+import * as events from '~/eventPublisher'
 import {select} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import * as user from '~/user'
 import {ActivationContext} from '~/widget/activation/activationContext'
 import {EventShield} from '~/widget/eventShield'
+import {Notifications} from '~/widget/notifications'
 import {PanelWizard} from '~/widget/panelWizard'
 import {PortalContainer, PortalContext} from '~/widget/portal'
+import * as toolbarButton from '~/widget/toolbar/toolbarButton'
+import * as tooltip from '~/widget/tooltip'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
+
+import changeAlerts from '../../../changeAlerts/changeAlerts'
+import {Date as AlertsDate} from '../../../changeAlerts/panels/date/date'
+import {Reference} from '../../../changeAlerts/panels/reference/reference'
+import {Retrieve as AlertsRetrieve} from '../../../changeAlerts/panels/retrieve/retrieve'
+import classification from '../../../classification/classification'
+import opticalMosaic from '../../../opticalMosaic/opticalMosaic'
+import {withSourceProblems} from '../../../requirements/selectedSource'
+import {RetrieveButton} from '../../../retrieve/retrieveButton'
+import ccdc from '../../ccdc'
+import {Dates as CcdcDates} from '../dates/dates'
+import {Sources as CcdcSources} from '../sources/sources'
+import {Retrieve} from './retrieve'
 
 // What CCDC Retrieve is held to, as the server holds the export (imageOutput.js, modules/gee): its image output - the
 // Classification its Sources select trainable among it, whatever measures are selected or breakpoint bands fitted
@@ -23,26 +45,27 @@ import {tooltipText} from '~/widget/tooltip.test.fixtures'
 // while SRC, where it is repaired, says why; repair offers it again, opening on what was last submitted. What is still
 // being read, or cannot be, and a save not yet acknowledged, hold the export with the panel open, keeping the selection,
 // as a selection or asset the form leaves incomplete does. Nothing is submitted while held, by Apply or by the form
-// itself, judged from the session as it stands when submitted, and the project's destination is left as it was. The
+// itself, judged from the session as it stands when submitted, and the folder's destination is left as it was. The
 // registrations, runtime, activation, Retrieve action, section marks, form, panel and submission are real; storage,
 // Earth Engine, task submission and the asset destination's check are the substitutes.
 
-const {inputBands$, saveRecipe$} = vi.hoisted(() => ({inputBands$: vi.fn(), saveRecipe$: vi.fn()}))
-const fake = vi.hoisted(() => ({stored: {}, submitted: [], projects: [], assetId: null}))
-vi.mock('~/apiRegistry', () => ({default: {
+const {inputBands$, saveRecipe$} = {inputBands$: vi.fn(), saveRecipe$: vi.fn()}
+const fake = {stored: {}, submitted: [], folders: [], assetId: null}
+stubPanelApi(() => ({
     gee: {
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))}),
         bands$: ({recipe, asset}) => recipe ? of(CCDC_BANDS) : inputBands$(asset)
     },
     recipe: {
         load$: id => fake.storage.load$(id),
-        loadAll$: () => of(fake.creation ? Object.values(fake.stored).map(({id, type, revision, projectId}) => ({id, type, revision, projectId, name: id})) : LISTING),
+        loadAll$: () => of(fake.creation ? Object.values(fake.stored).map(({id, type, revision, folderId}) => ({id, type, revision, folderId, name: id})) : LISTING),
         save$: request => saveRecipe$(request)
     },
-    project: {
-        save$: project => {
-            fake.projects.push(project)
-            return of([project])
+    folder: {
+        saveDefaults$: (id, defaults) => {
+            const folder = {id, ...defaults}
+            fake.folders.push(folder)
+            return of([folder])
         }
     },
     tasks: {
@@ -51,58 +74,39 @@ vi.mock('~/apiRegistry', () => ({default: {
             return of(task)
         }
     }
-}}))
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/user', () => ({isGoogleAccount: () => true}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/widget/tooltip', () => ({Tooltip: ({children}) => children}))
-// A toolbar button is pressed by its icon; it says whether what it opens is open.
-vi.mock('~/widget/toolbar/toolbarButton', () => ({
-    ToolbarButton: ({icon, disabled, selected, onClick}) =>
-        <button data-icon={icon} aria-pressed={Boolean(selected)} disabled={disabled} onClick={onClick}/>
 }))
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
+stubPanelFunctions(user, {isGoogleAccount: () => true})
+stubPanelFunctions(events, {publishEvent: () => {}})
+stubPanelFunctions(Notifications, {error: () => {}})
+stubPanelFunctions(tooltip, {Tooltip: ({children}) => children})
+// A toolbar button is pressed by its icon; it says whether what it opens is open.
+stubPanelFunctions(toolbarButton, {
+    ToolbarButton: ({icon, disabled, selected, onClick}) =>
+        <button type='button' data-icon={icon} aria-pressed={Boolean(selected)} disabled={disabled} onClick={onClick}/>
+})
 // The asset destination checks the user's assets: it reports that its check has settled, and is handed its input to
 // name another.
-vi.mock('~/app/home/body/process/recipe/retrieve/assetDestination', () => ({
+stubPanelFunctions(assetDestination, {
     AssetDestination: ({assetInput, onValidityCheckChange}) => {
         fake.assetId = assetInput
         useEffect(() => onValidityCheckChange(false), [])
         return null
     }
-}))
+})
 
-const {recipeStorage} = await import('~/app/home/body/process/recipeSession/recipeStorage.test.fixtures')
-const {addRecipeType} = await import('../../../../recipeTypeRegistry')
-const {default: ccdc} = await import('../../ccdc')
-const {default: changeAlerts} = await import('../../../changeAlerts/changeAlerts')
-const {Retrieve: AlertsRetrieve} = await import('../../../changeAlerts/panels/retrieve/retrieve')
-const {Reference} = await import('../../../changeAlerts/panels/reference/reference')
-const {Date: AlertsDate} = await import('../../../changeAlerts/panels/date/date')
-const {default: classification} = await import('../../../classification/classification')
-const {default: opticalMosaic} = await import('../../../opticalMosaic/opticalMosaic')
-const {RetrieveButton} = await import('../../../retrieve/retrieveButton')
-const {withSourceProblems} = await import('../../../requirements/selectedSource')
-const {Retrieve} = await import('./retrieve')
-const {Sources: CcdcSources} = await import('../sources/sources')
-const {Dates: CcdcDates} = await import('../dates/dates')
+registerPanelRecipeTypes(() => [ccdc(), changeAlerts(), classification(), opticalMosaic()])
 
-addRecipeType(ccdc())
-addRecipeType(changeAlerts())
-addRecipeType(classification())
-addRecipeType(opticalMosaic())
-
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
-
-let root, store
+let root, container, store
 let firstListener = () => {}
+let unsubscribe
 
 beforeEach(() => {
     vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
     inputBands$.mockReset().mockReturnValue(of(INPUT_BANDS))
     saveRecipe$.mockReset().mockImplementation(request => fake.storage.save$(request))
     fake.submitted = []
-    fake.projects = []
+    fake.folders = []
     fake.assetId = null
     fake.creation = false
     firstListener = () => {}
@@ -110,12 +114,12 @@ beforeEach(() => {
     watched.length = 0
 })
 
-afterEach(disposeInstalledSessions)
-
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
-    document.body.innerHTML = ''
+    container?.remove()
+    unsubscribe?.()
+    disposeInstalledSessions()
     vi.useRealTimers()
 })
 
@@ -261,7 +265,7 @@ describe('an open CCDC Retrieve whose Classification loses its points', () => {
         await settled()
         expect(panelOpen()).toBe(false)
         expect(fake.submitted).toEqual([])
-        expect(fake.projects).toEqual([])
+        expect(fake.folders).toEqual([])
     })
 
     it('is offered again once they are restored, without opening, and opens on what was last submitted, not on what was edited since', async () => {
@@ -289,7 +293,7 @@ describe('an open CCDC Retrieve whose Classification loses its points', () => {
             scale: 30,
             tileSize: 0.5
         })
-        expect(fake.projects).toMatchObject([{id: PROJECT, defaultAssetFolder: 'projects/p/assets'}])
+        expect(fake.folders).toMatchObject([{id: FOLDER, defaultAssetFolder: 'projects/p/assets'}])
     })
 
     it.each([['one it computes', CLASSIFIED_MEASURE], ['one of the scenes', NATIVE_MEASURE]])('submits nothing of %s, leaving the destination remembered, where they are removed in the event submitting it', async (_case, selected) => {
@@ -306,7 +310,7 @@ describe('an open CCDC Retrieve whose Classification loses its points', () => {
         await settled()
 
         expect(fake.submitted).toEqual([])
-        expect(fake.projects).toEqual([])
+        expect(fake.folders).toEqual([])
         expect(panelOpen()).toBe(false)
     })
 })
@@ -382,7 +386,7 @@ describe('an open CCDC Retrieve submitted from the keyboard while its Classifica
         expect(panelOpen()).toBe(true)
         expect(savedSettings()).toMatchObject({assetId: ASSET_ID})
         expect(fake.submitted).toEqual([])
-        expect(fake.projects).toEqual([])
+        expect(fake.folders).toEqual([])
 
         await act(async () => observed.next(INPUT_BANDS))
         await settled()
@@ -500,7 +504,7 @@ describe('what an open CCDC Retrieve watches', () => {
 const CCDC = 'ccdc-1'
 const CLASSIFICATION = 'classification-1'
 const MOSAIC = 'mosaic-1'
-const PROJECT = 'project-1'
+const FOLDER = 'folder-1'
 const ASSET_ID = 'projects/p/assets/ccdc'
 const OTHER_ASSET_ID = 'projects/p/assets/other'
 const NATIVE = 'ndvi'
@@ -529,7 +533,7 @@ const ccdcRecipe = ({selected, breakpointBands}) => ({
     id: CCDC,
     type: 'CCDC',
     title: 'CCDC',
-    projectId: PROJECT,
+    folderId: FOLDER,
     revision: 1,
     model: {
         aoi: {type: 'POLYGON', path: [[0, 0], [0, 1], [1, 1]]},
@@ -733,11 +737,11 @@ const open = async ({selected, breakpointBands = [NATIVE], input = MOSAIC_INPUT,
             records.push({...reference, id: 'healthy-ccdc', model: {...reference.model, sources}})
         }
     }
-    if (creation) records.forEach(record => record.projectId = PROJECT)
+    if (creation) records.forEach(record => record.folderId = FOLDER)
     if (sourcesWizard) {
         records[0].ui.initialized = false
         records[0].model.sources = {...records[0].model.sources, classification: null}
-        records.push({...classificationRecipe({input, trainingData: [COLLECTED]}), id: 'healthy-classification', projectId: PROJECT})
+        records.push({...classificationRecipe({input, trainingData: [COLLECTED]}), id: 'healthy-classification', folderId: FOLDER})
     }
     const RetrievePanel = alerts ? AlertsRetrieve : Retrieve
     fake.stored = Object.fromEntries(records.map(record => [record.id, record]))
@@ -753,18 +757,19 @@ const open = async ({selected, breakpointBands = [NATIVE], input = MOSAIC_INPUT,
             loadedRecipes: Object.fromEntries(records.filter(record => !loaded(record)).map(record => [record.id, record])),
             tabs: [],
             saveStates: {},
-            recipes: records.map(({id, type, revision, projectId}) => ({id, type, revision, projectId, name: id})),
+            recipes: records.map(({id, type, revision, folderId}) => ({id, type, revision, folderId, name: id})),
             recipeListing: {checkedAt: Date.now()},
-            projects: [{id: PROJECT, name: 'Project', defaultAssetFolder: 'projects/p/assets/earlier'}]
+            folders: [{id: FOLDER, name: 'Folder', defaultAssetFolder: 'projects/p/assets/earlier'}]
         }
     }
     store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)
-    store.subscribe(() => firstListener())
+    unsubscribe = store.subscribe(() => firstListener())
     installStore(store)
     // Opened as navigation opens them, in the view state the case leaves them in; the tabs are the case's.
     records.filter(loaded).forEach(record => openStoredRecipe(store, fake.storage, record.id, {ui: record.ui}))
     store.dispatch(actionBuilder('OPEN_RECIPES').set('process.tabs', opened.map(id => ({id}))).build())
-    const container = document.createElement('div')
+    container?.remove()
+    container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
     await act(async () => root.render(

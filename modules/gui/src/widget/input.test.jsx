@@ -1,35 +1,41 @@
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
+import {Provider} from 'react-redux'
+import {legacy_createStore as createStore} from 'redux'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-vi.mock('~/connect', () => ({connect: () => Component => Component}))
-vi.mock('~/widget/tooltip', () => ({Tooltip: ({children}) => children}))
+import {currentStore, initStore} from '~/store'
 
 import {Input} from './input'
 import {Keybinding} from './keybinding'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
+let root, container, store, previousStore
+
+beforeEach(() => {
+    previousStore = currentStore()
+    store = createStore(() => ({dimensions: {width: 1024, height: 768}}))
+    initStore(store)
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+})
+
+afterEach(() => {
+    act(() => root.unmount())
+    container.remove()
+    initStore(previousStore)
+})
+
+const show = element => act(() => root.render(<Provider store={store}>{element}</Provider>))
+
 // The autocomplete attribute is what browsers and password managers read to tell a username field
 // from a new-password one, so the token a caller asks for has to reach the DOM verbatim.
 describe('Input autocomplete', () => {
-    let root
-    let container
-
-    const render = props => act(() => root.render(<Input value='' onChange={() => {}} {...props}/>))
+    const render = props => show(<Input value='' onChange={() => {}} {...props}/>)
 
     const autocomplete = () => container.querySelector('input').getAttribute('autocomplete')
-
-    beforeEach(() => {
-        container = document.createElement('div')
-        document.body.appendChild(container)
-        root = createRoot(container)
-    })
-
-    afterEach(() => {
-        act(() => root.unmount())
-        container.remove()
-    })
 
     it('is off by default', () => {
         render({})
@@ -52,19 +58,13 @@ describe('Input autocomplete', () => {
     })
 })
 
-describe('Input caret keys', () => {
+describe('Input search clear button', () => {
     let root
     let container
 
-    const render = ({value, onKey}) => act(() => root.render(
-        <Keybinding keymap={{Home: onKey, End: onKey}}>
-            <Input value={value} onChange={() => {}}/>
-        </Keybinding>
-    ))
+    const render = props => act(() => root.render(<Input type='search' onChange={() => {}} {...props}/>))
 
-    const press = key => act(() => container.querySelector('input').dispatchEvent(
-        new KeyboardEvent('keydown', {key, code: key, bubbles: true})
-    ))
+    const clearButton = () => container.querySelector('button')
 
     beforeEach(() => {
         container = document.createElement('div')
@@ -76,6 +76,35 @@ describe('Input caret keys', () => {
         act(() => root.unmount())
         container.remove()
     })
+
+    it('shows the clear button only once the box has text', () => {
+        render({value: ''})
+        expect(clearButton()).toBeNull()
+
+        render({value: 'kenya'})
+        expect(clearButton()).not.toBeNull()
+    })
+
+    it('clears the box once it has text', () => {
+        const onChange = vi.fn()
+        render({value: 'kenya', onChange})
+
+        act(() => clearButton().click())
+
+        expect(onChange).toHaveBeenCalledWith({target: {value: ''}})
+    })
+})
+
+describe('Input caret keys', () => {
+    const render = ({value, onKey}) => show(
+        <Keybinding keymap={{Home: onKey, End: onKey}}>
+            <Input value={value} onChange={() => {}}/>
+        </Keybinding>
+    )
+
+    const press = key => act(() => container.querySelector('input').dispatchEvent(
+        new KeyboardEvent('keydown', {key, code: key, bubbles: true})
+    ))
 
     it('keeps Home and End from the keybindings while it has text', () => {
         const onKey = vi.fn()

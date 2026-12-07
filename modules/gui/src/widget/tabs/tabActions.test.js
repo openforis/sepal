@@ -1,25 +1,12 @@
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {legacy_createStore as createStore} from 'redux'
+import {afterEach, describe, expect, it} from 'vitest'
 
-const {dispatched} = vi.hoisted(() => ({dispatched: []}))
+import {initStore, select} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
-vi.mock('~/store', () => ({select: vi.fn()}))
-vi.mock('~/action-builder', () => ({
-    actionBuilder: type => {
-        const action = {type, sets: []}
-        const chain = {
-            set: (path, value) => {
-                action.sets.push({path, value})
-                return chain
-            },
-            dispatch: () => dispatched.push(action)
-        }
-        return chain
-    }
-}))
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/uuid', () => ({uuid: () => 'uuid'}))
+import {closeTab, reorderedTabs, setTabPlaceholder} from './tabActions'
 
-import {reorderedTabs, setTabPlaceholder} from './tabActions'
+stubMessages(key => key)
 
 const tab = id => ({id, title: `title-${id}`})
 
@@ -54,28 +41,72 @@ describe('reorderedTabs', () => {
     })
 })
 
+describe('closeTab', () => {
+    let release
+
+    afterEach(() => release?.())
+
+    const holdTabs = (tabs, selectedTabId) => {
+        const initial = {process: {tabs, selectedTabId}}
+        release = initStore(createStore((state = initial, action) => action.reduce ? action.reduce(state) : state))
+    }
+
+    it.each([
+        ['selects the next tab when the selected tab closes', 'b', 'b', 'c', ['a', 'c']],
+        ['keeps the selected tab when a background tab closes', 'a', 'c', 'c', ['b', 'c']],
+        ['leaves the tabs alone when none has the id', 'missing', 'b', 'b', ['a', 'b', 'c']]
+    ])('%s', (_description, id, selectedTabId, selected, remaining) => {
+        holdTabs([tab('a'), tab('b'), tab('c')], selectedTabId)
+
+        closeTab(id, 'process')
+        if (id !== 'missing') {
+            expect(select(['process', 'tabs', {id}, 'ui.closing'])).toBe(true)
+        }
+        return new Promise(resolve => setImmediate(resolve)).then(() => {
+            expect(select('process.tabs').map(({id}) => id)).toEqual(remaining)
+            expect(select('process.selectedTabId')).toBe(selected)
+        })
+    })
+})
+
 describe('setTabPlaceholder', () => {
-    beforeEach(() => {
-        dispatched.length = 0
+    let release
+
+    afterEach(() => release?.())
+
+    const holdTabs = tabs => {
+        const initialState = {terminal: {tabs}}
+        release = initStore(createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state))
+    }
+
+    it('names the identified tab only, leaving its title and its sibling as they are', () => {
+        holdTabs([
+            {id: 'tab-1', title: 'My shell', placeholder: ''},
+            {id: 'tab-2', title: 'Other', placeholder: '2: calm-river'}
+        ])
+
+        setTabPlaceholder('1: lazy-paper', 'terminal', 'tab-1')
+
+        expect(select(['terminal', 'tabs'])).toEqual([
+            {id: 'tab-1', title: 'My shell', placeholder: '1: lazy-paper'},
+            {id: 'tab-2', title: 'Other', placeholder: '2: calm-river'}
+        ])
     })
 
-    it('sets the placeholder of the identified tab', () => {
-        setTabPlaceholder('1: lazy-paper', 'terminal', 'tab-1')
-        expect(dispatched).toEqual([{
-            type: 'SET_TAB_PLACEHOLDER',
-            sets: [{path: ['terminal', 'tabs', {id: 'tab-1'}, 'placeholder'], value: '1: lazy-paper'}]
-        }])
-    })
+    // Tabs are reordered by dragging, so naming the tab at an index would name whichever tab sits there now.
+    it('names the tab by identity after the tabs have been reordered', () => {
+        holdTabs([{id: 'tab-2', title: 'Other', placeholder: ''}, {id: 'tab-1', title: 'My shell', placeholder: ''}])
 
-    // Tabs are reordered by dragging, so addressing by position would place the name on
-    // whichever tab currently sits at that index.
-    it('addresses the tab by id, not by position', () => {
         setTabPlaceholder('1: lazy-paper', 'terminal', 'tab-1')
-        expect(dispatched[0].sets[0].path).toContainEqual({id: 'tab-1'})
+
+        expect(select(['terminal', 'tabs']).map(({id, placeholder}) => [id, placeholder])).toEqual([['tab-2', ''], ['tab-1', '1: lazy-paper']])
     })
 
     it('restores the default label when there is no placeholder', () => {
+        holdTabs([{id: 'tab-1', title: '', placeholder: '1: lazy-paper'}])
+
         setTabPlaceholder('', 'terminal', 'tab-1')
-        expect(dispatched[0].sets[0].value).toBe('widget.tabs.newTab')
+
+        expect(select(['terminal', 'tabs', {id: 'tab-1'}, 'placeholder'])).toBe('widget.tabs.newTab')
     })
 })

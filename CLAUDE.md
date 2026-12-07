@@ -225,17 +225,34 @@ When adding a new deployable module (or renaming an existing one), you MUST upda
 entries for it. This script builds and pushes all production Docker images; a module missing
 from it will not be deployed.
 
-Jenkins tests are temporarily skipped by default while their runtime and reliability are improved. Set
-`SKIP_TESTS=false` (clear the job's checkbox) to enable them; skipped builds leave the saved test record unchanged.
-Local test commands remain available.
+A deployed module's compose `image:` line must use
+`${<M>_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/<m>:${SEPAL_VERSION:-latest}}` so the deploy can pin
+it by digest, and deploys leave a module whose image is unchanged running. Images must therefore build
+identically from unchanged sources: keep build numbers, commits and timestamps out of them. Modules run by
+`deploy-run-sepal-apps.yml` or `deploy-run-sepal-storage.yml` must also be listed in the `host_images` of the matching
+`deploy-prepare-*.yml`, and `deploy-modules.yml` lists the main host's modules and every other image they run in
+`images`; `modules/ops/test/image-pinning.test.sh` checks these.
 
-When enabled, it tests each module right after building it, with the suites in `ci/tests.yml` run through
-`ci/test-images.sh`, stops at the first failing suite, and pushes only once every suite has passed. A
-module with tests gives its Dockerfile a `test` stage, never the last, whose default command runs the
-suite and exits, and gets a suite there naming the services it needs; the script builds those services
-before the module. A suite that is no module's needs its own `tests run` in the script, or builds fail
-for leaving it untested. A suite runs again only when its test image or a service image it uses
-changes, so keep build numbers and commits out of test stages. Check changes to this machinery with
+No container may take more than half its host's memory, or 80% on the storage host, whose only workload is storage:
+the deploy writes `CONTAINER_MEMORY_LIMIT` to each host's env file and dev-env sets it the same way. Every compose
+service sets `mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}` itself (unset, as in image builds, it means no limit);
+app-launcher caps apps with a generated override, and task-manager sets its task containers' limit itself. Worker
+instances are exempt: the sandbox is their whole workload. `container_memory_test.py` checks the compose files and
+playbooks.
+
+`deploy.sh` first prepares every host at once (`deploy-prepare-*.yml`: packages, configuration, env files, image
+pulls), changing no running container, then recreates containers on every host at once (`deploy-run-*.yml`), and
+the gui last, on its own (`deploy-run-gui.yml`).
+
+Jenkins runs the suites in `ci/tests.yml` through `ci/test-images.sh` before publishing. Regular builds reuse
+passing fingerprints across jobs for matching test images, service images and runtime configuration. Each
+pass is saved immediately, and a failure invalidates its matching fingerprint. Clean builds run every suite.
+An explicit `SKIP_TESTS=true` skips the gate and adds no passing fingerprints.
+
+A module with tests gives its Dockerfile a `test` stage before the final stage. Its default command runs the
+suite and exits. List the suite and its dependencies in `ci/tests.yml` so Jenkins can build those services
+before the module and test the module right after building it. Standalone checks need their own `tests run`
+call in the build script. Keep build numbers and commits out of test stages. Check build-test changes with
 `ci/test/test-images.test.sh` and `ci/test/module-test-images.test.sh`.
 
 Ops retention, deployment coordination and recovery: [Ops builds and registry cleanup](modules/ops/README.md).

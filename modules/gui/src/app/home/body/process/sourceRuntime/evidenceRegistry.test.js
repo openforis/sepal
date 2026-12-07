@@ -1,6 +1,13 @@
 import {of, Subject, switchMap, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
+import {RecipeCacheClaimant, RecipeCacheClaims} from '~/app/home/body/process/recipeSession/recipeCacheClaims'
+
+import {getPreSetVisualizations} from '../recipe/asset/visualizations'
+import {maskingObservation} from '../recipe/masking/maskingSourceEvidence'
+import {registerPanelRecipeTypes, stubPanelApi} from '../recipeSession/panelDependencies.test.fixtures'
+import {EvidenceRegistry} from './evidenceRegistry'
+
 // Keeping a recipe's evidence about its source current while it is watched: what is asked, when it is asked again,
 // and what is done with the answer.
 //
@@ -14,29 +21,21 @@ const assetMetadata$ = vi.fn()
 const read$ = vi.fn()
 const recipeLoad$ = vi.fn()
 
-vi.mock('~/apiRegistry', () => ({
-    default: {
-        gee: {bands$: (...args) => bands$(...args), assetMetadata$: (...args) => assetMetadata$(...args)},
-        recipe: {load$: (...args) => recipeLoad$(...args)}
-    }
+stubPanelApi(() => ({
+    gee: {bands$: (...args) => bands$(...args), assetMetadata$: (...args) => assetMetadata$(...args)}
 }))
 
-vi.mock('../recipeTypeRegistry', () => ({
-    getRecipeType: () => ({getPreSetVisualizations: recipe => recipe.model.presets || []})
-}))
+// What a source offers as presets is its type's own rule: an asset mosaic offers those of its asset.
+registerPanelRecipeTypes(() => [{id: 'ASSET_MOSAIC', getPreSetVisualizations}])
 
 const styled = (recipe, own) => ({...recipe, layers: {userDefinedVisualizations: {'this-recipe': own}}})
-
-const {EvidenceRegistry} = await import('./evidenceRegistry')
-const {RecipeCacheClaimant, RecipeCacheClaims} = await import('~/app/home/body/process/recipeSession/recipeCacheClaims')
-const {maskingObservation} = await import('../recipe/masking/maskingSourceEvidence')
 
 const observation = {
     ...maskingObservation,
     observe$: args => read$(args).pipe(switchMap(() => maskingObservation.observe$(args)))
 }
 
-const CCDC_PRESETS = [{id: 'v-red', bands: ['red']}]
+const SOURCE_PRESETS = [{id: 'v-red', bands: ['red']}]
 
 const recipeSelection = id => ({type: 'RECIPE_REF', id})
 
@@ -47,7 +46,11 @@ const maskingRecipe = ({primary, sourceEvidence} = {}) => ({
     ...(sourceEvidence ? {ui: {sourceEvidence}} : {})
 })
 
-const ccdcRecipe = (id, presets = CCDC_PRESETS) => ({id, type: 'CCDC', model: {presets}})
+const sourceRecipe = (id, presets = SOURCE_PRESETS) => ({
+    id,
+    type: 'ASSET_MOSAIC',
+    model: {assetDetails: {assetId: `users/x/${id}`, visualizations: presets}}
+})
 
 // The evidence the lifecycle published, apart from its marks that it is reading again and the observation it was
 // published by.
@@ -66,8 +69,8 @@ const sync = props => {
         assetEvidence: {},
         sourceRefreshes: {},
         earthEngineGeneration: {},
-        loadRecipe$: id => of(ccdcRecipe(id)),
-        reloadRecipe$: id => of(ccdcRecipe(id)),
+        loadRecipe$: id => of(sourceRecipe(id)),
+        reloadRecipe$: id => of(sourceRecipe(id)),
         ...props
     }
     const registry = new EvidenceRegistry({
@@ -82,7 +85,7 @@ const sync = props => {
         }),
         sessionChanges$: changes$,
         claimRecords: () => current.sessionCache
-            ? new RecipeCacheClaimant({claims, cache: sessionCache})
+            ? new RecipeCacheClaimant({claims, cache: sessionCache, load$: recipeLoad$})
             : {use: () => {}, load$: id => current.loadRecipe$(id), reload$: id => current.reloadRecipe$(id), release: () => {}},
         claimAssets: ids => current.claimAssets?.(ids) || (() => {}),
         write: ({writes}) => {
@@ -92,6 +95,7 @@ const sync = props => {
         }
     })
     let subscription = null
+    disposers.push(() => subscription?.unsubscribe(), () => registry.close())
     const watch = {
         start: () => subscription = registry.watch$({recipeId: current.recipe.id, observation}).subscribe(),
         stop: () => subscription.unsubscribe()
@@ -120,9 +124,16 @@ const sync = props => {
         rerender,
         evidence: () => published(dispatched),
         cached: () => current.loadedRecipes,
-        cacheClaimant: () => new RecipeCacheClaimant({claims, cache: sessionCache})
+        cacheClaimant: () => new RecipeCacheClaimant({claims, cache: sessionCache, load$: recipeLoad$})
     }
 }
+
+const disposers = []
+
+afterEach(() => {
+    disposers.splice(0).reverse().forEach(dispose => dispose())
+    vi.useRealTimers()
+})
 
 beforeEach(() => {
     bands$.mockReset()
@@ -136,7 +147,7 @@ describe('observing a recipe source', () => {
     it('asks Earth Engine nothing, since the source\'s bands are Masking\'s description\'s', () => {
         const {watch, evidence} = sync({
             recipe: maskingRecipe({primary: recipeSelection('source-1')}),
-            loadRecipe$: () => of(ccdcRecipe('source-1'))
+            loadRecipe$: () => of(sourceRecipe('source-1'))
         })
 
         watch.start()
@@ -145,26 +156,26 @@ describe('observing a recipe source', () => {
         expect(evidence()).toEqual([{
             sourceKey: 'RECIPE_REF:source-1',
             status: 'OBSERVED',
-            visualizations: CCDC_PRESETS
+            visualizations: SOURCE_PRESETS
         }])
     })
 
     it('takes the presets from the source recipe, which Earth Engine knows nothing about', () => {
         const {watch, evidence} = sync({
             recipe: maskingRecipe({primary: recipeSelection('source-1')}),
-            loadRecipe$: () => of(ccdcRecipe('source-1'))
+            loadRecipe$: () => of(sourceRecipe('source-1'))
         })
 
         watch.start()
 
-        expect(evidence()[0].visualizations).toEqual(CCDC_PRESETS)
+        expect(evidence()[0].visualizations).toEqual(SOURCE_PRESETS)
     })
 })
 
 // The source is edited while the consumer is open. Nothing is copied, so the next look reports what the
 // source says now - added, changed or gone.
 describe('a style added, edited and deleted on the source', () => {
-    const withOwn = own => styled(ccdcRecipe('source-1', []), own)
+    const withOwn = own => styled(sourceRecipe('source-1', []), own)
     const RATIO = {id: 'v-ratio', bands: ['ratio'], type: 'continuous', userDefined: true}
 
     const editing = () => {
@@ -220,7 +231,7 @@ describe('observing a wrapper around another wrapper', () => {
             type: 'MASKING',
             model: {imageToMask: {...recipeSelection('source-1'), visualizations: [{id: 'stale', bands: ['gone']}]}}
         }
-        const records = {inner, 'source-1': ccdcRecipe('source-1')}
+        const records = {inner, 'source-1': sourceRecipe('source-1')}
         return {
             recipe: maskingRecipe({primary: recipeSelection('inner')}),
             loadRecipe$: id => of(records[id])
@@ -232,7 +243,7 @@ describe('observing a wrapper around another wrapper', () => {
 
         watch.start()
 
-        expect(evidence()[0].visualizations).toEqual(CCDC_PRESETS)
+        expect(evidence()[0].visualizations).toEqual(SOURCE_PRESETS)
     })
 
     // The shared graph is the authority on cycles, and a graph that cannot run has no evidence to give.
@@ -245,7 +256,7 @@ describe('observing a wrapper around another wrapper', () => {
             type: 'MASKING',
             model: {imageToMask: {...recipeSelection('source-1'), visualizations: [{id: 'stale', bands: ['gone']}]}}
         }, [{id: 'v-inner', bands: ['red'], type: 'continuous', userDefined: true}])
-        const records = {inner, 'source-1': ccdcRecipe('source-1', CCDC_PRESETS)}
+        const records = {inner, 'source-1': sourceRecipe('source-1', SOURCE_PRESETS)}
         const {watch, evidence} = sync({
             recipe: maskingRecipe({primary: recipeSelection('inner')}),
             loadRecipe$: id => of(records[id])
@@ -255,7 +266,7 @@ describe('observing a wrapper around another wrapper', () => {
 
         expect(evidence()[0].visualizations).toEqual([
             {id: 'v-inner', bands: ['red'], type: 'continuous'},
-            ...CCDC_PRESETS
+            ...SOURCE_PRESETS
         ])
     })
 
@@ -294,13 +305,13 @@ describe('observing an asset source', () => {
 // itself is edited.
 describe('asking again', () => {
     const observing = extra => {
-        const source = ccdcRecipe('source-1')
+        const source = sourceRecipe('source-1')
         return {
             source,
             ...sync({
                 recipe: maskingRecipe({primary: recipeSelection('source-1')}),
                 loadedRecipes: {'source-1': source},
-                loadRecipe$: id => (id === 'source-1' ? of(source) : of(ccdcRecipe(id))),
+                loadRecipe$: id => (id === 'source-1' ? of(source) : of(sourceRecipe(id))),
                 ...extra
             })
         }
@@ -317,7 +328,7 @@ describe('asking again', () => {
     })
 
     it('does not happen because the watch\'s own load reached the catalogue', () => {
-        const source = ccdcRecipe('source-1')
+        const source = sourceRecipe('source-1')
         const {watch, rerender} = sync({
             recipe: maskingRecipe({primary: recipeSelection('source-1')}),
             loadedRecipes: {},
@@ -331,7 +342,7 @@ describe('asking again', () => {
     })
 
     it('happens when that record is then edited', () => {
-        const source = ccdcRecipe('source-1')
+        const source = sourceRecipe('source-1')
         const {watch, rerender} = sync({
             recipe: maskingRecipe({primary: recipeSelection('source-1')}),
             loadedRecipes: {},
@@ -340,7 +351,7 @@ describe('asking again', () => {
         watch.start()
         rerender({loadedRecipes: {'source-1': source}})
 
-        rerender({loadedRecipes: {'source-1': ccdcRecipe('source-1', [{id: 'v-nir', bands: ['nir']}])}})
+        rerender({loadedRecipes: {'source-1': sourceRecipe('source-1', [{id: 'v-nir', bands: ['nir']}])}})
 
         expect(read$).toHaveBeenCalledTimes(2)
     })
@@ -349,7 +360,7 @@ describe('asking again', () => {
         const {watch, rerender} = observing()
         watch.start()
 
-        rerender({loadedRecipes: {'source-1': ccdcRecipe('source-1', [{id: 'v-nir', bands: ['nir']}])}})
+        rerender({loadedRecipes: {'source-1': sourceRecipe('source-1', [{id: 'v-nir', bands: ['nir']}])}})
 
         expect(read$).toHaveBeenCalledTimes(2)
     })
@@ -367,7 +378,7 @@ describe('asking again', () => {
 
     it('happens when a recipe deeper in the chain is edited', () => {
         const inner = {id: 'inner', type: 'MASKING', model: {imageToMask: recipeSelection('source-1')}}
-        const records = {inner, 'source-1': ccdcRecipe('source-1')}
+        const records = {inner, 'source-1': sourceRecipe('source-1')}
         const {watch, rerender} = sync({
             recipe: maskingRecipe({primary: recipeSelection('inner')}),
             loadedRecipes: records,
@@ -377,7 +388,7 @@ describe('asking again', () => {
         rerender({})
 
         rerender({
-            loadedRecipes: {...records, 'source-1': ccdcRecipe('source-1', [{id: 'v-nir', bands: ['nir']}])}
+            loadedRecipes: {...records, 'source-1': sourceRecipe('source-1', [{id: 'v-nir', bands: ['nir']}])}
         })
 
         expect(read$).toHaveBeenCalledTimes(2)
@@ -425,7 +436,7 @@ describe('asking again', () => {
 
     it('does not happen merely because an earlier attempt failed', () => {
         read$.mockReturnValue(throwError(() => new Error('unreachable')))
-        const source = ccdcRecipe('source-1')
+        const source = sourceRecipe('source-1')
         const {watch, rerender} = sync({
             recipe: maskingRecipe({primary: recipeSelection('source-1')}),
             loadedRecipes: {'source-1': source},
@@ -446,7 +457,7 @@ describe('an observation that fails', () => {
         read$.mockReturnValue(throwError(() => new Error('unreachable')))
         const {watch, evidence} = sync({
             recipe: maskingRecipe({primary: recipeSelection('source-1')}),
-            loadRecipe$: () => of(ccdcRecipe('source-1'))
+            loadRecipe$: () => of(sourceRecipe('source-1'))
         })
 
         watch.start()
@@ -464,7 +475,7 @@ describe('an answer for a source that is no longer selected', () => {
         read$.mockReturnValue(answer)
         const {watch, dispatched, rerender} = sync({
             recipe: maskingRecipe({primary: recipeSelection('source-1')}),
-            loadRecipe$: () => of(ccdcRecipe('source-1'))
+            loadRecipe$: () => of(sourceRecipe('source-1'))
         })
         watch.start()
 
@@ -479,7 +490,7 @@ describe('an answer for a source that is no longer selected', () => {
 describe('an update the registry\'s own writes cause', () => {
     const watching = extra => sync({
         recipe: maskingRecipe({primary: recipeSelection('source-1')}),
-        loadedRecipes: {'source-1': ccdcRecipe('source-1')},
+        loadedRecipes: {'source-1': sourceRecipe('source-1')},
         ...extra
     })
 
@@ -535,8 +546,8 @@ describe('a recipe that needs no observation', () => {
 // A revision advancing is only evidence that the session's copy is behind. Observing again while still
 // reading that copy answers with the same content it already had.
 describe('a dependency the catalogue has moved past', () => {
-    const behind = ccdcRecipe('source-1', [{id: 'v-old', bands: ['red']}])
-    const ahead = ccdcRecipe('source-1', [{id: 'v-new', bands: ['nir']}])
+    const behind = sourceRecipe('source-1', [{id: 'v-old', bands: ['red']}])
+    const ahead = sourceRecipe('source-1', [{id: 'v-new', bands: ['nir']}])
 
     const observing = ({openRecipeIds = [], saves = {}} = {}) => {
         const reloadRecipe$ = vi.fn(() => of({...ahead, revision: 4}))
@@ -594,8 +605,8 @@ describe('a dependency the catalogue has moved past', () => {
 // arrives. Between those two moments the source can change, and the answer describes what it no longer is.
 describe('a change while an observation is in flight', () => {
     const inner = {id: 'inner', type: 'MASKING', model: {imageToMask: recipeSelection('source-1')}}
-    const records = {inner, 'source-1': ccdcRecipe('source-1', [{id: 'v-old', bands: ['red']}])}
-    const edited = {...records, 'source-1': ccdcRecipe('source-1', [{id: 'v-new', bands: ['nir']}])}
+    const records = {inner, 'source-1': sourceRecipe('source-1', [{id: 'v-old', bands: ['red']}])}
+    const edited = {...records, 'source-1': sourceRecipe('source-1', [{id: 'v-new', bands: ['nir']}])}
 
     it('keeps the pending read and publishes its answer after a UI-only edit', () => {
         const held = new Subject()
@@ -616,7 +627,7 @@ describe('a change while an observation is in flight', () => {
         expect(read$).toHaveBeenCalledTimes(1)
         expect(evidence()).toEqual([expect.objectContaining({
             status: 'OBSERVED',
-            visualizations: records['source-1'].model.presets
+            visualizations: records['source-1'].model.assetDetails.visualizations
         })])
     })
 
@@ -659,8 +670,8 @@ describe('a change while a dependency is still loading', () => {
         type: 'MASKING',
         model: {imageToMask: recipeSelection('source-1'), imageMask: recipeSelection('mask-1')}
     }
-    const atStart = {inner, 'source-1': ccdcRecipe('source-1', [{id: 'v-old', bands: ['red']}])}
-    const edited = {...atStart, 'source-1': ccdcRecipe('source-1', [{id: 'v-new', bands: ['nir']}])}
+    const atStart = {inner, 'source-1': sourceRecipe('source-1', [{id: 'v-old', bands: ['red']}])}
+    const edited = {...atStart, 'source-1': sourceRecipe('source-1', [{id: 'v-new', bands: ['nir']}])}
 
     it('accepts the completed closure after a source panel changes only its draft', () => {
         const mask = new Subject()
@@ -676,12 +687,12 @@ describe('a change while a dependency is still loading', () => {
             inner: {...inner, ui: {dirty: true}},
             'source-1': {...atStart['source-1'], ui: {dates: {dirty: true}}}
         }})
-        mask.next(ccdcRecipe('mask-1'))
+        mask.next(sourceRecipe('mask-1'))
         mask.complete()
 
         expect(evidence()).toEqual([expect.objectContaining({
             status: 'OBSERVED',
-            visualizations: atStart['source-1'].model.presets
+            visualizations: atStart['source-1'].model.assetDetails.visualizations
         })])
     })
 
@@ -699,9 +710,9 @@ describe('a change while a dependency is still loading', () => {
         // The pending operation keeps the loader it started with; a later one reads the mask normally.
         rerender({
             loadedRecipes: edited,
-            loadRecipe$: id => of(id === 'mask-1' ? ccdcRecipe('mask-1') : edited[id])
+            loadRecipe$: id => of(id === 'mask-1' ? sourceRecipe('mask-1') : edited[id])
         })
-        mask.next(ccdcRecipe('mask-1'))
+        mask.next(sourceRecipe('mask-1'))
         mask.complete()
 
         return {evidence, rerender}
@@ -726,10 +737,10 @@ describe('a change while a dependency is still loading', () => {
 // A record read after the catalogue was listed is newer than the summary, not behind it.
 describe('a dependency newer than the catalogue summary', () => {
     it('is neither reloaded nor observed twice', () => {
-        const reloadRecipe$ = vi.fn(() => of(ccdcRecipe('source-1')))
+        const reloadRecipe$ = vi.fn(() => of(sourceRecipe('source-1')))
         const {watch, rerender} = sync({
             recipe: maskingRecipe({primary: recipeSelection('source-1')}),
-            loadedRecipes: {'source-1': {...ccdcRecipe('source-1'), revision: 5}},
+            loadedRecipes: {'source-1': {...sourceRecipe('source-1'), revision: 5}},
             catalogue: [{id: 'source-1', revision: 4}],
             reloadRecipe$
         })
@@ -750,7 +761,7 @@ describe('a record the session already held when the watch read it', () => {
     const watching = primary => {
         const harness = sync({
             recipe: maskingRecipe({primary}),
-            loadedRecipes: {inner, 'source-1': ccdcRecipe('source-1')},
+            loadedRecipes: {inner, 'source-1': sourceRecipe('source-1')},
             sessionCache: true
         })
         const component = harness.cacheClaimant()
@@ -798,14 +809,14 @@ describe('a cycle deeper in the chain', () => {
         const {watch, rerender, evidence} = sync({
             recipe: maskingRecipe({primary: recipeSelection('inner')}),
             loadedRecipes: {inner: cyclic},
-            loadRecipe$: id => of(id === 'inner' ? cyclic : ccdcRecipe(id))
+            loadRecipe$: id => of(id === 'inner' ? cyclic : sourceRecipe(id))
         })
         watch.start()
         expect(evidence()[0].status).toBe('UNAVAILABLE')
 
         rerender({
-            loadedRecipes: {inner: repaired, 'source-1': ccdcRecipe('source-1')},
-            loadRecipe$: id => of(id === 'inner' ? repaired : ccdcRecipe(id))
+            loadedRecipes: {inner: repaired, 'source-1': sourceRecipe('source-1')},
+            loadRecipe$: id => of(id === 'inner' ? repaired : sourceRecipe(id))
         })
 
         expect(evidence()[1].status).toBe('OBSERVED')
@@ -823,7 +834,7 @@ describe('a cycle deeper in the chain beside a dependency that cannot be read', 
         const loads = []
         const loadRecipe$ = id => {
             loads.push(id)
-            return id === 'gone' ? throwError(() => new Error('no such recipe')) : of(ccdcRecipe(id))
+            return id === 'gone' ? throwError(() => new Error('no such recipe')) : of(sourceRecipe(id))
         }
         return {loads, loadRecipe$}
     }
@@ -839,8 +850,8 @@ describe('a cycle deeper in the chain beside a dependency that cannot be read', 
         expect(evidence()[0].status).toBe('UNAVAILABLE')
 
         rerender({
-            loadedRecipes: {outer, inner: repaired, 'source-1': ccdcRecipe('source-1')},
-            loadRecipe$: id => of(ccdcRecipe(id))
+            loadedRecipes: {outer, inner: repaired, 'source-1': sourceRecipe('source-1')},
+            loadRecipe$: id => of(sourceRecipe(id))
         })
 
         expect(evidence()[1].status).toBe('OBSERVED')
@@ -873,14 +884,14 @@ describe('a selected source with a missing mask', () => {
             loadedRecipes: {inner: withMask(recipeSelection('gone'))},
             loadRecipe$: id => (id === 'gone'
                 ? throwError(() => new Error('no such recipe'))
-                : of(ccdcRecipe(id)))
+                : of(sourceRecipe(id)))
         })
         watch.start()
         expect(evidence()[0].status).toBe('UNAVAILABLE')
 
         rerender({
             loadedRecipes: {inner: withMask(recipeSelection('good-mask'))},
-            loadRecipe$: id => of(ccdcRecipe(id))
+            loadRecipe$: id => of(sourceRecipe(id))
         })
 
         expect(evidence()[1].status).toBe('OBSERVED')
@@ -896,14 +907,14 @@ describe('a consumer with a missing mask', () => {
             },
             loadRecipe$: id => id === 'gone'
                 ? throwError(() => new Error('no such recipe'))
-                : of(ccdcRecipe(id))
+                : of(sourceRecipe(id))
         })
 
         watch.start()
 
         expect(evidence()).toEqual([expect.objectContaining({
             status: 'OBSERVED',
-            visualizations: CCDC_PRESETS
+            visualizations: SOURCE_PRESETS
         })])
     })
 })
@@ -950,18 +961,14 @@ describe('an asset source', () => {
 
     it('without a token is observed again once what was read from it is half an hour old, and not before', () => {
         vi.useFakeTimers()
-        try {
-            const {watch} = observing({'gs://bucket/image.tif': {version: null, unversioned: true, checkedAt: 0}}, 'gs://bucket/image.tif')
-            watch.start()
+        const {watch} = observing({'gs://bucket/image.tif': {version: null, unversioned: true, checkedAt: 0}}, 'gs://bucket/image.tif')
+        watch.start()
 
-            vi.advanceTimersByTime(30 * 60 * 1000 - 1)
-            expect(read$).toHaveBeenCalledTimes(1)
-            vi.advanceTimersByTime(1)
+        vi.advanceTimersByTime(30 * 60 * 1000 - 1)
+        expect(read$).toHaveBeenCalledTimes(1)
+        vi.advanceTimersByTime(1)
 
-            expect(read$).toHaveBeenCalledTimes(2)
-        } finally {
-            vi.useRealTimers()
-        }
+        expect(read$).toHaveBeenCalledTimes(2)
     })
 
     it('is claimed from the source runtime while it is read, and released once it is not', () => {

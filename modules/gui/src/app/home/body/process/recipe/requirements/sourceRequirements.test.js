@@ -1,12 +1,12 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
 
 import {CCDC_SEGMENTS} from '#sepal/recipe/capability/ccdcSegments'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
 // Whether a selection's requirement can be answered from its evidence owner: which selection the owner's observation
 // answers, and which asset must authorize it. Change Alerts' composed tests cover the rest through its declaration.
 
-const declarations = vi.hoisted(() => ({current: []}))
-vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({getRecipeType: () => ({sourceRequirements: declarations.current})}))
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 
 const {CHECKED, readSourceRequirements, SUPPORTED, UNAVAILABLE, UNCHECKED} = await import('./sourceRequirements')
 const {declaredSelections, OBSERVED} = await import('../sources/sourceEvidence')
@@ -14,23 +14,46 @@ const {earthEngineGeneration} = await import('../../sourceRuntime/credentialId')
 
 describe('a requirement of a selected source', () => {
     it('is not answered by an observation of another source the recipe selects', () => {
-        declarations.current = [requirementOn('PRIMARY_IMAGE'), requirementOn('MASK_IMAGE')]
-
-        const [primary, mask] = read()
+        const [primary, mask] = read([requirementOn('PRIMARY_IMAGE'), requirementOn('MASK_IMAGE')])
 
         expect(primary).toMatchObject({acquisition: CHECKED, verdict: {status: SUPPORTED}})
         expect(mask.acquisition).toBe(UNCHECKED)
     })
 
     it('is authorized by the asset that establishes it, whatever another asset the recipe reads is doing', () => {
-        declarations.current = [requirementOn('PRIMARY_IMAGE')]
+        const declarations = [requirementOn('PRIMARY_IMAGE')]
 
-        const [established] = read({[SEGMENTS]: current(), [MASK]: failing()})
-        const [notEstablished] = read({[SEGMENTS]: failing(), [MASK]: current()})
+        const [established] = read(declarations, {[SEGMENTS]: current(), [MASK]: failing()})
+        const [notEstablished] = read(declarations, {[SEGMENTS]: failing(), [MASK]: current()})
 
         expect(established.verdict.status).toBe(SUPPORTED)
         expect(notEstablished).toMatchObject({acquisition: UNAVAILABLE, assetId: SEGMENTS})
     })
+})
+
+// The catalog a type is looked up in is the reader's: two may declare different requirements for one type.
+describe('a recipe read through two catalogs', () => {
+    it('is read by the declarations of the catalog it is read through, whichever read it before', () => {
+        const recipe = {id: 'design-1', type: 'DESIGN', model: {}}
+        const firstType = {sourceRequirements: [configurationRequirement('FIRST')]}
+        const secondType = {sourceRequirements: [configurationRequirement('SECOND')]}
+        const first = () => firstType
+        const second = () => secondType
+        const readThrough = recipeTypeOf => readSourceRequirements({state: {}, recipe, recipeTypeOf}).map(({declaration}) => declaration.id)
+
+        expect(readThrough(first)).toEqual(['FIRST'])
+        expect(readThrough(second)).toEqual(['SECOND'])
+        expect(readThrough(first)).toEqual(['FIRST'])
+    })
+})
+
+// A requirement over the recipe's own configuration, which no recipe meets.
+const configurationRequirement = id => ({
+    id,
+    section: {id: 'configuration', label: 'configuration'},
+    requirement: {id, evaluate: () => ({status: 'UNSUPPORTED', diagnostic: {code: 'UNMET'}})},
+    localFacts: () => ({}),
+    operations: []
 })
 
 const SEGMENTS = 'users/x/segments'
@@ -50,8 +73,9 @@ const requirementOn = role => ({
 const current = () => ({version: 'v1', checkedAt: NOW, changedAt: null, failure: null, checking: null, expired: false, stale: null})
 const failing = () => ({...current(), failure: {kind: 'TRANSIENT', code: 'UNAVAILABLE', at: NOW}})
 
-// A Masking whose evidence owner observes the image it masks, and has published that observation.
-const read = (assets = {[SEGMENTS]: current(), [MASK]: current()}) => {
+// A Masking, read by the given declarations, whose evidence owner observes the image it masks, and has published that
+// observation.
+const read = (declarations, assets = {[SEGMENTS]: current(), [MASK]: current()}) => {
     const credentials = {}
     const recipe = {
         id: 'masking-1',
@@ -76,5 +100,5 @@ const read = (assets = {[SEGMENTS]: current(), [MASK]: current()}) => {
         observes: true,
         records: 'COMPLETE'
     }
-    return readSourceRequirements({state, recipe, evidenceOwnerOf: () => owner, now: NOW})
+    return readSourceRequirements({state, recipe, evidenceOwnerOf: () => owner, now: NOW, recipeTypeOf: () => ({sourceRequirements: declarations})})
 }

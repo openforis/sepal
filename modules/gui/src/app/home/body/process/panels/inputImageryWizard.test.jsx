@@ -6,7 +6,9 @@ import {NEVER} from 'rxjs'
 import {afterEach, expect, it, vi} from 'vitest'
 
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import * as formatter from '~/translate'
 import {ActivationContext} from '~/widget/activation/activationContext'
 import crudItemStyles from '~/widget/crudItem.module.css'
 import {EventShield} from '~/widget/eventShield'
@@ -18,9 +20,13 @@ import {PortalContainer, PortalContext} from '~/widget/portal'
 // step must not serialize a form over the configured images, and a list without an image cannot be finished - by its
 // buttons, Enter or its form's submission alike. Every configured input is listed, to be edited or removed, whether or
 // not the recipe listing holds its source. No source is read by this navigation.
-vi.mock('~/apiRegistry', () => ({default: {recipe: {save$: () => NEVER, load$: () => NEVER, loadAll$: () => NEVER}}}))
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({getRecipeType: id => ({id, imageSource: true, sourceRequirements: []})}))
+stubPanelApi(() => ({recipe: {save$: () => NEVER, load$: () => NEVER, loadAll$: () => NEVER}}))
+stubPanelFunctions(formatter, {msg: key => key})
+registerPanelRecipeTypes(() => ['STACK', 'CLASSIFICATION', 'MOSAIC', 'BAND_MATH', 'REMAPPING'].map(id => ({
+    id,
+    sourceRequirements: [],
+    getPreSetVisualizations: () => []
+})))
 
 const {InputImagery: SharedInputs} = await import('./inputImagery/inputImagery')
 const {InputImagery: DerivedInputs} = await import('./inputImageryWithDerived/inputImagery')
@@ -157,7 +163,7 @@ const open = async (type, Inputs, {images = [ASSET_INPUT], listed = [], loaded =
             ...Object.fromEntries(loaded.map(recipe => [recipe.id, {type: 'MOSAIC', revision: 1, model: {}, ...recipe}]))
         },
         recipes: [{id: 'recipe', type, name: 'Recipe', revision: 1}, ...listed.map(recipe => ({type: 'MOSAIC', revision: 1, ...recipe}))],
-        projects: [],
+        folders: [],
         tabs: []
     }}
     store = createStore((state = initial, action) => action.reduce ? action.reduce(state) : state)

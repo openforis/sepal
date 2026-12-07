@@ -2,99 +2,68 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {NEVER, of, Subject} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
+import {InputImagery} from '~/app/home/body/process/panels/inputImageryWithDerived/inputImagery'
+import {PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
+import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import * as events from '~/eventPublisher'
 import {selectFrom} from '~/stateUtils'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import errorIndicatorStyles from '~/widget/errorIndicator.module.css'
+import {EventShield} from '~/widget/eventShield'
 import listItemStyles from '~/widget/listItem.module.css'
+import {Notifications} from '~/widget/notifications'
+import {PortalContainer, PortalContext} from '~/widget/portal'
+import {Toolbar} from '~/widget/toolbar/toolbar'
 import toolbarButtonStyles from '~/widget/toolbar/toolbarButton.module.css'
+import {tooltipText} from '~/widget/tooltip.test.fixtures'
+import {stubTooltipTexts} from '~/widget/tooltipTexts.test.fixtures'
+
+import {retrieveAvailability} from '../requirements/operationAvailability'
+import {SectionButton, withSectionMarks} from '../requirements/sectionButton'
+import classification from './classification'
 
 // A Classification's input images whose band sets select what their sources do not provide, through its real input
 // list, input editor and Input imagery button over the real source runtime and store. Earth Engine answers each asset's
 // bands when a test answers. What one input's source establishes marks that input, its section and holds Retrieve,
 // whatever another still awaits; one input is repaired in its editor, judged alone, while another stays wrong.
 
-const fake = vi.hoisted(() => ({requests: []}))
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', async () => {
-    const {NEVER, of, Subject} = await import('rxjs')
-    return {default: {
-        recipe: {save$: request => io.storage.save$(request), load$: () => NEVER, loadAll$: () => of([{id: 'classification-1', name: 'Land cover', type: 'CLASSIFICATION', revision: 1}])},
-        gee: {
-            // An asset's bands, answered when a test answers; its picker's metadata, at once.
-            bands$: ({asset}) => {
-                const answer$ = new Subject()
-                fake.requests.push({asset, answer$})
-                return answer$
-            },
-            assetMetadata$: ({asset}) => of({type: 'Image', bandNames: BANDS[asset], bands: BANDS[asset].map(id => ({id})), properties: {}}),
-            assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))}),
-            datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}})
-        }
-    }}
-})
-vi.mock('~/translate', () => ({msg: (key, values) => {
+const fake = {requests: [], storage: null}
+stubPanelApi(() => ({
+    recipe: {save$: request => fake.storage.save$(request), load$: () => NEVER, loadAll$: () => of([{id: 'classification-1', name: 'Land cover', type: 'CLASSIFICATION', revision: 1}])},
+    gee: {
+        // An asset's bands, answered when a test answers; its picker's metadata, at once.
+        bands$: ({asset}) => {
+            const answer$ = new Subject()
+            fake.requests.push({asset, answer$})
+            return answer$
+        },
+        assetMetadata$: ({asset}) => of({type: 'Image', bandNames: BANDS[asset], bands: BANDS[asset].map(id => ({id})), properties: {}}),
+        assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))}),
+        datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}})
+    }
+}))
+stubMessages((key, values) => {
     const name = Array.isArray(key) ? key.join('.') : key
     return values ? `${name} ${JSON.stringify(values)}` : name
-}}))
-vi.mock('~/user', () => ({isServiceAccount: () => false}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-// A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
-    Tooltip: ({msg, disabled, children}) => msg && !disabled && typeof msg !== 'function'
-        ? <span data-tooltip={JSON.stringify([msg].flat().filter(line => typeof line === 'string'))}>{children}</span>
-        : children
-}))
-// The input list is open; an input's editor opens for the input chosen in it, until it closes.
-const editor = vi.hoisted(() => ({open: () => {}}))
-vi.mock('~/widget/activation/activatable', async () => {
-    const {useEffect, useState} = await import('react')
-    return {
-        withActivatable: ({id}) => Component => props => {
-            const [imageId, setImageId] = useState(null)
-            useEffect(() => {
-                if (id === 'inputImage') {
-                    editor.open = setImageId
-                }
-            }, [])
-            if (id === 'inputImage') {
-                return imageId
-                    ? <Component {...props} activatable={{active: true, imageId, activate: () => {}, deactivate: () => setImageId(null)}}/>
-                    : null
-            }
-            return <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-        }
-    }
 })
-vi.mock('~/widget/activation/activator', () => ({
-    withActivators: () => Component => props =>
-        <Component {...props} activator={{activatables: {
-            inputImage: {activate: ({imageId}) => editor.open(imageId)},
-            button: {active: false, canActivate: true, toggle: () => {}}
-        }}}/>
-}))
-
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
-const {default: classification} = await import('./classification')
-const {Recipe} = await import('~/app/home/body/process/recipeContext')
-const {SourceRuntimeProvider, withSourceRuntime} = await import('~/app/home/body/process/sourceRuntime/sourceRuntimeContext')
-const {InputImagery} = await import('~/app/home/body/process/panels/inputImageryWithDerived/inputImagery')
-const {SectionButton} = await import('../requirements/sectionButton')
-const {retrieveAvailability} = await import('../requirements/operationAvailability')
-const {EventShield} = await import('~/widget/eventShield')
-const {PortalContainer, PortalContext} = await import('~/widget/portal')
-const {Toolbar} = await import('~/widget/toolbar/toolbar')
-
-addRecipeType(classification())
+stubPanelFunctions(events, {publishEvent: () => {}})
+stubPanelFunctions(Notifications, {error: () => {}})
+stubTooltipTexts()
+registerPanelRecipeTypes(() => [classification()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 let root, container, store, runtime
+const sections = {mark: null}
 
 beforeEach(() => {
+    sections.mark = null
     fake.requests = []
 })
 
@@ -292,14 +261,15 @@ const open = async (images, recipes = [], {trainingData = TRAINED} = {}) => {
             recipes: [{id: ID, name: 'Land cover', type: 'CLASSIFICATION', revision: 1}, {id: MOSAIC.id, name: 'Covariates', type: 'MOSAIC', revision: 1}],
             recipeListing: {checkedAt: Date.now()},
             saveStates: {},
-            projects: [],
+            folders: [],
             tabs: [{id: ID}]
         },
         assets: {user: [ASSET_A, ASSET_B].map(id => ({id, type: 'Image', updateTime: 'T1'})), other: []},
-        dimensions: {width: 1024, height: 768}
+        dimensions: {width: 1024, height: 768},
+        user: {currentUser: {googleTokens: {accessToken: 'token'}}}
     }
-    io.storage = recipeStorage()
-    const opening = storedOpenRecipes(initialState, io.storage)
+    fake.storage = recipeStorage()
+    const opening = storedOpenRecipes(initialState, fake.storage)
     store = createStore((state = opening.state, action) => action.reduce ? action.reduce(state) : state)
     installStore(store)
     opening.openIn(store)
@@ -309,8 +279,9 @@ const open = async (images, recipes = [], {trainingData = TRAINED} = {}) => {
     await act(async () => root.render(
         <Provider store={store}>
             <SourceRuntimeProvider>
-                <Recipe id={ID}>
+                <PanelRecipe id={ID}>
                     <RuntimeProbe/>
+                    <SectionMarkProbe/>
                     <EventShield>
                         <PortalContainer/>
                         <PortalContainer id='panels'/>
@@ -324,12 +295,19 @@ const open = async (images, recipes = [], {trainingData = TRAINED} = {}) => {
                             <InputImagery/>
                         </PortalContext>
                     </EventShield>
-                </Recipe>
+                </PanelRecipe>
             </SourceRuntimeProvider>
         </Provider>
     ))
     await settled()
+    await click(button('process.classification.panel.inputImagery.button'))
 }
+
+// The button's tooltip is hidden while its panel is open, which the editor needs; its mark is read from where it is made.
+const SectionMarkProbe = withSectionMarks()(({sectionMark}) => {
+    sections.mark = sectionMark
+    return null
+})
 
 const RuntimeProbe = withSourceRuntime()(({sourceRuntime}) => {
     runtime = sourceRuntime
@@ -430,7 +408,7 @@ const sectionUnfinished = () => markedAs(toolbarButtonStyles.warning)
 const markedAs = className => {
     const sectionButton = button('process.classification.panel.inputImagery.button')
     return sectionButton.classList.contains(className)
-        ? JSON.parse(sectionButton.closest('[data-tooltip]').dataset.tooltip)
+        ? [sections.mark('inputImagery').problem].flat().map(tooltipText).filter(line => typeof line === 'string')
         : []
 }
 

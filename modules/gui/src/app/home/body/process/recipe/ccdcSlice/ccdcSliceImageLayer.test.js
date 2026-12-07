@@ -1,29 +1,72 @@
-import {describe, expect, it, vi} from 'vitest'
+import {act, createElement} from 'react'
+import {createRoot} from 'react-dom/client'
+import {Provider} from 'react-redux'
+import {legacy_createStore as createStore} from 'redux'
+import {NEVER} from 'rxjs'
+import {afterEach, expect, it} from 'vitest'
 
-// What the Slice layer form offers. Two styles over one band are two choices, a style naming a band this
-// operation does not produce is not offered, and the break-date preset the recipe derives itself is held to
-// the same rule. Selecting among them, and whether the selection may be drawn, belong to the generic layer.
+import {Recipe} from '~/app/home/body/process/recipeContext'
+import {stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
+import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {LayerSourceStatus} from '~/app/home/map/layerSourceStatus'
+import {MapAreaContext} from '~/app/home/map/mapAreaContext'
+import * as layout from '~/app/home/map/mapAreaLayout'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {EventShield} from '~/widget/eventShield'
+import {PortalContainer} from '~/widget/portal'
 
-vi.mock('~/compose', () => ({
-    compose: Component => Component,
-    composeHoC: () => Component => Component
-}))
-
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/classComponent', () => ({asFunctionalComponent: () => Component => Component}))
-vi.mock('~/app/home/map/mapAreaContext', () => ({withMapArea: () => Component => Component}))
-vi.mock('~/app/home/map/mapAreaLayout', () => ({MapAreaLayout: () => null}))
-vi.mock('~/app/home/map/imageLayerSource/visualizationSelector', () => ({VisualizationSelector: () => null}))
-vi.mock('~/apiRegistry', () => ({default: {}}))
-vi.mock('~/app/home/body/process/recipe', () => ({recipeActionBuilder: () => () => ({})}))
-
-const {CCDCSliceImageLayer} = await import('./ccdcSliceImageLayer')
+import {CCDCSliceImageLayer} from './ccdcSliceImageLayer'
+import {outputBandsOf} from './sliceEvidence'
 
 const NDVI = {id: 't-ndvi', bands: ['ndvi'], type: 'continuous', palette: ['#000', '#fff']}
 const ANOTHER_NDVI = {id: 't-ndvi-2', bands: ['ndvi'], type: 'continuous', palette: ['#111', '#222']}
 const UNPRODUCED = {id: 't-nbr', bands: ['nbr'], type: 'continuous'}
 
 const BREAK_DATE = 'tBreak'
+
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
+stubPanelFunctions(layout, {MapAreaLayout: ({form}) => form})
+
+let root, container
+
+afterEach(async () => {
+    await act(async () => root?.unmount())
+    root = null
+    container?.remove()
+    disposeInstalledSessions()
+})
+
+it('offers styles for bands the slice produces and excludes a template for an unsupported band', async () => {
+    await mountSelector(sliceShowing([NDVI, UNPRODUCED]))
+    await showOptions()
+
+    expect(options().map(option => option.textContent)).toEqual(['ndvi', BREAK_DATE])
+})
+
+it('applies each preset independently when both styles use the same band', async () => {
+    const selected = await mountSelector(sliceShowing([NDVI, ANOTHER_NDVI]))
+
+    await showOptions()
+    await act(async () => options()[0].click())
+    await showOptions()
+    await act(async () => options()[1].click())
+
+    expect(selected).toEqual([expect.objectContaining(NDVI), expect.objectContaining(ANOTHER_NDVI)])
+})
+
+it('labels the presets with the bands they describe', async () => {
+    await mountSelector(sliceShowing([NDVI, ANOTHER_NDVI]))
+    await showOptions()
+
+    expect(options().map(option => option.textContent)).toEqual(['ndvi', 'ndvi', BREAK_DATE])
+})
+
+it('does not offer the break-date preset when the slice produces no break dates', async () => {
+    await mountSelector(sliceShowing([NDVI], ['tStart']))
+    await showOptions()
+
+    expect(options().map(option => option.textContent)).toEqual(['ndvi'])
+})
 
 const sliceShowing = (templates, segmentBands = ['tStart', 'tBreak']) => ({
     id: 'slice-1',
@@ -48,35 +91,41 @@ const sliceShowing = (templates, segmentBands = ['tStart', 'tBreak']) => ({
     }
 })
 
-const offeredBy = recipe => new CCDCSliceImageLayer({
-    recipe,
-    source: {id: 'this-recipe'},
-    layerConfig: {},
-    imageOutput: {availableBands: {}}
-}).renderImageLayerForm().props.presetOptions[0].options
-
-const offered = templates => offeredBy(sliceShowing(templates))
-
-describe('the templates a slice offers', () => {
-    it('are the source\'s, materialized against what it produces', () => {
-        expect(offered([NDVI, UNPRODUCED]).map(({value}) => value)).toEqual(['t-ndvi', BREAK_DATE])
+const mountSelector = async recipe => {
+    const initialState = {
+        process: {loadedRecipes: {[recipe.id]: recipe}, tabs: []},
+        dimensions: {width: 1024, height: 768}
+    }
+    const store = installStore(createStore((state = initialState, action) => action.reduce?.(state) ?? state), {
+        load$: () => NEVER
     })
+    const selected = []
+    const mapArea = {area: 'center', updateLayerConfig: ({visParams}) => selected.push(visParams)}
+    const availableBands = Object.fromEntries(outputBandsOf(recipe).map(name => [name, {dataType: {arrayDimensions: 0}}]))
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    await act(async () => root.render(createElement(Provider, {store},
+        createElement(PortalContainer),
+        createElement(EventShield, null,
+            createElement(Recipe, {id: recipe.id},
+                createElement(MapAreaContext, {mapArea},
+                    createElement(LayerSourceStatus, {status: {}},
+                        createElement(CCDCSliceImageLayer, {
+                            currentRecipe: recipe,
+                            recipe,
+                            source: {id: 'this-recipe'},
+                            imageOutput: {availableBands}
+                        })
+                    )
+                )
+            )
+        )
+    )))
+    return selected
+}
 
-    it('give two styles over one band two choices', () => {
-        expect(offered([NDVI, ANOTHER_NDVI]).map(({value}) => value))
-            .toEqual(['t-ndvi', 't-ndvi-2', BREAK_DATE])
-    })
+const showOptions = () =>
+    act(async () => container.querySelector('input').click())
 
-    it('label them by the bands they describe', () => {
-        expect(offered([NDVI, ANOTHER_NDVI]).map(({label}) => label))
-            .toEqual(['ndvi', 'ndvi', BREAK_DATE])
-    })
-})
-
-// The recipe derives this one itself rather than taking it from the source, and it is offered on the same
-// terms as any other: only where the operation produces the band it colours.
-describe('the break-date preset', () => {
-    it('is not offered by a slice that produces no break dates', () => {
-        expect(offeredBy(sliceShowing([NDVI], ['tStart'])).map(({value}) => value)).toEqual(['t-ndvi'])
-    })
-})
+const options = () => [...document.querySelectorAll('[data-hook="option"]')]

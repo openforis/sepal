@@ -2,66 +2,80 @@ import _ from 'lodash'
 import memoizeOne from 'memoize-one'
 import PropTypes from 'prop-types'
 import React from 'react'
+import {Subject} from 'rxjs'
 
 import {actionBuilder} from '~/action-builder'
 import {compose} from '~/compose'
 import {connect} from '~/connect'
 import {select} from '~/store'
-import {simplifyString, splitString} from '~/string'
+import {withSubscriptions} from '~/subscription'
 import {msg} from '~/translate'
-import {Button} from '~/widget/button'
-import {ButtonGroup} from '~/widget/buttonGroup'
-import {ButtonPopup} from '~/widget/buttonPopup'
-import {CheckButton} from '~/widget/checkButton'
-import {Combo} from '~/widget/combo'
-import {Confirm} from '~/widget/confirm'
-import {CrudItem} from '~/widget/crudItem'
+import {uuid} from '~/uuid'
 import {FastList} from '~/widget/fastList'
 import {Layout} from '~/widget/layout'
-import {ListItem} from '~/widget/listItem'
+import {NoData} from '~/widget/noData'
 import {CenteredProgress} from '~/widget/progress'
 import {SearchBox} from '~/widget/searchBox'
 import {SortButtons} from '~/widget/sortButtons'
 
 import {CreateRecipe} from '../createRecipe'
 import {getRecipeType, listRecipeTypes} from '../recipeTypeRegistry'
-import {ProjectsButton} from './projectsButton'
-import {RecipeListConfirm} from './recipeListConfirm'
-import {NO_PROJECT_OPTION, NO_PROJECT_SYMBOL, PROJECT_RECIPE_SEPARATOR} from './recipeListConstants'
-import {SelectProject} from './selectProject'
+import {Breadcrumb} from './breadcrumb'
+import {DropTargetContext} from './dropTargetContext'
+import {createFolder, itemsToMove, moveItems, removeItems, renameFolder} from './folderActions'
+import {FolderForm} from './folderForm'
+import {FolderItem} from './folderItem'
+import {folderLabel} from './folderLabel'
+import {HistoryButtons} from './historyButtons'
+import {ItemsConfirm} from './itemsConfirm'
+import {dropTargetAt, watchRowDrags} from './listDrag'
+import {RecipeItem} from './recipeItem'
+import {
+    asDragged, childFolders, folderCounts, folderNameKey, folderPathLabel, navigatorItems, nearestListedFolderId, placedRecipes, ROOT, searchFolderId, searchHighlight, searchValues,
+    topMostItems
+} from './recipeTree'
+import {SelectionButtons} from './selectionButtons'
 
 const EMPTY_ARRAY = []
 
+const getPlacedRecipes = memoizeOne(placedRecipes)
+
 const mapStateToProps = () => ({
-    projects: select('process.projects'),
-    projectId: select('process.projectId'),
-    recipes: select('process.recipes'),
+    folders: select('process.folders') ?? EMPTY_ARRAY,
+    folderId: select('process.folderId'),
+    recipes: getPlacedRecipes(select('process.folders'), select('process.recipes')),
     sortingOrder: select('process.sortingOrder') ?? 'updateTime',
     sortingDirection: select('process.sortingDirection') ?? -1,
     filterValue: select('process.filterValue'),
     filterValues: select('process.filterValues') ?? EMPTY_ARRAY,
-    selectedIds: select('process.selectedIds') ?? EMPTY_ARRAY,
-    filteredRecipes: select('process.filteredRecipes') ?? EMPTY_ARRAY
+    selectedIds: select('process.selectedIds') ?? EMPTY_ARRAY
 })
 
-const getHighlightMatcher = memoizeOne(
-    filterValues => filterValues.length
-        ? new RegExp(`(?:${filterValues.join('|')})`, 'i')
-        : ''
+const getHighlightMatcher = memoizeOne(searchHighlight)
+
+const getItems = memoizeOne((folders, recipes, folderId, filterValues, sortingOrder, sortingDirection) =>
+    navigatorItems({folders, recipes, folderId, filterValues, sortingOrder, sortingDirection})
 )
 
 class _RecipeList extends React.Component {
+    drag$ = new Subject()
+
     state = {
         edit: false,
         move: false,
-        remove: false,
+        remove: null,
+        editFolder: null,
+        creatingFolder: false,
         preselectedIds: null,
-        confirmedIds: null
+        confirmedIds: null,
+        navigationCount: 0,
+        dragging: false,
+        dropTarget: null
     }
 
     constructor() {
         super()
-        this.renderRecipe = this.renderRecipe.bind(this)
+        this.renderItem = this.renderItem.bind(this)
         this.toggleEdit = this.toggleEdit.bind(this)
         this.setFilter = this.setFilter.bind(this)
         this.toggleAll = this.toggleAll.bind(this)
@@ -82,48 +96,132 @@ class _RecipeList extends React.Component {
         return <CenteredProgress title={msg('process.recipe.loading')}/>
     }
 
+    componentDidMount() {
+        const {addSubscription} = this.props
+        addSubscription(
+            ...watchRowDrags(this.drag$, {
+                targetAt: (dragged, coords) => dropTargetAt(this.props.folders, dragged, coords),
+                onTarget: ({dragging, target}) => this.setState({dragging, dropTarget: target}),
+                onDrop: ({dragged, folderId}) => moveItems([dragged], folderId)
+            })
+        )
+        this.leaveUnlistedFolder(EMPTY_ARRAY)
+    }
+
+    componentDidUpdate({folders: previousFolders}) {
+        const {folders} = this.props
+        if (folders !== previousFolders) {
+            this.leaveUnlistedFolder(previousFolders)
+        }
+    }
+
+    // The folder this list stands in can leave the list, removed in another tab or hidden by an undo, also while
+    // no list is mounted. A list left there would show nothing, refuse a new folder and put a new recipe at the
+    // root. Folders not loaded yet are EMPTY_ARRAY, and their load checks again. A list that mounts has no earlier
+    // folders to find an ancestor in, so it goes to the root.
+    leaveUnlistedFolder(previousFolders) {
+        const {folders, folderId} = this.props
+        if (folderId && folders !== EMPTY_ARRAY) {
+            const listedFolderId = nearestListedFolderId(previousFolders, folders, folderId)
+            if (listedFolderId !== folderId) {
+                this.navigateTo(listedFolderId)
+            }
+        }
+    }
+
+    folderLabel(folderId) {
+        const {folders} = this.props
+        return folderLabel(folders, folderId)
+    }
+
     renderList() {
-        const {filteredRecipes} = this.props
-        const {edit, move, remove} = this.state
+        const {edit, move, remove, editFolder, dragging, dropTarget} = this.state
+        const items = this.getItems()
         const highlightKey = this.getHighlightMatcher().toString()
-        const itemKey = recipe => `${recipe.id}|${edit}|${highlightKey}`
+        // FastList rows are pure and the derived items are referentially stable across a selection
+        // change, so anything that alters how a row draws has to reach it through the key.
+        const selectedIds = edit ? this.getFilteredSelectedIds() : EMPTY_ARRAY
+        const itemKey = item => `${item.kind}|${item.id}|${edit}|${selectedIds.includes(item.id)}|${highlightKey}`
         return (
-            <Layout type='vertical' spacing='compact'>
-                {this.renderHeader1()}
-                {this.renderHeader2()}
-                <FastList
-                    items={filteredRecipes}
-                    itemKey={itemKey}
-                    itemRenderer={this.renderRecipe}
-                    spacing='tight'
-                    overflow={50}
-                    onEnter={this.handleClick}
-                />
-                {move && this.renderMoveConfirmation()}
-                {remove && this.renderRemoveConfirmation()}
-            </Layout>
+            // The drag reaches the rows through the context rather than through itemKey: a key change
+            // makes a new row, and a new dragged row would end the drag it is in the middle of.
+            <DropTargetContext.Provider value={dragging ? {target: dropTarget} : null}>
+                <Layout type='vertical' spacing='compact'>
+                    {this.renderHeader1()}
+                    {this.renderHeader2()}
+                    {items.length
+                        ? (
+                            <FastList
+                                items={items}
+                                itemKey={itemKey}
+                                itemRenderer={this.renderItem}
+                                spacing='tight'
+                                overflow={50}
+                                onEnter={item => item.kind === 'folder'
+                                    ? this.navigateTo(item.folder.id)
+                                    : this.handleClick(item.recipe)}
+                            />
+                        )
+                        : this.renderEmpty()}
+                    {move && this.renderMoveConfirmation()}
+                    {remove && this.renderRemoveConfirmation()}
+                    {editFolder && this.renderFolderForm()}
+                </Layout>
+            </DropTargetContext.Provider>
         )
     }
 
+    // An empty list is silent about why. Say whether nothing matched or the folder simply holds nothing.
+    renderEmpty() {
+        const {filterValue, filterValues} = this.props
+        return (
+            <NoData message={filterValues.length
+                ? msg('process.recipeList.noMatch', {search: filterValue})
+                : msg('process.recipeList.empty')}/>
+        )
+    }
+
+    getItems() {
+        const {folders, recipes, filterValues, sortingOrder, sortingDirection} = this.props
+        return getItems(folders, recipes ?? EMPTY_ARRAY, this.searchFolderId(),
+            filterValues, sortingOrder, sortingDirection)
+    }
+
+    searchFolderId() {
+        const {folderId, filterValue} = this.props
+        return searchFolderId(filterValue, folderId ?? ROOT)
+    }
+
     renderHeader1() {
+        const {recipeId} = this.props
+        const {edit, move, remove, editFolder} = this.state
         return (
             <Layout type='horizontal' spacing='compact'>
                 {this.renderSearch()}
+                <CreateRecipe
+                    recipeId={recipeId}
+                    recipeTypes={listRecipeTypes()}
+                    onCreateFolder={() => this.editFolder(
+                        {id: uuid(), name: '', parentId: this.props.folderId ?? ROOT},
+                        {creating: true}
+                    )}
+                />
+                {edit ? null : <HistoryButtons dialogOpen={!!(editFolder || move || remove)}/>}
+                <Layout.Spacer/>
                 {this.renderEditButtons()}
             </Layout>
         )
     }
 
     renderHeader2() {
-        const {recipeId} = this.props
+        const {folders, folderId} = this.props
         return (
-            <Layout type='horizontal' spacing='compact'>
-                <CreateRecipe recipeId={recipeId} recipeTypes={listRecipeTypes()}/>
-                <Layout type='horizontal' spacing='compact'>
-                    <ProjectsButton/>
-                    <SelectProject/>
-                </Layout>
-                <Layout.Spacer/>
+            <Layout type='horizontal-nowrap' spacing='compact'>
+                <Breadcrumb
+                    folders={folders}
+                    folderId={folderId ?? ROOT}
+                    onNavigate={folderId => this.navigateTo(folderId)}
+                />
                 <Layout type='horizontal' spacing='compact' alignment='right'>
                     {this.renderSortButtons()}
                 </Layout>
@@ -131,34 +229,68 @@ class _RecipeList extends React.Component {
         )
     }
 
+    // Whether the form creates or renames is settled when it opens. Deciding on apply from the folders shown
+    // would create again a folder another tab removed meanwhile; its rename is refused as gone instead.
+    editFolder(folder, {creating = false} = {}) {
+        this.setState({editFolder: folder, creatingFolder: creating})
+    }
+
+    renderFolderForm() {
+        const {folders} = this.props
+        const {editFolder, creatingFolder} = this.state
+        return (
+            <FolderForm
+                folder={editFolder}
+                // A name is taken only beside the folder, as a file's is: the same name elsewhere is another place.
+                folderNames={childFolders(folders, editFolder.parentId)
+                    .filter(({id}) => id !== editFolder.id)
+                    .map(({name}) => folderNameKey(name))}
+                // The form leaves the placement alone, so the folder keeps the parent it was given.
+                onApply={({name}) => {
+                    if (creatingFolder) {
+                        createFolder({...editFolder, name})
+                    } else {
+                        renameFolder(editFolder, name)
+                    }
+                    this.editFolder(null)
+                }}
+                onCancel={() => this.editFolder(null)}
+            />
+        )
+    }
+
+    // SearchBox seeds its value on mount only, so a navigation that clears the filter reaches the box
+    // by remounting it. The key counts navigations rather than naming the folder, so navigating to the
+    // folder you are already in still clears it.
     renderSearch() {
         const {filterValue} = this.props
+        const {navigationCount} = this.state
         return (
             <SearchBox
+                key={navigationCount}
                 value={filterValue}
-                placeholder={msg('process.menu.searchRecipes')}
+                placeholder={msg('process.recipeList.search.placeholder')}
                 onSearchValue={this.setFilter}
             />
         )
     }
 
     renderEditButtons() {
+        const {folders, folderId} = this.props
         const {edit} = this.state
         return (
-            <ButtonGroup spacing='none'>
-                {edit && this.renderSelectButton()}
-                {edit && this.renderMoveButton()}
-                {edit && this.renderRemoveButton()}
-                <Button
-                    look={edit ? 'apply' : 'default'}
-                    icon={edit ? 'xmark' : 'pen-to-square'}
-                    label={msg('process.recipe.edit.label')}
-                    shape='pill'
-                    keybinding={edit ? 'Escape' : ''}
-                    disabled={!this.hasData()}
-                    onClick={this.toggleEdit}
-                />
-            </ButtonGroup>
+            <SelectionButtons
+                edit={edit}
+                disabled={!this.hasData()}
+                allSelected={this.isAllSelected()}
+                folders={folders}
+                folderId={folderId}
+                selectedItems={edit ? this.getFilteredSelectedItems().map(asDragged) : EMPTY_ARRAY}
+                onToggleAll={this.toggleAll}
+                onMoveTo={folderId => this.setMove({folderId, folderName: this.folderLabel(folderId)})}
+                onRemove={() => this.setRemove(this.getFilteredSelectedIds())}
+                onToggleEdit={this.toggleEdit}
+            />
         )
     }
 
@@ -167,94 +299,39 @@ class _RecipeList extends React.Component {
         this.unselectAll()
     }
 
-    renderSelectButton() {
-        const selected = this.isSelected()
-        return (
-            <CheckButton
-                shape='pill'
-                label={msg('process.recipe.select.label')}
-                checked={selected}
-                tooltip={msg(selected ? 'process.recipe.select.tooltip.deselect' : 'process.recipe.select.tooltip.select')}
-                onToggle={this.toggleAll}/>
-        )
-    }
-
-    renderMoveButton() {
-        return (
-            <ButtonPopup
-                shape='pill'
-                icon='shuffle'
-                label={msg('process.recipe.move.label')}
-                vPlacement='below'
-                hPlacement='over-right'
-                disabled={!this.isSelected()}
-                tooltip={msg('process.recipe.move.tooltip')}>
-                {onBlur => (
-                    <Combo
-                        alignment='left'
-                        placeholder={msg('process.recipe.move.destinationProject')}
-                        options={this.getDestinations()}
-                        autoOpen
-                        autoFocus
-                        onCancel={onBlur}
-                        onChange={({value: projectId, label: projectName}) => {
-                            this.setMove({projectId, projectName})
-                            onBlur()
-                        }}
-                    />
-                )}
-            </ButtonPopup>
-        )
+    // An action that used the selection leaves nothing to work on, so the mode it needed ends with it.
+    leaveEdit() {
+        this.setState({edit: false})
+        this.unselectAll()
     }
 
     renderMoveConfirmation() {
-        const {move: {projectId, projectName}, confirmedIds} = this.state
-        const selected = confirmedIds?.length
+        const {move: {folderId, folderName}} = this.state
         return (
-            <Confirm
-                title={msg('process.recipe.move.title')}
-                message={msg('process.recipe.move.confirm', {count: selected, project: projectName})}
-                disabled={!selected}
-                onConfirm={() => this.moveSelected(projectId)}
-                onCancel={() => this.setMove(false)}>
-                <RecipeListConfirm
-                    recipes={this.getFilteredPreselectedIds()}
-                    isSelected={recipeId => this.isConfirmed(recipeId)}
-                    onSelect={recipeId => this.toggleConfirmed(recipeId)}
-                />
-            </Confirm>
-        )
-    }
-
-    renderRemoveButton() {
-        return (
-            <Button
-                shape='pill'
-                icon='trash'
-                label={msg('process.recipe.remove.label')}
-                tooltip={msg('process.recipe.remove.tooltip')}
-                disabled={!this.isSelected()}
-                onClick={() => this.setRemove(true)}
+            <ItemsConfirm
+                action='move'
+                folder={folderName}
+                items={this.getFilteredPreselectedItems()}
+                counted={itemsToMove(this.getConfirmedItems().map(asDragged), folderId)}
+                isConfirmed={id => this.isConfirmed(id)}
+                onToggle={this.toggleConfirmed}
+                onConfirm={() => this.moveSelected(folderId)}
+                onCancel={() => this.setMove(false)}
             />
         )
     }
 
     renderRemoveConfirmation() {
-        const {confirmedIds} = this.state
-        const selected = confirmedIds?.length
         return (
-            <Confirm
-                title={msg('process.recipe.remove.title')}
-                message={msg('process.recipe.remove.confirm', {count: selected})}
-                disabled={!selected}
-                onConfirm={() => this.removeSelected()}
-                onCancel={() => this.setRemove(false)}>
-                <RecipeListConfirm
-                    recipes={this.getFilteredPreselectedIds()}
-                    isSelected={recipeId => this.isConfirmed(recipeId)}
-                    onSelect={recipeId => this.toggleConfirmed(recipeId)}
-                />
-            </Confirm>
+            <ItemsConfirm
+                action='remove'
+                items={this.state.remove}
+                counted={this.getConfirmedItems()}
+                isConfirmed={id => this.isConfirmed(id)}
+                onToggle={this.toggleConfirmed}
+                onConfirm={this.removeSelected}
+                onCancel={() => this.setRemove(false)}
+            />
         )
     }
 
@@ -263,15 +340,9 @@ class _RecipeList extends React.Component {
         return getHighlightMatcher(filterValues)
     }
 
-    getFilteredPreselectedIds() {
-        const {filteredRecipes} = this.props
+    getFilteredPreselectedItems() {
         const {preselectedIds} = this.state
-        return filteredRecipes.filter(({id}) => preselectedIds.includes(id))
-    }
-
-    getDestinations() {
-        const {projects} = this.props
-        return [(NO_PROJECT_OPTION()), ...projects.map(({id, name}) => ({value: id, label: name}))]
+        return this.getItems().filter(({id}) => preselectedIds.includes(id))
     }
 
     renderSortButtons() {
@@ -289,30 +360,47 @@ class _RecipeList extends React.Component {
         )
     }
 
-    renderRecipe(recipe, hovered) {
-        const {onDuplicate, onRemove} = this.props
+    renderItem(item, hovered) {
+        const {folders, recipes, filterValues} = this.props
         const {edit} = this.state
-        return (
-            <ListItem
-                key={recipe.id}
-                hovered={hovered}
-                onClick={() => edit ? this.toggleOne(recipe.id) : this.handleClick(recipe)}>
-                <CrudItem
-                    title={this.getRecipeTypeName(recipe.type)}
-                    description={this.getRecipePath(recipe)}
-                    timestamp={recipe.updateTime}
+        if (item.kind === 'folder') {
+            return (
+                <FolderItem
+                    folder={item.folder}
+                    path={filterValues.length ? folderPathLabel(folders, item.folder.parentId, this.searchFolderId()) : ''}
+                    counts={folderCounts(folders, recipes, item.folder.id)}
                     highlight={this.getHighlightMatcher()}
-                    highlightTitle={false}
-                    duplicateTooltip={msg('process.menu.duplicateRecipe.tooltip')}
-                    removeTooltip={msg('process.menu.removeRecipe.tooltip')}
-                    selectTooltip={msg('process.menu.selectRecipe.tooltip')}
-                    selected={edit ? this.isSelected(recipe.id) : undefined}
-                    onDuplicate={!edit && onDuplicate ? () => onDuplicate(recipe.id) : undefined}
-                    onRemove={!edit && onRemove ? () => onRemove(recipe.id) : undefined}
-                    onSelect={edit ? () => this.toggleOne(recipe.id) : undefined}
+                    hovered={hovered}
+                    edit={edit}
+                    drag$={edit ? undefined : this.drag$}
+                    dragValue={asDragged(item)}
+                    selected={this.isSelected(item.folder.id)}
+                    onClick={folder => this.navigateTo(folder.id)}
+                    onSelect={folderId => this.toggleOne(folderId)}
+                    onEdit={folder => this.editFolder(folder)}
+                    onRemove={folder => this.setRemove([folder.id])}
                 />
-            </ListItem>
-        )
+            )
+        } else {
+            const {onDuplicate} = this.props
+            return (
+                <RecipeItem
+                    recipe={item.recipe}
+                    typeName={this.getRecipeTypeName(item.recipe.type)}
+                    path={filterValues.length ? folderPathLabel(folders, item.recipe.folderId, this.searchFolderId()) : ''}
+                    highlight={this.getHighlightMatcher()}
+                    hovered={hovered}
+                    edit={edit}
+                    drag$={edit ? undefined : this.drag$}
+                    dragValue={asDragged(item)}
+                    selected={this.isSelected(item.recipe.id)}
+                    onClick={recipe => this.handleClick(recipe)}
+                    onSelect={recipeId => this.toggleOne(recipeId)}
+                    onDuplicate={onDuplicate}
+                    onRemove={id => this.setRemove([id])}
+                />
+            )
+        }
     }
 
     handleClick(recipe) {
@@ -320,14 +408,16 @@ class _RecipeList extends React.Component {
         onClick && onClick(recipe.id)
     }
 
-    getRecipePath(recipe) {
-        const {projects} = this.props
-        const name = recipe.name
-        const project = _.find(projects, ({id}) => id === recipe.projectId)
-        return [
-            project?.name ?? NO_PROJECT_SYMBOL,
-            name
-        ].join(PROJECT_RECIPE_SEPARATOR)
+    // Navigating answers where you asked to go, so a search that took you here has done its job.
+    navigateTo(folderId) {
+        const builder = actionBuilder('NAVIGATE_TO_FOLDER', {folderId})
+        folderId ? builder.set('process.folderId', folderId) : builder.del('process.folderId')
+        builder
+            .set('process.filterValue', '')
+            .set('process.filterValues', [])
+            .dispatch()
+        this.setState(({navigationCount}) => ({navigationCount: navigationCount + 1}))
+        this.unselectAll()
     }
 
     setMove(move) {
@@ -339,22 +429,16 @@ class _RecipeList extends React.Component {
         }
     }
     
-    setRemove(remove) {
-        const filteredSelectedIds = this.getFilteredSelectedIds()
-        if (remove) {
-            this.setState({remove, preselectedIds: filteredSelectedIds, confirmedIds: filteredSelectedIds})
+    // An item below a folder it lists goes with that folder, so the dialog names it only once, as the folder's.
+    setRemove(ids) {
+        if (ids) {
+            const items = this.getItems().filter(({id}) => ids.includes(id))
+            const confirmedIds = topMostItems(this.props.folders, items.map(asDragged)).map(({id}) => id)
+            const remove = items.filter(({id}) => confirmedIds.includes(id))
+            this.setState({remove, confirmedIds})
         } else {
-            this.setState({remove: false, preselectedIds: null, confirmedIds: null})
+            this.setState({remove: null, confirmedIds: null})
         }
-    }
-
-    getHandleIcon({column, sortingOrder, sortingDirection}) {
-        const sorted = sortingOrder === column
-        return sorted
-            ? sortingDirection === 1
-                ? 'sort-down'
-                : 'sort-up'
-            : 'sort'
     }
 
     getRecipeTypeName(type) {
@@ -368,12 +452,12 @@ class _RecipeList extends React.Component {
     }
 
     hasData() {
-        const {recipes} = this.props
-        return recipes && recipes.length
+        const {folders, recipes} = this.props
+        return hasItems({folders, recipes})
     }
 
     setFilter(filterValue) {
-        const filterValues = splitString(simplifyString(filterValue))
+        const filterValues = searchValues(filterValue)
         actionBuilder('SET_FILTER_VALUES', {filterValue, filterValues})
             .set(['process.filterValue'], filterValue)
             .set(['process.filterValues'], filterValues)
@@ -392,6 +476,11 @@ class _RecipeList extends React.Component {
         return recipeId
             ? filteredSelectedIds.includes(recipeId)
             : filteredSelectedIds.length
+    }
+
+    isAllSelected() {
+        const filteredIds = this.getFilteredIds()
+        return filteredIds.length > 0 && this.getFilteredSelectedIds().length === filteredIds.length
     }
 
     setSelectedIds(selectedIds) {
@@ -427,10 +516,9 @@ class _RecipeList extends React.Component {
     toggleAll() {
         const {selectedIds: prevSelectedIds} = this.props
         const filteredIds = this.getFilteredIds()
-        const filteredSelectedIds = this.getFilteredSelectedIds()
-        const selectedIds = filteredSelectedIds.length
-            ? _.difference(prevSelectedIds, filteredSelectedIds)
-            : [...prevSelectedIds, ...filteredIds]
+        const selectedIds = this.isAllSelected()
+            ? _.difference(prevSelectedIds, filteredIds)
+            : _.union(prevSelectedIds, filteredIds)
         this.setSelectedIds(selectedIds)
     }
 
@@ -438,23 +526,31 @@ class _RecipeList extends React.Component {
         this.setSelectedIds([])
     }
 
-    moveSelected(projectId) {
-        const {onMove} = this.props
-        const {confirmedIds} = this.state
-        onMove(confirmedIds, projectId)
+    moveSelected(folderId) {
+        moveItems(this.getConfirmedItems().map(asDragged), folderId)
         this.setMove(false)
+        this.leaveEdit()
+    }
+
+    getConfirmedItems() {
+        const {confirmedIds, remove} = this.state
+        return (remove ?? this.getItems()).filter(({id}) => confirmedIds.includes(id))
     }
 
     removeSelected() {
-        const {onRemove} = this.props
-        const {confirmedIds} = this.state
-        onRemove(confirmedIds)
+        removeItems(this.getConfirmedItems().map(asDragged))
         this.setRemove(false)
+        this.leaveEdit()
     }
 
     getFilteredIds() {
-        const {filteredRecipes} = this.props
-        return filteredRecipes.map(({id}) => id)
+        return this.getItems().map(({id}) => id)
+    }
+
+    // The rows carry what an action needs: a folder to put back where it was, a recipe to move.
+    getFilteredSelectedItems() {
+        const selectedIds = this.getFilteredSelectedIds()
+        return this.getItems().filter(({id}) => selectedIds.includes(id))
     }
 
     getFilteredSelectedIds() {
@@ -463,92 +559,8 @@ class _RecipeList extends React.Component {
         return filteredSelectedIds
     }
 
-    recipeMatchesProject(recipe) {
-        const {projectId} = this.props
-        return projectId
-            ? projectId === NO_PROJECT_SYMBOL
-                ? _.isEmpty(recipe.projectId)
-                : recipe.projectId === projectId
-            : true
-    }
-
-    recipeMatchesFilter(recipe, searchMatchers) {
-        const searchProperties = ['project', 'name']
-        return searchMatchers.length
-            ? _.every(searchMatchers, matcher =>
-                _.find(searchProperties, property =>
-                    matcher.test(simplifyString(recipe[property], {
-                        removeNonAlphanumeric: true,
-                        removeAccents: true
-                    }))
-                )
-            )
-            : true
-    }
-
-    getSorter(recipe, sortingOrder) {
-        switch (sortingOrder) {
-            case 'updateTime':
-                return this.getSorterByUpdateTime(recipe)
-            case 'name':
-                return this.getSorterByName(recipe)
-        }
-    }
-
-    getSorterByUpdateTime(recipe) {
-        return recipe.updateTime
-    }
-
-    getSorterByName(recipe) {
-        const project = recipe?.project
-        const sorter = project
-            ? `1:${recipe?.project}:${recipe.name}`
-            : `0:${recipe.name}`
-        return sorter.toUpperCase()
-    }
-
-    updateFilteredRecipes() {
-        const {projects = [], recipes, filterValues, selectedIds} = this.props
-        const {sortingOrder, sortingDirection} = this.props
-        const searchMatchers = filterValues.map(filter => RegExp(filter, 'i'))
-        const filteredRecipes = _.chain(recipes)
-            .map(recipe => {
-                const project = projects.find(project => project.id === recipe.projectId)
-                return {...recipe, project: project?.name}
-            })
-            .filter(recipe => this.recipeMatchesProject(recipe) && this.recipeMatchesFilter(recipe, searchMatchers))
-            .orderBy(recipe => this.getSorter(recipe, sortingOrder), sortingDirection === 1 ? 'asc' : 'desc')
-            .value()
-        actionBuilder('SET_FILTERED_RECIPES', {filteredRecipes})
-            .set(['process.filteredRecipes'], filteredRecipes)
-            .dispatch()
-        if (recipes) {
-            this.setSelectedIds(_.intersection(selectedIds, recipes.map(({id}) => id)))
-        }
-    }
-
-    componentDidMount() {
-        this.updateFilteredRecipes()
-    }
-    
-    componentDidUpdate(prevProps) {
-        const {recipes, projects, filterValues, projectId,
-            sortingOrder, sortingDirection, selectedIds} = this.props
-        if (
-            recipes !== prevProps.recipes
-            || projects !== prevProps.projects
-            || filterValues !== prevProps.filterValues
-            || projectId !== prevProps.projectId
-            || sortingOrder !== prevProps.sortingOrder
-            || sortingDirection !== prevProps.sortingDirection
-            || selectedIds !== prevProps.selectedIds
-        ) {
-            this.updateFilteredRecipes()
-        }
-    }
-
-    static getDerivedStateFromProps({recipes}) {
-        if (!recipes || !recipes.length) {
+    static getDerivedStateFromProps({folders, recipes}) {
+        if (!hasItems({folders, recipes})) {
             return {
                 edit: false
             }
@@ -559,13 +571,16 @@ class _RecipeList extends React.Component {
 
 export const RecipeList = compose(
     _RecipeList,
-    connect(mapStateToProps)
+    connect(mapStateToProps),
+    withSubscriptions()
 )
 
 RecipeList.propTypes = {
     recipeId: PropTypes.string,
     onClick: PropTypes.func,
     onDuplicate: PropTypes.func,
-    onRemove: PropTypes.func,
     onSelect: PropTypes.func
 }
+
+// Edit mode selects folders as well as recipes, so either is something to edit.
+const hasItems = ({folders, recipes}) => !!(folders?.length || recipes?.length)

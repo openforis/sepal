@@ -1,149 +1,158 @@
-// What the account panel lets an admin change, and which account actions it offers. The form is real;
-// the panel, inputs and surrounding widgets reach the store and the DOM in ways a unit test cannot
-// serve, so they are passthroughs — what is under test is the state this component hands them.
-
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {Provider} from 'react-redux'
+import {legacy_createStore as createStore} from 'redux'
+import {NEVER} from 'rxjs'
+import {afterEach, describe, expect, it, vi} from 'vitest'
 
-import {FormField} from '~/widget/form/property'
+import {pressButton, typeInto} from '~/accountsInteraction.test.fixtures'
+import {stubPanelApi} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
+import {initStore} from '~/store'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {EventShield} from '~/widget/eventShield'
+import {PortalContainer} from '~/widget/portal'
 
-// The form's initial values come from mapStateToProps, which only reads the component's own props.
-vi.mock('~/connect', () => ({
-    connect: mapStateToProps => Component => props =>
-        <Component {...props} {...(mapStateToProps ? mapStateToProps({}, props) : {})}/>
-}))
-vi.mock('~/translate', () => ({msg: key => key}))
-const store = {currentUser: {username: 'admin'}}
-vi.mock('~/user', () => ({currentUser: () => store.currentUser, requestPasswordReset$: () => {}}))
-vi.mock('~/widget/button', () => ({
-    Button: ({label, disabled, onClick}) => <button data-label={label} disabled={disabled} onClick={onClick}/>
-}))
-vi.mock('~/widget/form', () => {
-    const passthrough = ({children}) => <div>{children}</div>
-    const Input = ({input, disabled}) => <input name={input?.name} disabled={disabled}/>
-    return {Form: {Field: FormField, Panel: passthrough, Input, Buttons: () => null, FieldSet: passthrough, PanelButtons: passthrough}}
-})
-vi.mock('~/widget/input', () => ({
-    Input: ({value, readOnly}) => <input defaultValue={value} readOnly={readOnly}/>
-}))
-vi.mock('~/widget/layout', () => ({Layout: ({children}) => <div>{children}</div>}))
-vi.mock('~/widget/notifications', () => ({Notifications: {success: () => {}}}))
-vi.mock('~/widget/panel/panel', () => ({Panel: {Header: () => null, Content: ({children}) => <div>{children}</div>}}))
-vi.mock('~/widget/tag', () => ({Tag: () => null}))
-vi.mock('~/widget/modalConfirmationButton', () => ({
-    ModalConfirmationButton: ({label, disabled}) => <button data-label={label} disabled={disabled}/>
-}))
-vi.mock('./userActivity', () => ({UserActivity: () => null}))
-vi.mock('~/app/home/user/usageStatistics', () => ({UsageStatistics: () => null}))
-vi.mock('./userStatus', () => {
-    const UserStatus = () => null
-    UserStatus.isLocked = status => status === 'LOCKED'
-    return {UserStatus}
-})
+import {UserAccount} from './userAccount'
 
-const {UserAccount} = await import('./userAccount')
+// What the account panel lets an admin change, and which account actions it offers, over the real form, panel and
+// inputs. Only the usage and activity services answer from here, and never finish.
+
+stubMessages(key => key)
+
+stubPanelApi(() => ({
+    sessions: {userUsage$: () => NEVER},
+    storage: {getUserEvents$: () => NEVER}
+}))
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
-let mounted
+const CURRENT_USERNAME = 'admin'
 
-const render = (userDetails, props = {}) => {
-    const container = document.createElement('div')
-    document.body.appendChild(container)
-    const root = createRoot(container)
-    act(() => root.render(
-        <UserAccount
-            userDetails={userDetails}
-            onCancel={() => {}}
-            onEditDetails={() => {}}
-            onSave={() => {}}
-            onLock={() => {}}
-            onUnlock={() => {}}
-            {...props}
-        />
-    ))
-    mounted.push(() => {
-        act(() => root.unmount())
-        container.remove()
-    })
-    return container
-}
+let root, container, restoreStore
 
-const button = (container, label) => container.querySelector(`button[data-label="${label}"]`)
-const editableInputs = container => [...container.querySelectorAll('input')].filter(input => !input.disabled && !input.readOnly)
-
-beforeEach(() => mounted = [])
-afterEach(() => mounted.forEach(unmount => unmount()))
+afterEach(async () => {
+    await act(async () => root?.unmount())
+    root = null
+    container?.remove()
+    restoreStore?.()
+    restoreStore = null
+})
 
 describe('the account panel', () => {
-    it('shows the user details', () => {
+    it('shows the user details', async () => {
         const user = aUser({username: 'bob'})
 
-        const container = render(user)
+        await render(user)
 
         for (const value of [user.username, user.name, user.email, user.organization, user.intendedUse]) {
-            expect(container.textContent).toContain(value)
+            expect(document.body.textContent).toContain(value)
         }
     })
 
-    it('lets only the budget be edited', () => {
-        const container = render(aUser({username: 'bob'}))
+    it('lets only the budget be edited', async () => {
+        await render(aUser({username: 'bob'}))
 
-        expect(editableInputs(container).map(input => input.name)).toEqual(['instanceSpending', 'storageSpending', 'storageQuota'])
+        expect(editableInputs()).toEqual(['instanceSpending', 'storageQuota', 'storageSpending'])
     })
 
-    it('opens the user details from its footer', () => {
+    it('opens the user details from its footer', async () => {
         const onEditDetails = vi.fn()
-        const container = render(aUser({username: 'bob'}), {onEditDetails})
+        await render(aUser({username: 'bob'}), {onEditDetails})
 
-        act(() => button(container, 'user.userAccount.editDetails.label').click())
+        await act(async () => button('user.userAccount.editDetails.label').click())
 
         expect(onEditDetails).toHaveBeenCalled()
+    })
+
+    it('saves the edited budget for the user it belongs to', async () => {
+        const onSave = vi.fn()
+        await render(aUser({username: 'bob'}), {onSave})
+
+        await act(async () => typeInto(input('instanceSpending'), '7'))
+        await act(async () => button('button.apply').click())
+
+        expect(onSave).toHaveBeenCalledWith(expect.objectContaining({username: 'bob', instanceSpending: '7'}))
     })
 })
 
 describe('lock and unlock buttons', () => {
-    it('offers to lock another user', () => {
-        const container = render(aUser({username: 'bob'}))
+    it.each([
+        {status: 'ACTIVE', label: 'user.userDetails.lock.label', user: 'another user', username: 'bob', disabled: false},
+        {status: 'ACTIVE', label: 'user.userDetails.lock.label', user: 'the current user', username: CURRENT_USERNAME, disabled: true},
+        {status: 'LOCKED', label: 'user.userDetails.unlock.label', user: 'another user', username: 'bob', disabled: false},
+        {status: 'LOCKED', label: 'user.userDetails.unlock.label', user: 'the current user', username: CURRENT_USERNAME, disabled: true}
+    ])('$label of $user is disabled: $disabled', async ({status, label, username, disabled}) => {
+        await render(aUser({username, status}))
 
-        expect(button(container, 'user.userDetails.lock.label').disabled).toBe(false)
+        expect(button(label).disabled).toBe(disabled)
     })
 
-    it('does not offer to lock the current user', () => {
-        const container = render(aUser({username: store.currentUser.username}))
+    it.each([
+        {status: 'ACTIVE', label: 'user.userDetails.lock.label', handler: 'onLock'},
+        {status: 'LOCKED', label: 'user.userDetails.unlock.label', handler: 'onUnlock'}
+    ])('hands $handler the user once $label is confirmed', async ({status, label, handler}) => {
+        const onAction = vi.fn()
+        await render(aUser({username: 'bob', status}), {[handler]: onAction})
 
-        expect(button(container, 'user.userDetails.lock.label').disabled).toBe(true)
-    })
+        await act(async () => pressButton(button(label)))
+        expect(onAction).not.toHaveBeenCalled()
+        await act(async () => button('widget.safetyButton.label').click())
 
-    it('offers to unlock another user', () => {
-        const container = render(aUser({username: 'bob', status: 'LOCKED'}))
-
-        expect(button(container, 'user.userDetails.unlock.label').disabled).toBe(false)
-    })
-
-    it('does not offer to unlock the current user', () => {
-        const container = render(aUser({username: store.currentUser.username, status: 'LOCKED'}))
-
-        expect(button(container, 'user.userDetails.unlock.label').disabled).toBe(true)
+        expect(onAction).toHaveBeenCalledWith('bob')
     })
 })
 
 describe('a locked account panel', () => {
-    it('cannot be edited', () => {
-        const container = render(aUser({username: 'bob'}), {locked: true})
+    it('cannot be edited', async () => {
+        await render(aUser({username: 'bob'}), {locked: true})
 
-        expect(editableInputs(container)).toEqual([])
+        expect(editableInputs()).toEqual([])
     })
 
-    it('offers no account actions', () => {
-        const container = render(aUser({username: 'bob'}), {locked: true})
+    it('offers no account actions', async () => {
+        await render(aUser({username: 'bob'}), {locked: true})
 
-        expect(button(container, 'user.userAccount.editDetails.label').disabled).toBe(true)
-        expect(button(container, 'user.userDetails.lock.label').disabled).toBe(true)
-        expect(button(container, 'user.userDetails.resetPassword.label').disabled).toBe(true)
+        expect(button('user.userAccount.editDetails.label').disabled).toBe(true)
+        expect(button('user.userDetails.lock.label').disabled).toBe(true)
+        expect(button('user.userDetails.resetPassword.label').disabled).toBe(true)
     })
 })
+
+const render = async (userDetails, props = {}) => {
+    const store = createStore(
+        (state = {dimensions: {width: 1024, height: 768}, user: {currentUser: {username: CURRENT_USERNAME}}}, action) =>
+            action.reduce ? action.reduce(state) : state
+    )
+    restoreStore = initStore(store)
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    await act(async () => root.render(
+        <Provider store={store}>
+            <EventShield>
+                <PortalContainer/>
+                <UserAccount
+                    userDetails={userDetails}
+                    onCancel={() => {}}
+                    onEditDetails={() => {}}
+                    onSave={() => {}}
+                    onLock={() => {}}
+                    onUnlock={() => {}}
+                    {...props}
+                />
+            </EventShield>
+        </Provider>
+    ))
+}
+
+const input = name => document.querySelector(`input[name="${name}"]`)
+
+const editableInputs = () => [...document.querySelectorAll('input')]
+    .filter(input => input.name && !input.disabled && !input.readOnly)
+    .map(input => input.name)
+    .sort()
+
+const button = label => [...document.querySelectorAll('button')].find(button => button.textContent === label)
 
 const aUser = ({username, status = 'ACTIVE'}) => ({
     id: 1,
@@ -152,6 +161,7 @@ const aUser = ({username, status = 'ACTIVE'}) => ({
     email: `${username}@example.org`,
     organization: 'FAO',
     intendedUse: 'Mapping forests',
+    activity: {event: 'ACTIVE'},
     status,
     quota: {budget: {instanceSpending: 1, storageSpending: 1, storageQuota: 1}}
 })

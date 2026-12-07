@@ -7,7 +7,7 @@ import {Subject} from 'rxjs'
 
 import {MemoryRedis} from './testSupport/memoryRedis.js'
 
-// The user module's internal endpoints, which skip authentication and rate limiting: over real HTTP,
+// The user module's internal endpoints, which skip authentication and rate limiting or serve only other modules: over real HTTP,
 // through the real user middleware, authentication middleware and proxy, to a stand-in for the user
 // module that serves them, matching paths case-insensitively as its router does.
 
@@ -45,6 +45,8 @@ describe('the user module\'s internal endpoints', () => {
         assert.equal((await request('POST', '/api/user/auth/password')).status, 404)
         assert.equal((await request('GET', '/api/user/auth/authorized-keys')).status, 404)
         assert.equal((await request('GET', '/api/user/nss/snapshot')).status, 404)
+        assert.equal((await request('POST', '/api/user/google/refresh-access-token')).status, 404)
+        assert.equal((await request('GET', '/api/user/sandbox-user?username=alice')).status, 404)
     })
 
     test('are not found however the path is cased', async () => {
@@ -104,6 +106,8 @@ async function startUpstream() {
     app.post('/auth/password', (_req, res) => res.json(ALICE))
     app.get('/auth/authorized-keys', (_req, res) => res.send('ssh-ed25519 AAAA alice'))
     app.get('/nss/snapshot', (_req, res) => res.json([ALICE]))
+    app.post('/google/refresh-access-token', (_req, res) => res.json({accessToken: 'access'}))
+    app.get('/sandbox-user', (_req, res) => res.json({publicKey: 'ssh-ed25519 AAAA sepal', googleProjectId: null}))
     app.get('/echo', (_req, res) => res.send('echo'))
     const server = await listen(app)
     return {

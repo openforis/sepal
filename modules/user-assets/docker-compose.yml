@@ -5,6 +5,7 @@ services:
       service: logger
     image: "redis:6"
     container_name: user-assets-redis
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     # Holds cached Earth Engine asset trees: evicting mid-scan leaves the asset manager reconciling a
     # partial tree.
     # maxmemory is a guard rail, not a cache budget: with noeviction, reaching it makes writes fail.
@@ -33,8 +34,9 @@ services:
         nofile:
           soft: 65536
           hard: 65536
-    image: "${DOCKER_REGISTRY_HOST:-localhost}/openforis/user-assets:${SEPAL_VERSION:-latest}"
+    image: "${USER_ASSETS_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/user-assets:${SEPAL_VERSION:-latest}}"
     container_name: user-assets
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}
     init: true
     environment:
       DEPLOY_ENVIRONMENT: "${DEPLOY_ENVIRONMENT}"

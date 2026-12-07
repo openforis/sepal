@@ -2,44 +2,32 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it} from 'vitest'
 
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, storedOpenRecipes} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {selectFrom} from '~/stateUtils'
+import * as formatter from '~/translate'
 
 // A calculation edited in its panel, its Apply committing what Band Math derives from it (derivations.js) - the output
 // bands following it - over a real store.
 
 // Storage saves as the recipe module does (recipeStorage.test.fixtures.js); nothing here reads it.
-const io = vi.hoisted(() => ({storage: null}))
-vi.mock('~/apiRegistry', async () => {
+const io = {storage: null}
+stubPanelApi(async () => {
     const {NEVER} = await import('rxjs')
-    return {default: {recipe: {save$: request => io.storage.save$(request), load$: () => NEVER}}}
+    return {recipe: {save$: request => io.storage.save$(request), load$: () => NEVER}}
 })
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-// The panel is open for the calculation it was activated with, and closes as it does when applied.
-const activation = vi.hoisted(() => ({imageId: null}))
-vi.mock('~/widget/activation/activatable', async () => {
-    const {useState} = await import('react')
-    return {
-        withActivatable: () => Component => props => {
-            const [active, setActive] = useState(true)
-            return active
-                ? <Component {...props} activatable={{active, imageId: activation.imageId, activate: () => setActive(true), deactivate: () => setActive(false)}}/>
-                : null
-        }
-    }
-})
+stubPanelFunctions(formatter, {msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key})
 
-const {Calculation, updateIncludedBands} = await import('./calculation')
-const {addRecipeType} = await import('~/app/home/body/process/recipeTypeRegistry')
+const {Calculation} = await import('./calculation')
 const {default: bandMath} = await import('../../bandMath')
 const {EventShield} = await import('~/widget/eventShield')
 const {PortalContainer, PortalContext} = await import('~/widget/portal')
 
-addRecipeType(bandMath())
+registerPanelRecipeTypes(() => [bandMath()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -47,7 +35,9 @@ const ID = 'band-math-1'
 
 let root, container, store
 
+let stopObserving
 afterEach(disposeInstalledSessions)
+afterEach(() => stopObserving?.())
 
 afterEach(async () => {
     await act(async () => root?.unmount())
@@ -136,42 +126,77 @@ describe('an EXPRESSION calculation renaming its bands alike', () => {
     })
 })
 
-describe('the bands of an EXPRESSION calculation', () => {
-    const renamed = (names, {regex = '(.*)', bandRename = 'x'} = {}) => updateIncludedBands({
-        section: 'EXPRESSION', bandRenameStrategy: 'REGEX', regex, bandRename,
-        includedBands: names.map(name => ({id: `${name}-id`, name}))
+describe('the bands a FUNCTION calculation uses', () => {
+    const ADD_ALL = 'process.classification.panel.inputImagery.bandSetSpec.addBands.all.label'
+
+    it('are offered per input as those it does not use yet, with a choice to add them all, and none once it uses all', async () => {
+        await editCalculation(usingBands([RED, BLUE]), undefined, undefined, [INPUT, SECOND_INPUT])
+
+        await openBandPicker(0)
+
+        expect(offered()).toEqual([ADD_ALL, NIR.name, SWIR.name])
+        expect(addButtons().map(({disabled}) => disabled)).toEqual([false, true])
     })
 
-    it('are named apart however many are renamed alike', () => {
-        expect(renamed(['a', 'b', 'c', 'd']).map(({name}) => name)).toEqual(['x', 'x_1', 'x_2', 'x_3'])
+    it('are added one at a time in the order of their input, leaving the other inputs\' alone', async () => {
+        await editCalculation(usingBands([RED, BLUE]), undefined, undefined, [INPUT, SECOND_INPUT])
+
+        await openBandPicker(0)
+        await choose(SWIR.name)
+        await apply()
+
+        expect(usedBandNames()).toEqual(['red', 'swir', 'blue'])
     })
 
-    it('are named apart from a suffixed name already among them, later or earlier', () => {
-        expect(renamed(['red', 'nir', 'x_1'], {regex: '^(red|nir)$'}).map(({name}) => name)).toEqual(['x', 'x_2', 'x_1'])
-        expect(renamed(['x_1', 'red', 'nir'], {regex: '^(red|nir)$'}).map(({name}) => name)).toEqual(['x_1', 'x', 'x_2'])
+    it('are added all at once, those already used kept', async () => {
+        await editCalculation(usingBands([NIR, BLUE]), undefined, undefined, [INPUT, SECOND_INPUT])
+
+        await openBandPicker(0)
+        await choose(ADD_ALL)
+        await apply()
+
+        expect(usedBandNames()).toEqual(['red', 'nir', 'swir', 'blue'])
     })
 
-    it('are named apart beside a suffix too large for a number to count exactly', () => {
-        expect(renamed(['x_9007199254740992', 'red', 'nir'], {regex: '^(red|nir)$'}).map(({name}) => name))
-            .toEqual(['x_9007199254740992', 'x', 'x_9007199254740993'])
+    it('are added as a band named all, which is not the choice to add them all', async () => {
+        const all = {id: 'all-id', name: 'all'}
+        await editCalculation(usingBands([RED]), undefined, undefined, [{...INPUT, includedBands: [RED, NIR, all]}])
+
+        await openBandPicker(0)
+        await choose('all')
+        await apply()
+
+        expect(usedBandNames()).toEqual(['red', 'all'])
     })
 
-    it('keep names already apart, and every band its identity', () => {
-        const bands = renamed(['red', 'nir'], {bandRename: '$1_x'})
+    it('are shown as none, under the title of their input, when it has none used, with nothing to remove', async () => {
+        await editCalculation(usingBands([BLUE]), undefined, undefined, [INPUT, SECOND_INPUT])
 
-        expect(bands.map(({id, name}) => [id, name])).toEqual([['red-id', 'red_x'], ['nir-id', 'nir_x']])
+        const titles = [...document.querySelectorAll('*')].filter(element => !element.children.length).map(({textContent}) => textContent)
+        const trash = document.querySelector('svg[data-icon="trash"]').closest('button')
+
+        expect(titles).toContain(INPUT.name)
+        expect(document.body.textContent).toContain('process.panels.inputImagery.form.noBands')
+        expect(trash.disabled).toBe(true)
     })
-})
 
-describe('the band of a new FUNCTION calculation', () => {
-    it('has an identity of its own', () => {
-        const values = {section: 'FUNCTION', imageId: 'calc-2', name: 'c2', includedBands: '', defaultBandName: 'min'}
+    it('are removed one at a time, by their button', async () => {
+        await editCalculation(usingBands([RED, NIR, BLUE]), undefined, undefined, [INPUT, SECOND_INPUT])
 
-        const [first] = updateIncludedBands(values)
-        const [second] = updateIncludedBands(values)
+        await act(async () => bandButton('red').click())
+        await apply()
 
-        expect(first.id).toEqual(expect.any(String))
-        expect(second.id).not.toBe(first.id)
+        expect(usedBandNames()).toEqual(['nir', 'blue'])
+    })
+
+    it('are removed all at once for one input, leaving the other inputs\' alone', async () => {
+        await editCalculation(usingBands([RED, NIR, BLUE]), undefined, undefined, [INPUT, SECOND_INPUT])
+
+        await press(document.querySelector('svg[data-icon="trash"]').closest('button'))
+        await act(async () => bandButton('button.removeAll').click())
+        await apply()
+
+        expect(usedBandNames()).toEqual(['blue'])
     })
 })
 
@@ -183,6 +208,14 @@ const RED = {id: 'red-id', name: 'red'}
 const NIR = {id: 'nir-id', name: 'nir'}
 const SWIR = {id: 'swir-id', name: 'swir'}
 const INPUT = {imageId: 'input-1', name: 'i1', type: 'ASSET', id: 'users/x/image', includedBands: [RED, NIR, SWIR]}
+
+const BLUE = {id: 'blue-id', name: 'blue'}
+const SECOND_INPUT = {imageId: 'input-2', name: 'i2', type: 'ASSET', id: 'users/x/second', includedBands: [BLUE]}
+
+const usingBands = bands => ({
+    ...MAXIMUM,
+    usedBands: bands.map(band => ({...band, imageId: band === BLUE ? SECOND_INPUT.imageId : INPUT.imageId, imageName: band === BLUE ? SECOND_INPUT.name : INPUT.name}))
+})
 
 const MAXIMUM_BAND = {id: 'max-id', imageId: 'calc-1', imageName: 'c1', name: 'max', type: 'continuous', legendEntries: []}
 const MAXIMUM = {
@@ -215,13 +248,13 @@ const SAVED_ALIKE_OUTPUTS = SAVED_ALIKE.includedBands.map(band => ({
     ...band, defaultOutputName: band.name, ...(band.id === SWIR.id && {outputName: 'water'})
 }))
 
-const sessionState = (calculation, outputBands = [{...MAXIMUM_BAND, defaultOutputName: 'max', outputName: 'peak'}], later = []) => ({
+const sessionState = (calculation, outputBands = [{...MAXIMUM_BAND, defaultOutputName: 'max', outputName: 'peak'}], later = [], images = [INPUT]) => ({
     process: {
         loadedRecipes: {
             [ID]: {
                 id: ID, type: 'BAND_MATH', revision: 1,
                 model: {
-                    inputImagery: {images: [INPUT]},
+                    inputImagery: {images},
                     calculations: {calculations: [calculation, ...later]},
                     outputBands: {outputImages: [{...calculation, outputBands}]}
                 },
@@ -236,9 +269,8 @@ const sessionState = (calculation, outputBands = [{...MAXIMUM_BAND, defaultOutpu
 })
 
 // The panel opened on `calculation`, saved before the `later` calculations.
-const editCalculation = async (calculation, outputBands, later) => {
-    activation.imageId = calculation.imageId
-    const initialState = sessionState(calculation, outputBands, later)
+const editCalculation = async (calculation, outputBands, later, images) => {
+    const initialState = sessionState(calculation, outputBands, later, images)
     io.storage = recipeStorage()
     const opening = storedOpenRecipes(initialState, io.storage)
     store = createStore((state = opening.state, action) => action.reduce ? action.reduce(state) : state)
@@ -249,7 +281,7 @@ const editCalculation = async (calculation, outputBands, later) => {
     root = createRoot(container)
     await act(async () => root.render(
         <Provider store={store}>
-            <Recipe id={ID}>
+            <PanelRecipe id={ID}>
                 <EventShield>
                     <PortalContainer/>
                     <PortalContainer id='panels'/>
@@ -257,9 +289,10 @@ const editCalculation = async (calculation, outputBands, later) => {
                         <Calculation/>
                     </PortalContext>
                 </EventShield>
-            </Recipe>
+            </PanelRecipe>
         </Provider>
     ))
+    await openPanel(ID, 'calculation', {imageId: calculation.imageId})
     await settled()
 }
 
@@ -285,7 +318,7 @@ const cancel = async () => {
 const modelWrites = () => {
     const writes = []
     let last = model()
-    store.subscribe(() => model() !== last && writes.push(last = model()))
+    stopObserving = store.subscribe(() => model() !== last && writes.push(last = model()))
     return writes
 }
 
@@ -296,5 +329,34 @@ const calculation = () => model().calculations.calculations[0]
 const outputBands = () => model().outputBands.outputImages[0].outputBands
 
 const outputBand = () => outputBands()[0]
+
+const addButtons = () => [...document.querySelectorAll('svg[data-icon="plus"]')].map(icon => icon.closest('button'))
+
+// The picker of the nth input's bands, opened by its "+".
+const openBandPicker = async index => {
+    await act(async () => addButtons()[index].click())
+    await settled()
+}
+
+const offered = () => [...document.querySelectorAll('[data-hook="option"]')].map(element => element.textContent)
+
+const choose = async label => {
+    await act(async () => [...document.querySelectorAll('[data-hook="option"]')].find(element => element.textContent === label).click())
+    await settled()
+}
+
+const bandButton = name => [...document.querySelectorAll('button')].find(button => button.textContent === name)
+
+// A button pressed as a user presses it.
+const press = async button => {
+    await act(async () => {
+        button.dispatchEvent(new MouseEvent('mouseenter', {bubbles: true}))
+        button.dispatchEvent(new MouseEvent('mousedown', {bubbles: true}))
+        button.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}))
+    })
+    await settled()
+}
+
+const usedBandNames = () => calculation().usedBands.map(({name}) => name)
 
 const settled = () => act(async () => {})

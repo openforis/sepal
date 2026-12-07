@@ -2,136 +2,114 @@ import React, {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {Observable, of, throwError} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore, openStoredRecipe} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {recipeStorage} from '~/app/home/body/process/recipeSession/recipeStorage.test.fixtures'
 import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import {compose} from '~/compose'
 import {selectFrom} from '~/stateUtils'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import {withActivatable} from '~/widget/activation/activatable'
+import {Notifications} from '~/widget/notifications'
+import * as tooltipView from '~/widget/tooltip'
 import {tooltipText} from '~/widget/tooltip.test.fixtures'
+
+import * as graphView from '../ccdc/ccdcGraph'
 
 // Whether CCDC Slice's source suits what reads it, composed as its editor composes it: the evidence lifecycle, the
 // source panel, the toolbar's actions and the chart, over a real store and source runtime. Earth Engine and storage
 // are faked.
 
-const fake = vi.hoisted(() => ({
+const fake = {
     assets: {}, failing: new Set(), heldMetadata: null, cancelledMetadata: [], versions: {}, calls: [],
     segmentBands: [], heldSegments: null, cancelledSegments: [], graphs: [], storage: null, heldLoads: null
-}))
-vi.mock('~/apiRegistry', async () => {
-    const {Observable, of, throwError} = await import('rxjs')
-    // The evidence's read of an asset; the asset picker's names the types it allows, and is never held or failed.
-    const evidenceRead$ = asset => {
-        fake.calls.push(['assetMetadata', asset])
-        if (fake.heldMetadata) {
+}
+// The evidence's read of an asset; the asset picker's names the types it allows, and is never held or failed.
+const evidenceRead$ = asset => {
+    fake.calls.push(['assetMetadata', asset])
+    if (fake.heldMetadata) {
+        return new Observable(subscriber => {
+            let answered = false
+            fake.heldMetadata.push(() => {
+                answered = true
+                fake.failing.has(asset)
+                    ? subscriber.error(new Error('Earth Engine unreachable'))
+                    : subscriber.next(fake.assets[asset])
+                subscriber.complete()
+            })
+            return () => answered || fake.cancelledMetadata.push(asset)
+        })
+    }
+    return fake.failing.has(asset)
+        ? throwError(() => new Error('Earth Engine unreachable'))
+        : of(fake.assets[asset])
+}
+stubPanelApi(() => ({
+    gee: {
+        assetMetadata$: ({asset, allowedTypes}) => allowedTypes ? of(fake.assets[asset]) : evidenceRead$(asset),
+        datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}}),
+        // A pixel's segments as Earth Engine answers for them: the segment bands and, per band asked for, its fit.
+        loadCCDCSegments$: ({bands}) => {
+            fake.segmentBands.push(...bands)
+            const answer = {
+                tStart: [2018], tEnd: [2024], tBreak: [0], numObs: [100], changeProb: [0],
+                ...Object.fromEntries(bands.flatMap(band => [
+                    [`${band}_coefs`, [[0.1, 0, 0, 0, 0, 0, 0, 0]]], [`${band}_rmse`, [0.1]], [`${band}_magnitude`, [0]]
+                ]))
+            }
+            if (!fake.heldSegments) {
+                return of(answer)
+            }
             return new Observable(subscriber => {
                 let answered = false
-                fake.heldMetadata.push(() => {
+                fake.heldSegments.push(() => {
                     answered = true
-                    fake.failing.has(asset)
-                        ? subscriber.error(new Error('Earth Engine unreachable'))
-                        : subscriber.next(fake.assets[asset])
+                    subscriber.next(answer)
                     subscriber.complete()
                 })
-                return () => answered || fake.cancelledMetadata.push(asset)
+                return () => answered || fake.cancelledSegments.push(...bands)
             })
-        }
-        return fake.failing.has(asset)
-            ? throwError(() => new Error('Earth Engine unreachable'))
-            : of(fake.assets[asset])
-    }
-    return {default: {
-        gee: {
-            assetMetadata$: ({asset, allowedTypes}) => allowedTypes ? of(fake.assets[asset]) : evidenceRead$(asset),
-            datasets$: () => of({community: {datasets: [], matchingResults: 0}, gee: {datasets: [], matchingResults: 0}}),
-            // A pixel's segments as Earth Engine answers for them: the segment bands and, per band asked for, its fit.
-            loadCCDCSegments$: ({bands}) => {
-                fake.segmentBands.push(...bands)
-                const answer = {
-                    tStart: [2018], tEnd: [2024], tBreak: [0], numObs: [100], changeProb: [0],
-                    ...Object.fromEntries(bands.flatMap(band => [
-                        [`${band}_coefs`, [[0.1, 0, 0, 0, 0, 0, 0, 0]]], [`${band}_rmse`, [0.1]], [`${band}_magnitude`, [0]]
-                    ]))
-                }
-                if (!fake.heldSegments) {
-                    return of(answer)
-                }
-                return new Observable(subscriber => {
-                    let answered = false
-                    fake.heldSegments.push(() => {
-                        answered = true
-                        subscriber.next(answer)
-                        subscriber.complete()
-                    })
-                    return () => answered || fake.cancelledSegments.push(...bands)
-                })
-            },
-            assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: fake.versions[id] ?? 'v1'}))})
         },
-        // Storage holds the recipes the session does, and saves them as the recipe module does. A read of one it holds
-        // is answered once let go while reads are held.
-        recipe: {
-            load$: id => {
-                fake.calls.push(['load', id])
-                return fake.heldLoads && fake.storage.stored(id)
-                    ? new Observable(subscriber => {
-                        fake.heldLoads.push(() => fake.storage.load$(id).subscribe(subscriber))
-                    })
-                    : fake.storage.load$(id)
-            },
-            save$: request => fake.storage.save$(request),
-            loadAll$: () => of(LISTING)
-        }
-    }}
-})
-vi.mock('~/translate', () => ({msg: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-// The source panel opens with the editor, and closes as it does when cancelled or applied.
-vi.mock('~/widget/activation/activatable', async () => {
-    const {useState} = await import('react')
-    return {
-        withActivatable: () => Component => props => {
-            const [active, setActive] = useState(true)
-            return active
-                ? <Component {...props} activatable={{active, activate: () => setActive(true), deactivate: () => setActive(false)}}/>
-                : null
-        }
-    }
-})
-// A toolbar action's activator opens its panel: what it opens is recorded.
-const opened = vi.hoisted(() => [])
-vi.mock('~/widget/activation/activator', () => ({
-    withActivators: (...ids) => Component => props => {
-        const activatables = Object.fromEntries(ids
-            .filter(id => id && typeof id === 'object' && !Array.isArray(id))
-            .flatMap(Object.entries)
-            .map(([key, idOf]) => [key, {active: false, canActivate: true, toggle: () => opened.push(idOf(props))}]))
-        return <Component {...props} activator={{activatables}}/>
+        assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: fake.versions[id] ?? 'v1'}))})
+    },
+    // Storage holds the recipes the session does, and saves them as the recipe module does. A read of one it holds
+    // is answered once let go while reads are held.
+    recipe: {
+        load$: id => {
+            fake.calls.push(['load', id])
+            return fake.heldLoads && fake.storage.stored(id)
+                ? new Observable(subscriber => {
+                    fake.heldLoads.push(() => fake.storage.load$(id).subscribe(subscriber))
+                })
+                : fake.storage.load$(id)
+        },
+        save$: request => fake.storage.save$(request),
+        loadAll$: () => of(LISTING)
     }
 }))
-const registry = vi.hoisted(() => ({}))
-vi.mock('~/app/home/body/process/recipeTypeRegistry', () => ({getRecipeType: type => registry[type]}))
-vi.mock('../ccdc/ccdcRecipe', () => ({getAllVisualizations: () => []}))
+stubMessages((key, values) => values ? `${key} ${JSON.stringify(values)}` : key)
+stubPanelFunctions(Notifications, {error: () => {}})
 // A tooltip's text is rendered where it is attached, to be read without hovering.
-vi.mock('~/widget/tooltip', () => ({
+stubPanelFunctions(tooltipView, {
     Tooltip: ({msg, disabled, children}) => msg && !disabled && typeof msg !== 'function'
         ? <span data-tooltip={JSON.stringify([msg].flat().map(tooltipText).filter(Boolean))}>{children}</span>
         : children
-}))
+})
 // The graph renderer is the chart's output boundary: what it is given to draw is recorded.
-vi.mock('../ccdc/ccdcGraph', () => ({
+stubPanelFunctions(graphView, {
     CCDCGraph: props => {
         fake.graphs.push(props.chart)
         return null
     }
-}))
+})
 
+const {registerRecipeTypes} = await import('../../recipeTypes')
 const {SourceEvidenceSync} = await import('../sources/sourceEvidenceSync')
 const {sliceObservation} = await import('./sliceObservation')
-const {sliceRequirements} = await import('./sourceRequirement')
-const {describeSegments$, segmentBandLabels} = await import('../ccdc/segmentDescription')
 const {Source} = await import('./panels/source/source')
 const {CHART_OPERATIONS, ChartPixel} = await import('./panels/chartPixel')
 const {ChartPixelButton} = await import('../charts/chartPixelButton')
@@ -145,20 +123,16 @@ const {IMAGE_OUTPUT} = await import('../outputs/recipeOutput')
 const {CHECKING_SOURCE, selectedSourceStatusOfState, UNSUITABLE_SOURCE} = await import('../requirements/selectedSourceStatus')
 const {requestGate} = await import('../requirements/sourceRequirements')
 
-registry.CCDC_SLICE = {sourceRequirements: sliceRequirements, sourceObservation: sliceObservation}
-registry.CCDC = {id: 'CCDC', describeSegments$, segmentBandLabels}
-registry.MASKING = {id: 'MASKING'}
-registry.MOSAIC = {id: 'MOSAIC'}
-
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const SLICE = 'slice-1'
 const SEGMENTS_ASSET = 'users/x/segments'
 const OTHER_ASSET = 'users/x/other-segments'
 
-let root, container, store, runtime
+let root, container, store, runtime, withdrawTypes
 
 beforeEach(() => {
+    withdrawTypes = registerRecipeTypes()
     fake.assets = {[SEGMENTS_ASSET]: segmentsAsset(VALID_BANDS), [OTHER_ASSET]: segmentsAsset(VALID_BANDS)}
     fake.failing = new Set()
     fake.heldMetadata = null
@@ -179,6 +153,7 @@ afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
+    withdrawTypes()
 })
 
 describe('a source CCDC Slice can slice', () => {
@@ -191,8 +166,8 @@ describe('a source CCDC Slice can slice', () => {
 
         expect(sourceStatus()).toBe(null)
         expect(retrieveGate()).toBe(null)
-        expect(await opens('retrieve')).toBe(true)
-        expect(await opens('chart')).toBe(true)
+        expect(retrieveOffered()).toBe(true)
+        expect(await opensChart()).toBe(true)
     })
 
     it('is checked with the editor closed, where only an operation over the slice watches it', async () => {
@@ -210,8 +185,8 @@ describe('a source CCDC Slice cannot slice', () => {
         expect(sourceStatus()).toMatchObject({state: UNSUITABLE_SOURCE})
         expect(sliceRecipe().model.source).toEqual(ref('masking-mosaic'))
         expect(retrieveGate()).toMatchObject({code: 'SOURCE_UNSUITABLE'})
-        expect(await opens('retrieve')).toBe(false)
-        expect(await opens('chart')).toBe(false)
+        expect(retrieveOffered()).toBe(false)
+        expect(await opensChart()).toBe(false)
     })
 
     // NDVI complete; NBR without its magnitude, which a slice reads and the chart of NDVI does not.
@@ -221,8 +196,8 @@ describe('a source CCDC Slice cannot slice', () => {
         await editor({selection: ASSET, actions: true})
 
         expect(sourceStatus()).toMatchObject({state: UNSUITABLE_SOURCE})
-        expect(await opens('retrieve')).toBe(false)
-        expect(await opens('chart')).toBe(true)
+        expect(retrieveOffered()).toBe(false)
+        expect(await opensChart()).toBe(true)
     })
 })
 
@@ -359,13 +334,13 @@ describe('the chart and Retrieve actions', () => {
         await editor({selection: ASSET, actions: true})
 
         expect(sourceStatus()).toMatchObject({state: CHECKING_SOURCE})
-        expect(await opens('chart')).toBe(false)
-        expect(await opens('retrieve')).toBe(false)
+        expect(await opensChart()).toBe(false)
+        expect(retrieveOffered()).toBe(false)
 
         await answerHeldReads()
 
-        expect(await opens('chart')).toBe(true)
-        expect(await opens('retrieve')).toBe(true)
+        expect(await opensChart()).toBe(true)
+        expect(retrieveOffered()).toBe(true)
     })
 })
 
@@ -435,11 +410,11 @@ describe('the segment chart over a recipe it builds as that recipe\'s own image'
         expect(fake.cancelledSegments).toEqual(['ndvi'])
         await answerHeldSegments()
         expect(fake.graphs).toEqual([])
-        expect(await opens('chart')).toBe(false)
+        expect(await opensChart()).toBe(false)
 
         await editRecord('masking-ccdc', {imageMask: ref('mosaic-1')})
 
-        expect(await opens('chart')).toBe(true)
+        expect(await opensChart()).toBe(true)
     })
 
     it('lets go of its request while what the source builds is read, and requests once it can run', async () => {
@@ -648,6 +623,9 @@ function segmentsAsset(bands, properties = {dateFormat: 1}) {
     }
 }
 
+// The Retrieve panel the toolbar's button opens, present for the button to be offered; what it holds is not the subject.
+const RetrievePanel = compose(() => null, withActivatable({id: 'retrieve', policy: () => ({_: 'allow'})}))
+
 const RuntimeProbe = compose(props => {
     runtime = props.sourceRuntime
     return null
@@ -687,7 +665,7 @@ const sessionState = () => ({
         recipes: LISTING,
         recipeListing: {checkedAt: Date.now()},
         saveStates: {},
-        projects: []
+        folders: []
     },
     assets: {user: [SEGMENTS_ASSET, OTHER_ASSET].map(id => ({id, updateTime: 'T1'})), other: []},
     dimensions: {width: 1024, height: 768}
@@ -709,6 +687,9 @@ const editor = async ({selection, savedLayerSource, owner = true, panel = false,
     root = createRoot(container)
     mounted = {owner, panel, actions, chart, watching}
     await render()
+    if (panel) {
+        await openPanel(SLICE, 'source')
+    }
     if (chart) {
         act(() => actionBuilder('CHART_PIXEL').set(['process.loadedRecipes', SLICE, 'ui.chartPixel'], {lat: 0, lng: 0}).dispatch())
     }
@@ -727,7 +708,7 @@ const render = () => act(async () => root.render(
         <SourceRuntimeProvider>
             <RuntimeProbe/>
             {mounted.watching.map(operation => <OperationWatch key={operation} operation={operation}/>)}
-            <Recipe id={SLICE}>
+            <PanelRecipe id={SLICE}>
                 {mounted.owner ? <SourceEvidenceSync observation={sliceObservation}/> : null}
                 {mounted.panel
                     ? (
@@ -746,6 +727,7 @@ const render = () => act(async () => root.render(
                             <PortalContainer/>
                             <PortalContainer id='toolbar'/>
                             <PortalContext id='toolbar'>
+                                <RetrievePanel/>
                                 <Toolbar vertical>
                                     <span data-action='chart'><ChartPixelButton operations={CHART_OPERATIONS} onPixelSelected={() => {}}/></span>
                                     <span data-action='retrieve'><RetrieveButton/></span>
@@ -765,26 +747,29 @@ const render = () => act(async () => root.render(
                         </EventShield>
                     )
                     : null}
-            </Recipe>
+            </PanelRecipe>
         </SourceRuntimeProvider>
     </Provider>
 ))
 
 // Starting a pixel selection is what opening the chart does.
+const selecting = []
 const SELECTING_MAP = {
     addOneShotClickListener: () => {
-        opened.push('chart')
+        selecting.push('chart')
         return {remove: () => {}}
     },
     enterInteractionMode: () => ({remove: () => {}})
 }
 
-// Whether clicking a toolbar action opens it, as the user would.
-const opens = async action => {
-    opened.length = 0
-    await act(async () => container.querySelector(`[data-action="${action}"] button`).click())
-    return opened.includes(action)
+// Whether clicking the chart action starts a pixel selection, as the user would.
+const opensChart = async () => {
+    selecting.length = 0
+    await act(async () => container.querySelector('[data-action="chart"] button').click())
+    return selecting.length > 0
 }
+
+const retrieveOffered = () => !container.querySelector('[data-action="retrieve"] button').disabled
 
 const ASSET_INPUT = 'process.ccdcSlice.panel.source.form.asset.label'
 const RECIPE_INPUT = 'process.ccdcSlice.panel.source.form.recipe.label'

@@ -1,8 +1,9 @@
-import {describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
 
 import {effectiveSettings, processingOfProducer} from '#sepal/recipe/changeAlerts/processing'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 
-vi.mock('~/translate', () => ({msg: key => key}))
+stubMessages(key => key)
 
 const {preserveProcessingCopies} = await import('./processingSettings')
 

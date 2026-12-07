@@ -1,0 +1,240 @@
+# Prepares the storage host while the deployed release keeps running: deploy-run-sepal-storage.yml recreates its
+# containers once every host is prepared.
+- name: Prepare Sepal-Storage instance
+  hosts: all
+  user: ec2-user
+  become: yes
+  gather_facts: true
+  gather_subset:
+    - '!all'
+    - hardware
+
+  vars:
+    # The images this host runs, pinned and pulled
+    host_images: [storage]
+
+  pre_tasks:
+    - ec2_instance_info:
+        region: "{{ lookup('env', 'AWS_REGION') }}"
+        filters:
+          tag:Type: "Sepal"
+          tag:Environment: "{{ lookup('env', 'DEPLOY_ENVIRONMENT') }}"
+          instance-state-name: running
+      delegate_to: localhost
+      register: ec2_sepal
+
+    # The main host collects the logs, Docker's included (daemon.json)
+    - set_fact:
+        syslog_address: "udp://{{ ec2_sepal.instances[0].private_ip_address }}"
+
+    # bash prompt
+    - name: Set bash prompt
+      blockinfile:
+        path: /etc/profile
+        block: |
+          # Bash prompt
+          PS1='{{ lookup('env', 'BASH_PROMPT_STORAGE') }}'
+
+    # set locale
+    - name: Set locale
+      lineinfile:
+        path: /etc/environment
+        line: "{{ item }}"
+      with_items:
+        - "LANG=en_US.utf-8"
+        - "LC_ALL=en_US.utf-8"
+
+    # monit comes from SPAL
+    - name: Install spal-release
+      dnf:
+        name: 'spal-release'
+
+    # One transaction: each yum task reloads the repository metadata
+    - name: Install packages
+      yum:
+        name: [monit, amazon-efs-utils, rsyslog, python3-docker]
+
+    - name: Configure monit/1
+      copy:
+        src: "monit/sepal-storage/monit.d/"
+        dest: "/etc/monit.d/"
+        owner: "root"
+        group: "root"
+        mode: "0644"
+
+    - name: Configure monit/2
+      template:
+        src: "monit/config.template"
+        dest: "/etc/monit.d/config"
+        owner: "root"
+        group: "root"
+        mode: "0600"
+
+    # One rsync keeps the checks' symlinks as links; a directory copy stats and copies each file separately
+    - name: Configure monit/3
+      ansible.posix.synchronize:
+        src: "monit/sepal-storage/check/"
+        dest: "/usr/local/bin/"
+        checksum: yes
+        times: no
+        owner: no
+        group: no
+        rsync_opts: [--chmod=F755]
+
+    - name: Configure monit/4
+      template:
+        src: "monit/pushover-notify.template"
+        dest: "/usr/local/bin/pushover-notify"
+        owner: "root"
+        group: "root"
+        mode: "0700"
+      vars:
+        monit_instance: "SEPAL-storage"
+
+    # Before anything goes in /data or is mounted under it
+    - import_role:
+        name: storage-data-volume
+
+    # rsyslog
+    - name: Copy rsyslog.conf
+      template: src="rsyslog.conf" dest=/etc/rsyslog.conf
+      register: rsyslog_conf
+
+    - name: Start rsyslog
+      service:
+        name: rsyslog
+        state: "{{ 'restarted' if rsyslog_conf.changed else 'started' }}"
+        enabled: yes
+
+    # docker
+    - name: Create filesystem on Docker volume
+      filesystem:
+        fstype: xfs
+        dev: /dev/sdb
+
+    - name: Mount Docker volume
+      mount:
+        path: /var/lib/docker
+        src: /dev/sdb
+        fstype: xfs
+        state: mounted
+
+    - name: Create docker-registry certificate dir
+      file:
+        path: "/etc/docker/certs.d/{{ lookup('env', 'DOCKER_REGISTRY_HOST') }}"
+        state: directory
+
+    - name: Copy docker-registry certificate
+      copy:
+        src: "{{ config_home }}/certificates/docker-registry.crt"
+        dest: "/etc/docker/certs.d/{{ lookup('env', 'DOCKER_REGISTRY_HOST') }}/ca.crt"
+
+    # Docker upgrades with the Amazon Linux release (amazon-linux-release.yml)
+    - name: Install docker
+      yum:
+        name: docker
+
+    - name: Create /etc/docker
+      file:
+        path: "/etc/docker"
+        state: directory
+
+    - name: Copy /etc/docker/daemon.json
+      template: src=docker/storage-daemon.json dest=/etc/docker/daemon.json
+
+    - name: Add ec2-user to docker group
+      user:
+        name: ec2-user
+        groups: docker
+
+    - name: Enable docker
+      systemd:
+        name: docker
+        state: started
+        enabled: yes
+        masked: no
+
+    # - name: Update python3-docker via yum
+    #   yum:
+    #     name: python3-docker
+    #     state: latest
+
+    # EFS
+    - name: Create /data/sepal/home
+      file:
+        path: "/data/sepal/home"
+        state: directory
+
+    - name: Mount EFS user home dirs
+      mount:
+        name: "/data/sepal/home"
+        fstype: "efs"
+        state: "mounted"
+        src: "{{ lookup('env', 'AWS_EFS_ID') }}:/data/sepal/home"
+        opts: "defaults,_netdev"
+        dump: 0
+        passno: 0
+
+    - file:
+        path: "/usr/local/lib/docker/cli-plugins"
+        state: directory
+
+    - uri:
+        url: https://github.com/docker/compose/releases/download/v{{ lookup('env', 'DOCKER_COMPOSE_VERSION') }}/docker-compose-linux-x86_64
+        dest: /usr/local/lib/docker/cli-plugins/docker-compose
+        mode: +x
+        status_code: [200, 304]
+
+    # The env file holds the deployment's credentials: root only
+    - file: path="/etc/sepal/env.d" state=directory mode=0700
+    - name: Copy env file to env-config
+      copy:
+        src: "{{ env_file }}"
+        dest: "/etc/sepal/env.d/env-config"
+        mode: "0600"
+
+    # Containers may take 80% of memory here, not half: storage is the host's only workload, and storage-redis
+    # stays within its own maxmemory
+    - name: Creating env-current file
+      copy:
+        dest: "/etc/sepal/env.d/env-current"
+        content: |
+          SEPAL_VERSION={{ version }}
+          SYSLOG_ADDRESS={{ syslog_address }}
+          CONTAINER_MEMORY_LIMIT={{ (ansible_memtotal_mb * 0.8) | int }}m
+
+    - name: Resolve module image digests
+      command: python3 {{ playbook_dir }}/images.py env {{ version }} {{ host_images | join(' ') }}
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      register: module_images
+
+    - name: Creating env-images file
+      copy:
+        dest: "/etc/sepal/env.d/env-images"
+        content: "{{ module_images.stdout }}\n"
+
+    - name: Assemble a single env file
+      ansible.builtin.assemble:
+        src: /etc/sepal/env.d
+        dest: /etc/sepal/env
+        mode: "0600"
+
+    - name: Copy logger docker compose file
+      copy:
+        src: "{{ lookup('env', 'PROJECT_DIR') }}/modules/docker-compose.logger.yml"
+        dest: "/var/lib/sepal/modules/"
+
+  roles:
+    - { role: btop }
+    - { role: docker-login }
+
+  # Pulled before any host recreates a container, so a failed pull leaves the deployed release running
+  tasks:
+    - name: Pull module images
+      shell: >
+        printf '%s\n' {{ host_images | join(' ') }}
+        | xargs -P 0 -I MODULE docker pull --quiet
+        {{ lookup('env', 'DOCKER_REGISTRY_HOST') }}/openforis/MODULE:{{ version }}
+      changed_when: false

@@ -6,27 +6,31 @@ import {of} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {Recipe} from '~/app/home/body/process/recipeContext'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
+import {stubMessages} from '~/stubMessages.test.fixtures'
 import {EventShield} from '~/widget/eventShield'
 import {Form} from '~/widget/form'
 import {withForm} from '~/widget/form/form'
 import {PortalContainer} from '~/widget/portal'
 
+import * as previewMap from './previewMap'
+
 // The area of interest reads its source itself, so a recipe saved with itself as its own area would be
 // resolved from here whatever the selector offers.
 
-const {aoiBounds$, bands$, load$} = vi.hoisted(() => ({aoiBounds$: vi.fn(), bands$: vi.fn(), load$: vi.fn()}))
-vi.mock('~/apiRegistry', () => ({default: {gee: {aoiBounds$, bands$}, recipe: {load$}}}))
-vi.mock('~/translate', () => ({msg: key => key}))
-vi.mock('./previewMap', () => ({PreviewMap: () => null}))
+const aoiBounds$ = vi.fn()
+const bands$ = vi.fn()
+const load$ = vi.fn()
+stubPanelApi(() => ({gee: {aoiBounds$, bands$}, recipe: {load$}}))
+stubMessages(key => key)
+stubPanelFunctions(previewMap, {PreviewMap: () => null})
 
 const {SourceSection} = await import('./sourceSection')
-const {addRecipeType, isImageSource} = await import('~/app/home/body/process/recipeTypeRegistry')
+const {isImageSource} = await import('~/app/home/body/process/recipeTypeRegistry')
 const {default: ccdc} = await import('../../../ccdc/ccdc')
 const ccdcType = ccdc()
-addRecipeType(ccdcType)
-addRecipeType({id: 'MOSAIC', imageSource: true})
-addRecipeType({id: 'SAMPLING_DESIGN', imageSource: false})
+registerPanelRecipeTypes(() => [ccdcType, {id: 'MOSAIC', imageSource: true}, {id: 'SAMPLING_DESIGN', imageSource: false}])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -38,13 +42,11 @@ beforeEach(() => {
     load$.mockReset().mockImplementation(recipeId => of({id: recipeId, type: 'MOSAIC', model: {}}))
 })
 
-afterEach(disposeInstalledSessions)
-
 afterEach(async () => {
     await act(async () => root?.unmount())
     root = null
     container?.remove()
-    vi.restoreAllMocks()
+    disposeInstalledSessions()
 })
 
 describe('an area of interest taken from a recipe', () => {
@@ -111,7 +113,7 @@ const show = ({recipeId, recipes = []}) => {
                 }
             },
             recipes,
-            projects: [],
+            folders: [],
             tabs: []
         }
     }

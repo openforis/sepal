@@ -3,14 +3,23 @@ import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
 import {Observable, of} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
-import {Recipe} from '~/app/home/body/process/recipeContext'
+import {openPanel, PanelRecipe} from '~/app/home/body/process/recipeSession/activatePanel.test.fixtures'
+import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {disposeInstalledSessions, installStore} from '~/app/home/body/process/recipeSession/recipeSession.test.fixtures'
 import {SourceRuntimeProvider} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+import * as user from '~/user'
 import {EventShield} from '~/widget/eventShield'
 import {PortalContainer, PortalContext} from '~/widget/portal'
+import * as tooltip from '~/widget/tooltip'
+
+import {useRetrieveDelivery} from '../../../retrieve/retrieveDelivery.test.fixtures'
+import * as workspaceDestination from '../../../retrieve/workspaceDestination'
+import timeSeries from '../../timeSeries'
+import {Retrieve} from './retrieve'
 
 // The indicators Time Series Retrieve offers of the Classification its Sources select: as the session holds it, otherwise as
 // the source runtime read it for the image output's readiness - over the recipe's own AOI - while that answer is current.
@@ -20,8 +29,8 @@ import {PortalContainer, PortalContext} from '~/widget/portal'
 // storage, Earth Engine, task submission and the workspace destination's check are the substitutes. The Classification
 // stores training points, so a classified output is held only for what it offers.
 
-const fake = vi.hoisted(() => ({stored: {}, listing: [], loads: [], heldLoads: null, submitted: []}))
-vi.mock('~/apiRegistry', () => ({default: {
+const fake = {stored: {}, listing: [], loads: [], heldLoads: null}
+stubPanelApi(() => ({
     gee: {
         assetVersions$: ({ids}) => of({assets: ids.map(id => ({id, type: 'IMAGE', version: 'v1'}))}),
         bands$: () => of(['red', 'nir'].map(name => ({name, arrayDimensions: 0})))
@@ -39,26 +48,14 @@ vi.mock('~/apiRegistry', () => ({default: {
                 : of(fake.stored[id])
         },
         loadAll$: () => of(fake.listing)
-    },
-    tasks: {
-        submit$: task => {
-            fake.submitted.push(task)
-            return of(task)
-        }
     }
-}}))
-vi.mock('~/translate', () => ({msg: key => (Array.isArray(key) ? key.join('.') : key)}))
-vi.mock('~/user', () => ({isGoogleAccount: () => false}))
-vi.mock('~/eventPublisher', () => ({publishEvent: () => {}}))
-vi.mock('~/widget/notifications', () => ({Notifications: {error: () => {}}}))
-vi.mock('~/widget/tooltip', () => ({Tooltip: ({children}) => children}))
-vi.mock('~/widget/activation/activatable', () => ({
-    withActivatable: () => Component => props => (
-        <Component {...props} activatable={{active: true, activate: () => {}, deactivate: () => {}}}/>
-    )
 }))
+const delivery = useRetrieveDelivery()
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
+stubPanelFunctions(user, {isGoogleAccount: () => false})
+stubPanelFunctions(tooltip, {Tooltip: ({children}) => children})
 // The workspace destination checks the user's files: it names a folder and reports that its check has settled.
-vi.mock('~/app/home/body/process/recipe/retrieve/workspaceDestination', () => ({
+stubPanelFunctions(workspaceDestination, {
     WorkspaceDestination: ({workspacePathInput, onValidityCheckChange}) => {
         useEffect(() => {
             workspacePathInput.set('downloads/series')
@@ -66,13 +63,8 @@ vi.mock('~/app/home/body/process/recipe/retrieve/workspaceDestination', () => ({
         }, [])
         return null
     }
-}))
-
-const {addRecipeType} = await import('../../../../recipeTypeRegistry')
-const {default: timeSeries} = await import('../../timeSeries')
-const {Retrieve} = await import('./retrieve')
-
-addRecipeType(timeSeries())
+})
+registerPanelRecipeTypes(() => [timeSeries()])
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -83,7 +75,6 @@ beforeEach(() => {
     fake.listing = listingAt(1)
     fake.loads = []
     fake.heldLoads = null
-    fake.submitted = []
 })
 
 afterEach(disposeInstalledSessions)
@@ -101,14 +92,14 @@ describe('Time Series Retrieve over a Classification storage holds as an SVM, pr
         expect(offers(REGRESSION)).toBe(false)
         expect(offers(PROBABILITY)).toBe(true)
         await apply()
-        expect(fake.submitted).toEqual([])
+        expect(delivery.tasks).toEqual([])
 
         await click(NATIVE)
         await apply()
         expect(indicators()).toEqual([[NATIVE]])
     })
 
-    it('holds the regression selected while the Classification is read, submitting nothing and saying nothing wrong', async () => {
+    it('holds the regression selected while the Classification is read, submitting nothing however the form is submitted, and saying nothing wrong', async () => {
         fake.heldLoads = []
         await open({selected: 'regression'})
 
@@ -116,22 +107,15 @@ describe('Time Series Retrieve over a Classification storage holds as an SVM, pr
         expect(applyEnabled()).toBe(false)
         expect(shown()).not.toContain('process.retrieve.form.bands.atLeastOne')
         await apply()
-        expect(fake.submitted).toEqual([])
-    })
-
-    it('submits nothing for the regression selected while the Classification is read, however the form is submitted', async () => {
-        fake.heldLoads = []
-        await open({selected: 'regression'})
-
         await submitForm()
-
-        expect(fake.submitted).toEqual([])
+        expect(delivery.tasks).toEqual([])
     })
 
     // The C_SVC storage holds provides class probabilities.
-    it('keeps an output the stored Classification provides selected while it is read, and submits it once it is', async () => {
+    it('keeps an output the stored Classification provides selected and named while it is read, and submits it once it is', async () => {
         fake.heldLoads = []
         await open({selected: 'probability_1'})
+        expect(offers(PROBABILITY_LABEL)).toBe(true)
         expect(applyEnabled()).toBe(false)
 
         await answerHeldLoads()
@@ -146,7 +130,7 @@ describe('Time Series Retrieve over a Classification storage holds as an SVM, pr
 
         expect(applyEnabled()).toBe(false)
         await submitForm()
-        expect(fake.submitted).toEqual([])
+        expect(delivery.tasks).toEqual([])
 
         await answerHeldLoads()
         await apply()
@@ -183,7 +167,7 @@ describe('Time Series Retrieve over a Classification storage holds as an SVM, pr
 
         await apply()
         await submitForm()
-        expect(fake.submitted).toEqual([])
+        expect(delivery.tasks).toEqual([])
 
         await saved(CLASSIFICATION)
         await apply()
@@ -194,7 +178,7 @@ describe('Time Series Retrieve over a Classification storage holds as an SVM, pr
     it('holds a band of the images while a Classification it depends on is being saved, submitting it once storage agrees', async () => {
         await open({selected: NATIVE, saving: classificationOf(RANDOM_FOREST, 2)})
         await apply()
-        expect(fake.submitted).toEqual([])
+        expect(delivery.tasks).toEqual([])
 
         await saved(CLASSIFICATION)
         await apply()
@@ -222,6 +206,7 @@ const RANDOM_FOREST = {type: 'RANDOM_FOREST'}
 const LEGEND = {entries: [{value: 1, label: 'Forest'}, {value: 2, label: 'Other'}]}
 const NATIVE = 'ndvi'
 const REGRESSION = 'process.classification.bands.regression'
+const PROBABILITY_LABEL = 'process.classification.bands.classValueProbability'
 const PROBABILITY = 'process.classification.bands.probability'
 
 const classificationOf = (classifier, revision = 1) => ({
@@ -286,7 +271,7 @@ const submitForm = async () => {
     await settled()
 }
 
-const indicators = () => fake.submitted.map(({params}) => [].concat(params.image.indicators))
+const indicators = () => delivery.tasks.map(({params}) => [].concat(params.image.indicators))
 
 const settled = async () => {
     for (let i = 0; i < 8; i++) {
@@ -336,7 +321,7 @@ const open = async ({selected, saving}) => {
             saveStates: saving ? {[saving.id]: {status: 'SAVING', revision: saving.revision}} : {},
             recipes: fake.listing,
             recipeListing: {checkedAt: Date.now()},
-            projects: []
+            folders: []
         }
     }
     store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)
@@ -351,13 +336,14 @@ const open = async ({selected, saving}) => {
             <PortalContext id='test-portal'>
                 <EventShield>
                     <SourceRuntimeProvider>
-                        <Recipe id={ID}>
+                        <PanelRecipe id={ID}>
                             <Retrieve/>
-                        </Recipe>
+                        </PanelRecipe>
                     </SourceRuntimeProvider>
                 </EventShield>
             </PortalContext>
         </Provider>
     ))
+    await openPanel(ID, 'retrieve')
     await settled()
 }

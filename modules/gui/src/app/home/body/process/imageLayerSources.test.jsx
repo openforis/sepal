@@ -1,24 +1,75 @@
-import {beforeAll, describe, expect, it, vi} from 'vitest'
+import {describe, expect, it} from 'vitest'
 
-import {getImageLayerSource} from './imageLayerSourceRegistry'
-import {registerImageLayerSources} from './imageLayerSources'
+import {AssetImageLayer} from '~/app/home/map/imageLayerSource/assetImageLayer'
+import {GoogleSatelliteImageLayer} from '~/app/home/map/imageLayerSource/googleSatelliteImageLayer'
+import {PlanetImageLayer} from '~/app/home/map/imageLayerSource/planetImageLayer'
+import {stubMessages} from '~/stubMessages.test.fixtures'
+
+import {createImageLayerSourceResolver} from './imageLayerSources'
+import {RecipeImageLayer} from './recipe/map/recipeImageLayer'
+import {RecipeImageLayerSource} from './recipe/map/recipeImageLayerSource'
 
 // The presentation sources carry translated descriptions, and `msg` needs an intl instance no test mounts.
-vi.mock('~/translate', () => ({
-    msg: key => (Array.isArray(key) ? key.join('.') : key)
-}))
+stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
+
+const recipeRendererFor = () => undefined
+const resolveSource = createImageLayerSourceResolver(recipeRendererFor)
 
 const ASSET = 'projects/p/assets/folder/my_asset'
 
 const assetSource = sourceConfig =>
-    getImageLayerSource({source: {id: 's1', type: 'Asset', sourceConfig}})
+    resolveSource({source: {id: 's1', type: 'Asset', sourceConfig}})
+
+describe('image layer source descriptors', () => {
+    it('supplies the Recipe controls and drawing with their source and map', () => {
+        const recipe = {id: 'host'}
+        const source = {id: 'source', type: 'Recipe', sourceConfig: {recipeId: 'drawn', description: 'Drawn recipe'}}
+        const map = {}
+        const layerConfig = {visParams: null}
+        const {description, sourceComponent, layerComponent} = resolveSource({recipe, source, map, layerConfig})
+
+        expect(description).toBe('Drawn recipe')
+        expect(sourceComponent.type).toBe(RecipeImageLayerSource)
+        expect(sourceComponent.props).toEqual({source, map})
+        expect(layerComponent.type).toBe(RecipeImageLayer)
+        expect(layerComponent.props).toMatchObject({currentRecipe: recipe, source, map, layerConfig, recipeRendererFor})
+    })
+
+    it('supplies the Planet description and its layer options', () => {
+        const source = {type: 'Planet', sourceConfig: {description: 'Planet basemap', planetApiKey: 'test-key'}}
+        const map = {}
+        const layerConfig = {}
+        const {description, layerComponent} = resolveSource({source, map, layerConfig})
+
+        expect(description).toBe('Planet basemap')
+        expect(layerComponent.type).toBe(PlanetImageLayer)
+        expect(layerComponent.props).toEqual({description, planetApiKey: 'test-key', map, layerConfig})
+    })
+
+    it('supplies the satellite description and layer', () => {
+        const map = {}
+        const {description, layerComponent} = resolveSource({source: {type: 'GoogleSatellite'}, map})
+
+        expect(description).toBe('Google high-res satellite imagery')
+        expect(layerComponent.type).toBe(GoogleSatelliteImageLayer)
+        expect(layerComponent.props).toEqual({map})
+    })
+
+    it('returns an empty descriptor when the source or the Recipe host is missing', () => {
+        expect(resolveSource({})).toEqual({})
+        expect(resolveSource({source: {type: 'Recipe'}})).toEqual({})
+    })
+
+    it('rejects unsupported source types', () => {
+        expect(() => resolveSource({source: {type: 'toString'}})).toThrow('Unsupported image layer source type: toString')
+    })
+})
 
 describe('Asset image layer source display label', () => {
-    beforeAll(() => registerImageLayerSources())
-
     it('shows only the basename for a legacy source saved without a label, keeping the full asset id internally', () => {
         const {description, layerComponent} = assetSource({asset: ASSET, metadata: {}})
         expect(description).toBe('my_asset')
+        expect(layerComponent.type).toBe(AssetImageLayer)
         // The renderer/API still receives the full EE asset id.
         expect(layerComponent.props.source.sourceConfig.asset).toBe(ASSET)
     })
@@ -30,14 +81,10 @@ describe('Asset image layer source display label', () => {
     })
 })
 
-// A characterization guard for the current presentation projection, taken through the public registry seam rather
-// than the private helper behind it. Palette, Legend and Values are derived from the stored visualization's type.
-// Whether that visualization currently has an image to describe is handled separately by FeatureLayers.
+// Palette, Legend and Values are derived from the stored visualization's type.
 describe.each(['Recipe', 'Asset'])('%s presentation feature layer sources', type => {
-    beforeAll(() => registerImageLayerSources())
-
     const presentationTypes = visParams => {
-        const {getFeatureLayerSources} = getImageLayerSource({
+        const {getFeatureLayerSources} = resolveSource({
             recipe: {id: 'recipe-1', type: 'SYNTHETIC'},
             source: {id: 's1', type, sourceConfig: {recipeId: 'recipe-1', asset: ASSET, metadata: {}}},
             layerConfig: {visParams}

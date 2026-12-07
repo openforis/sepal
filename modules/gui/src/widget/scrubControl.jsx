@@ -55,7 +55,7 @@ class _ScrubControl extends React.Component {
         )
         // Shared SEPAL tooltip UI (hover) rather than a native title. The ref/native pointer listeners stay on
         // the inner button, so drag/pointer-capture is unaffected.
-        return label != null ? <Tooltip msg={label} placement={tooltipPlacement}>{button}</Tooltip> : button
+        return label != null ? <Tooltip msg={label} placement={tooltipPlacement} clickTrigger={false}>{button}</Tooltip> : button
     }
 
     currentValue() {
