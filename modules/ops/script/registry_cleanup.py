@@ -102,12 +102,18 @@ def plan_cleanup(registry, refs, repositories_for_commit):
             if (repo, digest) in keep and BUILD.fullmatch(tag) and tag not in protected)), reasons)
 
 
-def protected_builds(refs):
-    selected, deployed, jobs = {}, {'prod': [], 'test': []}, {}
+def build_records(refs):
+    jobs = {}
     for name, commit in refs.items():
         if name.startswith('build-') and (match := BUILD.fullmatch(name[6:])):
             jobs.setdefault(match[2] or '', []).append((int(match[1]), name[6:], commit))
-        elif name.startswith(('deployed/prod/', 'deployed/test/')):
+    return jobs
+
+
+def deployment_records(refs, environment):
+    records = []
+    for name, commit in refs.items():
+        if name.startswith(f'deployed/{environment}/'):
             parts = name.split('/')
             try:
                 if len(parts) != 4 or not BUILD.fullmatch(parts[3]):
@@ -115,7 +121,13 @@ def protected_builds(refs):
                 timestamp = datetime.strptime(parts[2], '%Y%m%dT%H%M%SZ')
             except ValueError:
                 raise CleanupError(f'Malformed deployment record: {name}') from None
-            deployed[parts[1]].append((timestamp, parts[3], commit))
+            records.append((timestamp, parts[3], commit))
+    return records
+
+
+def protected_builds(refs):
+    selected, jobs = {}, build_records(refs)
+    deployed = {env: deployment_records(refs, env) for env in ('prod', 'test')}
 
     def add(build, commit):
         if build in selected and selected[build] != commit:
