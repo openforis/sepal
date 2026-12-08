@@ -40,7 +40,9 @@ test or production deployment and releases its marker in one atomic Git push. Pu
 that step. If publishing fails, retry the printed `bin/publish` command. After an ambiguous Git reply,
 the guard checks the exact deployment record and marker. Older pinned scripts still report deployment
 and publishing together. The outer launcher bounds their protected invocation to one day using GNU
-`timeout`. Failed or interrupted attempts leave their marker until expiry. Successful provisioning
+`timeout`. Failed or interrupted attempts leave their marker until expiry, or until a recorded deployment to the same
+environment releases every marker started before it. That release is best effort: if it fails, the deployment
+still succeeds and the markers remain. Successful provisioning
 and worker AMI builds release theirs without recording a deployment. Use `bin/deploy` for these operations.
 
 ## Unchanged module images

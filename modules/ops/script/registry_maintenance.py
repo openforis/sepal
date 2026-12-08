@@ -157,6 +157,7 @@ def protect_run(git, environment, build, record, command, *, wait=False, legacy=
                     and name.split('/')[2] >= earliest and name.endswith('/' + build) and sha == commit
                     for name, sha in git.read().items()):
                 git.remove(marker, commit)
+                release_superseded(git, environment, started)
                 return 0
         name = prefix + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '/' + build
         print(f'Deployment succeeded. Recording {name} and releasing {marker}', flush=True)
@@ -164,9 +165,27 @@ def protect_run(git, environment, build, record, command, *, wait=False, legacy=
             git.record_deployment(name, marker, commit)
         except CleanupError as error:
             raise CleanupError(f'Deployment succeeded. Recording is unconfirmed; check {name} and {marker}. {error}') from error
+        release_superseded(git, environment, started)
     else:
         git.remove(marker, commit)
     return 0
+
+
+def release_superseded(git, environment, started):
+    """The environment now runs the recorded build, so markers of attempts started before it protect nothing."""
+    prefix = f'deploying/{environment}/'
+    try:
+        earlier = {}
+        for name, sha in git.read().items():
+            if name.startswith(prefix):
+                age = marker_age(name, started)
+                if age is not None and age > timedelta(0):
+                    earlier[name] = sha
+        if earlier:
+            git.expire(earlier)
+            print(f'Released earlier {environment} deployment markers: ' + ', '.join(sorted(earlier)), flush=True)
+    except CleanupError as error:
+        print(f'Earlier {environment} deployment markers remain until expiry: {error}', file=sys.stderr)
 
 
 def child(command, env=None, lock_fd=None):
