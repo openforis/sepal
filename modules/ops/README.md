@@ -1,4 +1,4 @@
-# Ops builds and registry cleanup
+# Ops builds, registry cleanup and security reports
 
 `Sepal-cleanup` runs on Saturdays around 01:00 UTC and can be started manually. It runs the Python
 scripts baked into the Jenkins image, even when its `master` checkout predates them. `DRY_RUN` defaults
@@ -169,3 +169,32 @@ To activate it, once registry cleanup is accepted and the tests are fast and rel
 
 Checks: `python3 -m unittest discover -s modules/ops/test -p '*_test.py'` and, with a private disposable Docker
 daemon, `bash ci/test/test-images.test.sh <jenkins-image>`.
+
+## Nightly security report
+
+`Sepal-security` is seeded enabled and runs nightly around 20:00 UTC. It reads private origin and registry
+manifests. Its Jenkins workspace, its own area of the Jenkins volume, and its archived artifacts are the only
+persistent writes. It uses no build or deployment launcher.
+
+- Production and test each use the two most recent distinct builds from their `deployed/` records. The scan
+  reads each build's image list and application lockfiles from the recorded commit. The previous deployments
+  provide some coverage for older tasks still running.
+- Candidates are the newest ordinary production and test builds in their respective successful `build-*` tag
+  series. Candidate clearance in the summary applies to the complete image set. `master` and `dev` supply
+  additional lockfile coverage. Each commit's published image list determines which application and library
+  locks are in scope. Identical lockfile and manifest pairs share one audit per run.
+- The job's `--redis` setting tracks the upstream Compose image series (`redis:6`). Release records carry no
+  Redis digest, so this scan describes upstream Redis rather than an image verified on a deployed host.
+- The job forces a Trivy vulnerability database refresh and requires `UpdatedAt` within the past 48 hours,
+  allowing five minutes of clock skew. It holds the database constant during the run, keeps Trivy package
+  analysis under `$JENKINS_HOME/sepal-security/trivy`, and requests a fresh npm audit on each audited lockfile.
+- Release discovery and scanning share a 45-minute budget. The job still writes artifacts if it runs out of
+  time, retaining completed scan results and marking unfinished targets incomplete.
+
+Open `build-logs/security/summary.txt` in the build artifacts for grouped findings and candidate clearance.
+`report.json` maps targets to commits, image digests, lockfiles, timings and raw output in `scans/`. Each target
+establishes its own baseline on its first complete run. Later complete results replace that target's baseline
+in `$JENKINS_HOME/sepal-security/last-complete.json`. Vulnerabilities alone leave the job successful. Incomplete
+coverage fails it and remains visible in artifacts, while retaining the last complete baseline for each
+affected target. The console's new-critical alert covers current production. Previous deployments remain
+in the detailed report. Dependabot continues in parallel.

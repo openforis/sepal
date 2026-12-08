@@ -34,6 +34,18 @@ class BuildJobTest(unittest.TestCase):
                 remove(config, path)
         self.assertEqual(ET.tostring(weekly, encoding='unicode'), ET.tostring(test, encoding='unicode'))
 
+    def test_security_is_a_standalone_nightly_job_with_artifacts_on_failure(self):
+        security = job('Sepal-security')
+        self.assertEqual(security.findtext('triggers/hudson.triggers.TimerTrigger/spec'), 'TZ=UTC\nH 20 * * *')
+        self.assertEqual(security.findtext('concurrentBuild'), 'false')
+        self.assertEqual(security.find('scm').get('class'), 'hudson.scm.NullSCM')
+        self.assertIn('security_scan.py --origin git@github.com:openforis-sepal/sepal-private.git --redis redis:6',
+            security.findtext('builders/hudson.tasks.Shell/command'))
+        publishers = list(security.find('publishers'))
+        self.assertEqual([publisher.tag for publisher in publishers], ['hudson.tasks.ArtifactArchiver'])
+        self.assertEqual(publishers[0].findtext('artifacts'), 'build-logs/security/**')
+        self.assertEqual(publishers[0].findtext('onlyIfSuccessful'), 'false')
+
 
 def job(name):
     return ET.parse(JOBS / name / 'config.xml').getroot()

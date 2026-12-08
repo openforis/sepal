@@ -11,6 +11,7 @@ RUN mkdir /var/log/sepal-build && chown jenkins: /var/log/sepal-build
 RUN apk update && apk add --no-cache \
     coreutils \
     docker-cli \
+    npm \
     procps \
     python3 \
     rsync \
@@ -25,6 +26,13 @@ RUN chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
 RUN mkdir -p /usr/libexec/docker/cli-plugins
 RUN curl -SL https://github.com/docker/buildx/releases/download/${DOCKER_BUILDX_VERSION}/buildx-${DOCKER_BUILDX_VERSION}.linux-amd64 -o /usr/libexec/docker/cli-plugins/docker-buildx
 RUN chmod +x /usr/libexec/docker/cli-plugins/docker-buildx
+
+# Install the nightly scanner without downloading executable code during jobs.
+RUN curl --fail --silent --show-error --location \
+    https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz -o /tmp/trivy.tar.gz \
+    && echo 'c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  /tmp/trivy.tar.gz' | sha256sum -c - \
+    && tar -xzf /tmp/trivy.tar.gz -C /usr/local/bin trivy \
+    && rm /tmp/trivy.tar.gz
 
 USER jenkins
 
@@ -48,5 +56,6 @@ ADD /script/sepal-build.sh /usr/local/bin/sepal-build
 RUN chmod +x /usr/local/bin/sepal-build
 ADD /script/registry_cleanup.py /script/registry_maintenance.py /usr/local/bin/
 RUN chmod +x /usr/local/bin/registry_maintenance.py && ln -s /usr/local/bin/registry_maintenance.py /usr/local/bin/sepal-registry
+ADD /script/security_scan.py /script/security_scanners.py /script/security_report.py /script/security_audit_findings.cjs /usr/local/bin/
 ENTRYPOINT ["/bin/sh", "-c"]
 CMD ["/usr/local/sbin/start-jenkins"]

@@ -25,11 +25,12 @@ R_CACHE_RESET_LABEL = 'org.openforis.sepal.r-cache-reset'
 
 
 class GitTags:
-    def __init__(self, repo):
+    def __init__(self, repo, timeout=None):
         self.repo = str(repo)
+        self.timeout = timeout
 
     def git(self, *args):
-        result = subprocess.run(['git', '-C', self.repo, *args], capture_output=True, text=True)
+        result = subprocess.run(['git', '-C', self.repo, *args], capture_output=True, text=True, timeout=self.timeout)
         if result.returncode:
             raise CleanupError(f'Git {args[0]} failed: {result.stderr.strip()}')
         return result.stdout.strip()
