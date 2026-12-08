@@ -55,6 +55,48 @@ describe('switching a collection source', () => {
         const {selection} = switchCollectionSource({current: optical, target: 'PLANET', defaults: {...defaults, PLANET: 'nbr'}, period})
         expect(selection).toEqual({type: 'PLANET', dataSets: ['NICFI'], bands: []})
     })
+
+    it.each([
+        ['CCDC', defaults, ['ndfi'], ['ndvi']],
+        ['Phenology', {OPTICAL: 'evi', RADAR: {SENTINEL_1: 'VV'}, PLANET: 'evi'}, ['evi'], ['evi']]
+    ])('round-trips the %s defaults through Optical, Radar and Planet', (_name, defaults, opticalBands, planetBands) => {
+        let current = {...optical, bands: opticalBands}
+        let draft
+        for (const [target, bands] of [
+            ['RADAR', ['VV']], ['PLANET', planetBands], ['RADAR', ['VV']], ['OPTICAL', opticalBands], ['PLANET', planetBands], ['RADAR', ['VV']]
+        ]) {
+            const switched = switchCollectionSource({current, target, draft, defaults, period})
+            expect(switched.selection).toMatchObject({type: target, bands})
+            current = switched.selection
+            draft = switched.draft
+        }
+    })
+
+    it('restores a custom optical band and the saved Planet asset with its explicitly chosen band', () => {
+        const customOptical = {...optical, bands: ['ndvi']}
+        const planet = switchCollectionSource({current: customOptical, target: 'PLANET', defaults, period})
+        const selectedPlanet = {...planet.selection, dataSets: ['DAILY'], bands: ['evi'], asset: 'users/example/scenes'}
+        const backToOptical = switchCollectionSource({current: selectedPlanet, target: 'OPTICAL', draft: planet.draft, defaults, period})
+        expect(backToOptical.selection).toEqual(customOptical)
+        expect(switchCollectionSource({current: backToOptical.selection, target: 'PLANET', draft: backToOptical.draft, defaults, period}).selection)
+            .toEqual(selectedPlanet)
+    })
+
+    it.each([
+        [period, 'SENTINEL_1', 'VV'],
+        [periodOfDates('2014-08-15', '2014-09-15'), 'ALOS_2', 'HH']
+    ])('selects the eligible radar default when Optical has no dataset (period %j)', (period, sensor, band) => {
+        const {selection} = switchCollectionSource({current: {...optical, dataSets: []}, target: 'RADAR', defaults, period})
+        expect(selection).toEqual({type: 'RADAR', dataSets: [sensor], bands: [band]})
+    })
+
+    it('chooses a Planet default on the first visit after an unavailable Radar source', () => {
+        const period = periodOfDates('1990-01-01', '1991-01-01')
+        const radar = switchCollectionSource({current: optical, target: 'RADAR', defaults, period})
+        expect(radar.selection).toEqual({type: 'RADAR', dataSets: [], bands: []})
+        const planet = switchCollectionSource({current: radar.selection, target: 'PLANET', draft: radar.draft, defaults, period})
+        expect(planet.selection).toEqual({type: 'PLANET', dataSets: ['NICFI'], bands: ['ndvi']})
+    })
 })
 
 // What a Sentinel-1 collection offers a temporal consumer - CCDC's base bands, the time-series and change-alerts

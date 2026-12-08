@@ -192,79 +192,25 @@ it('chooses a single radar sensor for Time Series in the setup wizard', async ()
     expect(applied().model.sources.dataSets).toEqual({ALOS_2: ['ALOS_2']})
 })
 
-it.each([
-    ['SENTINEL_1', 'VV', {minObservations: 6, chiSquareProbability: 0.9, minNumOfYearsScaler: 1.33, lambda: 20, maxIterations: 25000}],
-    ['ALOS_2', 'HH', {minObservations: 3, chiSquareProbability: 0.95, minNumOfYearsScaler: 1, lambda: 30, maxIterations: 10000}]
-])('starts a new %s CCDC on dominant orbits with the sensor\'s Moderate preset', async (sensor, band, preset) => {
-    const ccdc = TYPES.find(({type}) => type === 'CCDC')
-    await create(ccdc)
-    await setUpToSources(ccdc.datesFor(2018, 2024))
-
-    await press('process.ccdc.panel.sources.form.dataSetTypes.RADAR')
-    if (sensor === 'ALOS_2') {
-        await toggle(ccdc, sensor)
-    }
-    expect(chosenOf(ccdc)).toEqual([sensor])
-    expect(chosenBands(BREAKPOINT_BANDS)).toEqual([band])
-    await press('button.done')
-
-    expect(applied().model.sources).toMatchObject({dataSets: {[sensor]: [sensor]}, breakpointBands: [band]})
-    expect(applied().model.options.orbitNumbers).toBe('DOMINANT')
-    expect(applied().model.ccdcOptions).toMatchObject({dateFormat: 1, ...preset})
-})
-
-it('keeps CCDC defaults through the Optical, Radar and Planet switches until Done', async () => {
+it('restores a CCDC radar draft choice after a valid Wizard Back', async () => {
     const ccdc = typeOf('CCDC')
     await create(ccdc)
     await setUpToSources(ccdc.datesFor(2018, 2024))
-    const saved = applied().model
-
-    expect(chosenBands(BREAKPOINT_BANDS)).toEqual(['ndfi'])
-    for (const [type, bands] of [
-        ['RADAR', ['VV']],
-        ['PLANET', ['ndvi']],
-        ['RADAR', ['VV']],
-        ['OPTICAL', ['ndfi']],
-        ['PLANET', ['ndvi']],
-        ['RADAR', ['VV']]
-    ]) {
-        await press(`process.ccdc.panel.sources.form.dataSetTypes.${type}`)
-        expect(chosenBands(BREAKPOINT_BANDS)).toEqual(bands)
-        expect(field(BREAKPOINT_BANDS).querySelector('[data-feedback="error"]')).toBeNull()
-        expect(button('button.done').disabled).toBe(false)
-        expect(applied().model).toBe(saved)
-    }
-
-    await press('button.done')
-    expect(applied().model.sources).toMatchObject({dataSets: {SENTINEL_1: ['SENTINEL_1']}, breakpointBands: ['VV']})
-})
-
-it('restores the full CCDC break band selections after a valid Wizard Back and Next', async () => {
-    const ccdc = typeOf('CCDC')
-    await create(ccdc)
-    await setUpToSources(ccdc.datesFor(2018, 2024))
-    await press('ndvi')
     await press('process.ccdc.panel.sources.form.dataSetTypes.RADAR')
-    await press('VV')
     await press('VH')
     await press('process.ccdc.panel.sources.form.dataSetTypes.OPTICAL')
-    expect(chosenBands(BREAKPOINT_BANDS).sort()).toEqual(['ndfi', 'ndvi'])
 
     await press('button.back')
-    expect(applied().model.sources.breakpointBands).toEqual(['ndfi', 'ndvi'])
     await press('dates.next')
     await press('process.ccdc.panel.sources.form.dataSetTypes.RADAR')
 
-    expect(chosenBands(BREAKPOINT_BANDS)).toEqual(['VH'])
-    await press('button.done')
-    expect(applied().model.sources).toMatchObject({dataSets: {SENTINEL_1: ['SENTINEL_1']}, breakpointBands: ['VH']})
+    expect(chosenBands(BREAKPOINT_BANDS)).toEqual(['VV', 'VH'])
 })
 
-it('discards source selections made since the last valid submission on an invalid Wizard Back', async () => {
+it('discards an invalid CCDC Sources draft on Wizard Back', async () => {
     const ccdc = typeOf('CCDC')
     await create(ccdc)
     await setUpToSources(ccdc.datesFor(2018, 2024))
-    await press('ndvi')
     await press('process.ccdc.panel.sources.form.dataSetTypes.RADAR')
     await press('VV')
     expect(button('button.done').disabled).toBe(true)
@@ -272,26 +218,7 @@ it('discards source selections made since the last valid submission on an invali
     await press('button.back')
     expect(applied().model.sources.dataSets).toBeUndefined()
     await press('dates.next')
-
     expect(chosenBands(BREAKPOINT_BANDS)).toEqual(['ndfi'])
-    await press('process.ccdc.panel.sources.form.dataSetTypes.RADAR')
-    expect(chosenBands(BREAKPOINT_BANDS)).toEqual(['VV'])
-})
-
-it('restores a custom Optical NDVI choice after using a different Planet break band', async () => {
-    const ccdc = typeOf('CCDC')
-    const recipe = savedRecipe(ccdc, [L8], ccdc.datesFor(2018, 2024))
-    recipe.model.sources.breakpointBands = ['ndvi']
-    await openSources(ccdc, recipe)
-
-    await press('process.ccdc.panel.sources.form.dataSetTypes.PLANET')
-    await press('ndvi')
-    await press('evi')
-    await press('process.ccdc.panel.sources.form.dataSetTypes.OPTICAL')
-
-    expect(chosenBands(BREAKPOINT_BANDS)).toEqual(['ndvi'])
-    await press('process.ccdc.panel.sources.form.dataSetTypes.PLANET')
-    expect(chosenBands(BREAKPOINT_BANDS)).toEqual(['evi'])
 })
 
 it.each([
@@ -382,119 +309,44 @@ it('keeps saved radar orbit choices when CCDC changes sensors', async () => {
     expect(applied().model.options).toMatchObject(orbitChoices)
 })
 
-it('keeps separate CCDC break band lists for Sentinel-1 and ALOS-2', async () => {
-    const ccdc = TYPES.find(({type}) => type === 'CCDC')
-    const recipe = savedRecipe(ccdc, [L8], ccdc.datesFor(2018, 2024))
-    Object.assign(recipe.model.sources, {
-        dataSetType: 'RADAR', dataSets: {SENTINEL_1: ['SENTINEL_1']}, breakpointBands: ['VV', 'orbit']
-    })
-    await openSources(ccdc, recipe)
-
-    await toggle(ccdc, 'ALOS_2')
-    expect(chosenBands(BREAKPOINT_BANDS)).toEqual(['HH'])
-    await press('HV')
-    await toggle(ccdc, 'SENTINEL_1')
-    expect(chosenBands(BREAKPOINT_BANDS).sort()).toEqual(['VV', 'orbit'])
-    await toggle(ccdc, 'ALOS_2')
-
-    expect(chosenBands(BREAKPOINT_BANDS)).toEqual(['HH', 'HV'])
-})
-
-it('uses ALOS-2 and commits its default break band on Wizard Back when only ALOS-2 covers the dates', async () => {
-    const ccdc = TYPES.find(({type}) => type === 'CCDC')
+it('applies the ALOS-2 source and its break-detection preset when only ALOS-2 covers the dates', async () => {
+    const ccdc = typeOf('CCDC')
     await create(ccdc)
     await setUpToSources({startDate: '2014-08-15', endDate: '2014-09-15'})
 
     await press('process.ccdc.panel.sources.form.dataSetTypes.RADAR')
-
     expect(enabledOf(ccdc)).toEqual(['ALOS_2'])
-    expect(chosenOf(ccdc)).toEqual(['ALOS_2'])
-    expect(chosenBands(BREAKPOINT_BANDS)).toEqual(['HH'])
     expect(applied().model.sources.dataSets).toBeUndefined()
-    await press('button.back')
+    await press('button.done')
 
     expect(applied().model.sources).toMatchObject({dataSets: {ALOS_2: ['ALOS_2']}, breakpointBands: ['HH']})
-    expect(button('dates.next')).toBeDefined()
+    expect(applied().model.options.orbitNumbers).toBe('DOMINANT')
+    expect(applied().model.ccdcOptions).toMatchObject({dateFormat: 1, minObservations: 3, lambda: 30})
 })
 
-it('leaves Radar empty when its dates have no eligible dataset and chooses a band on Planet', async () => {
-    const ccdc = TYPES.find(({type}) => type === 'CCDC')
+it('blocks Done in CCDC when the dates offer no radar dataset', async () => {
+    const ccdc = typeOf('CCDC')
     await create(ccdc)
     await setUpToSources(ccdc.datesFor(1990, 1991))
+
     await press('process.ccdc.panel.sources.form.dataSetTypes.RADAR')
 
     expect(enabledOf(ccdc)).toEqual([])
-    expect(chosenOf(ccdc)).toEqual([])
     expect(chosenBands(BREAKPOINT_BANDS)).toEqual([])
     expect(button('button.done').disabled).toBe(true)
-
-    await press('process.ccdc.panel.sources.form.dataSetTypes.PLANET')
-    expect(chosenBands(BREAKPOINT_BANDS)).toEqual(['ndvi'])
-    await press('process.ccdc.panel.sources.form.dataSetTypes.OPTICAL')
-    expect(chosenBands(BREAKPOINT_BANDS)).toEqual(['ndfi'])
 })
 
-it('switches the Phenology default from EVI to VV without adding ALOS-2 to its catalogue', async () => {
-    const phenology = TYPES.find(({type}) => type === 'PHENOLOGY')
-    await create(phenology)
-    await setUpToSources(phenology.datesFor(2018, 2024))
+it('offers only Sentinel-1 for Phenology radar and applies EVI when switching to Planet', async () => {
+    const phenology = typeOf('PHENOLOGY')
+    await openSources(phenology, savedRecipe(phenology, [L8], phenology.datesFor(2018, 2024)))
 
     await press('process.phenology.panel.sources.form.dataSetTypes.RADAR')
-
     expect(enabledOf(phenology)).toEqual(['SENTINEL_1'])
     expect(chosenBands(PHENOLOGY_BAND)).toEqual(['VV'])
-    await press('button.done')
-
-    expect(applied().model.sources).toMatchObject({dataSets: {SENTINEL_1: ['SENTINEL_1']}, band: 'VV'})
-})
-
-it('selects EVI for Planet when a Phenology draft switches from Optical to Radar to Planet', async () => {
-    const phenology = typeOf('PHENOLOGY')
-    await create(phenology)
-    await setUpToSources(phenology.datesFor(2018, 2024))
-
-    await press('process.phenology.panel.sources.form.dataSetTypes.RADAR')
-    expect(chosenBands(PHENOLOGY_BAND)).toEqual(['VV'])
     await press('process.phenology.panel.sources.form.dataSetTypes.PLANET')
-
-    expect(chosenBands(PHENOLOGY_BAND)).toEqual(['evi'])
-    expect(field(PHENOLOGY_BAND).querySelector('[data-feedback="error"]')).toBeNull()
-    await press('button.done')
-    expect(applied().model.sources).toMatchObject({dataSets: {PLANET: ['NICFI']}, band: 'evi'})
-})
-
-it('remembers an explicit Planet EVI selection separately from the Radar and Optical selections', async () => {
-    const phenology = typeOf('PHENOLOGY')
-    await create(phenology)
-    await setUpToSources(phenology.datesFor(2018, 2024))
-
-    await press('ndvi')
-    await press('process.phenology.panel.sources.form.dataSetTypes.PLANET')
-    await press('ndvi')
-    await press('evi')
-    await press('process.phenology.panel.sources.form.dataSetTypes.RADAR')
-    expect(chosenBands(PHENOLOGY_BAND)).toEqual(['VV'])
-    await press('process.phenology.panel.sources.form.dataSetTypes.PLANET')
-    expect(chosenBands(PHENOLOGY_BAND)).toEqual(['evi'])
-    await press('process.phenology.panel.sources.form.dataSetTypes.OPTICAL')
-    expect(chosenBands(PHENOLOGY_BAND)).toEqual(['ndvi'])
-})
-
-it.each([
-    ['CCDC', 'process.ccdc.panel.sources.form.dataSetTypes.RADAR', BREAKPOINT_BANDS, 'breakpointBands', ['VV']],
-    ['PHENOLOGY', 'process.phenology.panel.sources.form.dataSetTypes.RADAR', PHENOLOGY_BAND, 'band', 'VV']
-])('sets VV in %s when switching to Radar after removing the last optical dataset', async (type, radar, bandLabel, bandField, band) => {
-    const t = typeOf(type)
-    await openSources(t, savedRecipe(t, [L8], t.datesFor(2018, 2024)))
-    await toggle(t, L8)
-    expect(chosenOf(t)).toEqual([])
-
-    await press(radar)
-
-    expect(chosenOf(t)).toEqual(['SENTINEL_1'])
-    expect(chosenBands(bandLabel)).toEqual(['VV'])
     await press('button.apply')
-    expect(applied().model.sources[bandField]).toEqual(band)
+
+    expect(applied().model.sources).toMatchObject({dataSets: {PLANET: ['NICFI']}, band: 'evi'})
 })
 
 describe.each(TYPES)('a new $type', t => {

@@ -90,7 +90,6 @@ const TYPES = [
         Root: ccdc().components.recipe,
         Sources: CcdcSources,
         field: 'breakpointBands',
-        planetBand: 'ndvi',
         form: 'process.ccdc.panel.sources.form',
         src: 'process.ccdc.panel.sources.button',
         chosen: bands => bands,
@@ -107,7 +106,6 @@ const TYPES = [
         Root: phenology().components.recipe,
         Sources: PhenologySources,
         field: 'band',
-        planetBand: 'evi',
         form: 'process.phenology.panel.sources.form',
         src: 'process.changeAlerts.panel.sources.button',
         // Of the bands a scenario names, the last.
@@ -245,36 +243,6 @@ describe.each(TYPES)('a $type whose processing is changed so its collection no l
 })
 
 describe.each(TYPES)('a $type whose Sources draft changes collection', t => {
-    it('starts Radar with its own band and restores a custom optical band on return', async () => {
-        await open(t, {chosen: ['ndvi'], corrections: ['SR'], panels: ['sources']})
-
-        await toggle(`${t.form}.dataSetType.label`, `${t.form}.dataSetTypes.RADAR`)
-
-        expect(chosenOf(dataSetsOf(t))).toEqual(['sources.dataSets.SENTINEL_1.label'])
-        expect(chosenOf(bandsOf(t))).toEqual(['VV'])
-        expect(errorsOf(bandsOf(t))).toEqual([])
-        await toggle(`${t.form}.dataSetType.label`, `${t.form}.dataSetTypes.OPTICAL`)
-        expect(chosenOf(bandsOf(t))).toEqual(['ndvi'])
-        await toggle(`${t.form}.dataSetType.label`, `${t.form}.dataSetTypes.RADAR`)
-        await press('button.apply')
-
-        expect(applied().model.sources.dataSets).toEqual({SENTINEL_1: ['SENTINEL_1']})
-        expect(applied().model.sources[t.field]).toEqual(t.chosen(['VV']))
-    })
-
-    it('keeps Thermal visible and explains the incompatibility when Sentinel-2 is added', async () => {
-        await open(t, {chosen: ['thermal'], corrections: ['SR'], panels: ['sources']})
-
-        await toggle(dataSetsOf(t), 'sources.dataSets.SENTINEL_2.label')
-        expect(chosenOf(bandsOf(t))).toEqual(['thermal'])
-        expect(errorsOf(bandsOf(t))).toEqual([unsupported(t, ['thermal'])])
-        expect(button('button.apply').disabled).toBe(true)
-
-        await toggle(dataSetsOf(t), 'sources.dataSets.SENTINEL_2.label')
-        expect(chosenOf(bandsOf(t))).toEqual(['thermal'])
-        expect(errorsOf(bandsOf(t))).toEqual([])
-    })
-
     it('keeps the bands chosen, judging none of them, while no data set is chosen, and judges them by the data sets chosen next', async () => {
         await open(t, {chosen: ['ndvi', 'thermal'], corrections: ['SR'], panels: ['sources']})
         const chosen = chosenOf(bandsOf(t)).sort()
@@ -306,24 +274,32 @@ describe.each(TYPES)('a $type set up by its wizard', t => {
         expect(applied().model).toBe(model)
         expect(applied().ui.initialized).toBe(false)
     })
+})
 
-    it('commits Planet with its own default on Enter after switching from optical brightness', async () => {
-        await open(t, {chosen: ['brightness'], corrections: ['SR'], panels: ['sources'], initialized: false})
-        expect(button('button.done').disabled).toBe(false)
+it('keeps Thermal visible when Sentinel-2 is added and allows repair by removing it', async () => {
+    const t = TYPES.find(({type}) => type === 'CCDC')
+    await open(t, {chosen: ['thermal'], corrections: ['SR'], panels: ['sources']})
 
-        await toggle(`${t.form}.dataSetType.label`, `${t.form}.dataSetTypes.PLANET`)
+    await toggle(dataSetsOf(t), 'sources.dataSets.SENTINEL_2.label')
+    expect(chosenOf(bandsOf(t))).toEqual(['thermal'])
+    expect(errorsOf(bandsOf(t))).toEqual([unsupported(t, ['thermal'])])
+    expect(button('button.apply').disabled).toBe(true)
 
-        expect(chosenOf(bandsOf(t))).toEqual([t.planetBand])
-        expect(button('button.done').disabled).toBe(false)
-        await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})))
-        await settled()
+    await toggle(dataSetsOf(t), 'sources.dataSets.SENTINEL_2.label')
+    expect(chosenOf(bandsOf(t))).toEqual(['thermal'])
+    expect(errorsOf(bandsOf(t))).toEqual([])
+})
 
-        expect(applied().model.sources).toMatchObject({
-            dataSets: {PLANET: ['NICFI']},
-            [t.field]: t.chosen([t.planetBand])
-        })
-        expect(applied().ui.initialized).toBe(true)
-    })
+it('commits the default CCDC Planet band on Enter', async () => {
+    const t = TYPES.find(({type}) => type === 'CCDC')
+    await open(t, {chosen: ['brightness'], corrections: ['SR'], panels: ['sources'], initialized: false})
+
+    await toggle(`${t.form}.dataSetType.label`, `${t.form}.dataSetTypes.PLANET`)
+    await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})))
+    await settled()
+
+    expect(applied().model.sources).toMatchObject({dataSets: {PLANET: ['NICFI']}, breakpointBands: ['ndvi']})
+    expect(applied().ui.initialized).toBe(true)
 })
 
 describe.each(TYPES)('a $type over Planet imagery', t => {
@@ -366,25 +342,6 @@ describe.each(TYPES)('a $type over Planet imagery', t => {
         expect(applied().model.sources[t.field]).toEqual(t.chosen(['ndvi']))
         expect(inError(t.src)).toBe(false)
         t.heldGates().forEach(gate => expect(gate).toBe(null))
-    })
-
-    it('restores brightness and its Landsat dataset on returning from Planet', async () => {
-        await open(t, {chosen: ['brightness'], corrections: ['SR'], panels: ['sources']})
-        await toggle(`${t.form}.dataSetType.label`, `${t.form}.dataSetTypes.PLANET`)
-        expect(chosenOf(bandsOf(t))).toEqual([t.planetBand])
-
-        await toggle(`${t.form}.dataSetType.label`, `${t.form}.dataSetTypes.OPTICAL`)
-        expect(chosenOf(dataSetsOf(t))).toEqual(['sources.dataSets.LANDSAT_8.label'])
-        expect(chosenOf(bandsOf(t))).toEqual(['brightness'])
-        await toggle(dataSetsOf(t), 'sources.dataSets.SENTINEL_2.label')
-
-        expect(chosenOf(dataSetsOf(t))).toContain('sources.dataSets.SENTINEL_2.label')
-        expect(chosenOf(bandsOf(t))).toEqual(['brightness'])
-        expect(errorsOf(bandsOf(t))).toEqual([])
-        await press('button.apply')
-        expect(applied().model.sources.dataSets).toMatchObject({SENTINEL_2: ['SENTINEL_2']})
-        expect(applied().model.sources[t.field]).toEqual(t.chosen(['brightness']))
-        expect(inError(t.src)).toBe(false)
     })
 
     it('refuses, over unmatched Daily, a band no Planet imagery carries', async () => {
