@@ -30,6 +30,7 @@ import {mapProductGate, retrieveAvailability} from '../requirements/operationAva
 import {withSectionMarks} from '../requirements/sectionButton'
 import {requestGate} from '../requirements/sourceRequirements'
 import landTrendr from './landTrendr'
+import {defaultModel} from './landTrendrRecipe'
 
 // What LandTrendr's change map needs of its Sources (type/landTrendr.js): data sets, one of which may hold imagery in its
 // years, and an index the collection they configure can carry. Sources keep what was chosen shown and say what is wrong
@@ -246,6 +247,21 @@ describe('editing a LandTrendr\'s Sources', () => {
         expect(errorsOf(DATA_SETS)).toEqual([])
     })
 
+    it('sets VV when switching to Radar after removing the last optical dataset', async () => {
+        await open({dataSets: {LANDSAT: ['LANDSAT_8']}, index: 'nbr'})
+        await toggle(DATA_SETS, dataSetLabel('LANDSAT_8'))
+        expect(chosenOf(DATA_SETS)).toEqual([])
+        expect(chosenOf(INDEX)).toEqual(['NBR'])
+
+        await press('process.ccdc.panel.sources.form.dataSetTypes.RADAR')
+
+        expect(chosenOf(DATA_SETS)).toEqual([dataSetLabel('SENTINEL_1')])
+        expect(chosenOf(MEASURE)).toEqual(['VV'])
+        expect(errorsOf(MEASURE)).toEqual([])
+        await press('button.apply')
+        expect(model().sources).toMatchObject({dataSets: {SENTINEL_1: ['SENTINEL_1']}, index: 'VV'})
+    })
+
     it('keeps an index another data set cannot compute, refusing Apply and Enter until the data set is removed', async () => {
         await open({dataSets: {LANDSAT: ['LANDSAT_8']}, index: 'ebbi'})
         const applied = model()
@@ -358,10 +374,125 @@ describe('the indexes LandTrendr offers', () => {
     })
 })
 
+const ASCENDING = 'process.radarMosaic.panel.options.form.orbits.ascending.label'
+const DESCENDING = 'process.radarMosaic.panel.options.form.orbits.descending.label'
+
+it.each([
+    ['SENTINEL_1', 'VV', 'VH', [ASCENDING]],
+    ['ALOS_2', 'HH', 'HV', [ASCENDING, DESCENDING]]
+])('switches an optical recipe to %s and saves a ratio with dominant orbits', async (sensor, co, cross, orbits) => {
+    await open({dataSets: {LANDSAT: LANDSAT}, index: 'nbr'})
+
+    await press('process.ccdc.panel.sources.form.dataSetTypes.RADAR')
+    if (sensor === 'ALOS_2') {
+        await toggle(DATA_SETS, dataSetLabel(sensor))
+    }
+    expect(choicesOf(MEASURE)).toEqual(expect.arrayContaining([co, cross, `${co}/${cross}`]))
+    expect(choicesOf(MEASURE)).not.toContain('ORBIT')
+    expect(chosenOf(MEASURE)).toEqual([co])
+    expect(errorsOf(MEASURE)).toEqual([])
+    expect(button('button.apply').disabled).toBe(false)
+    await toggle(MEASURE, `${co}/${cross}`)
+    await press('button.apply')
+
+    expect(model().sources).toMatchObject({dataSets: {[sensor]: [sensor]}, index: `ratio_${co}_${cross}`})
+    expect(model().options).toMatchObject({orbitNumbers: 'DOMINANT', corrections: ['SR']})
+    expect(annualMosaicGate()).toBe(null)
+    await press(PREPROCESS)
+    expect(chosenOf(PASSES)).toEqual(orbits)
+})
+
+it.each([
+    ['inherits the Sentinel-1 default after editing a different Preprocess setting', false, [ASCENDING]],
+    ['keeps the passes chosen in Preprocess when switching to Sentinel-1', true, [DESCENDING]]
+])('%s', async (_title, choosePasses, expectedPasses) => {
+    await open({dataSets: {LANDSAT: LANDSAT}, index: 'nbr'})
+    await press('process.ccdc.panel.sources.form.dataSetTypes.RADAR')
+    await toggle(DATA_SETS, dataSetLabel('ALOS_2'))
+    expect(chosenOf(MEASURE)).toEqual(['HH'])
+    await press('button.apply')
+
+    await press(PREPROCESS)
+    expect(chosenOf(PASSES)).toEqual([ASCENDING, DESCENDING])
+    if (choosePasses) {
+        await toggle(PASSES, ASCENDING)
+    }
+    await toggle('process.radarMosaic.panel.options.form.orbitNumbers.label', 'process.radarMosaic.panel.options.form.orbitNumbers.adjacent.label')
+    await press('button.apply')
+
+    await press(SOURCES)
+    await toggle(DATA_SETS, dataSetLabel('SENTINEL_1'))
+    expect(chosenOf(MEASURE)).toEqual(['VV'])
+    await press('button.apply')
+    await press(PREPROCESS)
+
+    expect(chosenOf(PASSES)).toEqual(expectedPasses)
+    expect(model().options.orbitNumbers).toEqual('ADJACENT')
+})
+
+it('remembers custom measures by source and starts a fresh draft after Cancel', async () => {
+    await open({dataSets: {LANDSAT: ['LANDSAT_8']}, index: 'ndvi'})
+    const saved = model().sources
+
+    await press('process.ccdc.panel.sources.form.dataSetTypes.RADAR')
+    expect(chosenOf(MEASURE)).toEqual(['VV'])
+    await toggle(MEASURE, 'VH')
+    await press('process.ccdc.panel.sources.form.dataSetTypes.OPTICAL')
+    expect(chosenOf(INDEX)).toEqual(['NDVI'])
+    expect(errorsOf(INDEX)).toEqual([])
+    await press('process.ccdc.panel.sources.form.dataSetTypes.RADAR')
+    expect(chosenOf(MEASURE)).toEqual(['VH'])
+
+    await press('button.cancel')
+    expect(model().sources).toBe(saved)
+    await press(SOURCES)
+    await press('process.ccdc.panel.sources.form.dataSetTypes.RADAR')
+    expect(chosenOf(MEASURE)).toEqual(['VV'])
+})
+
+it('keeps optical and radar minimum magnitudes across applied source changes', async () => {
+    await open({dataSets: {LANDSAT: ['LANDSAT_8']}, index: 'nbr'}, undefined, ['sources'], {minMagnitude: 1200})
+
+    await press('process.ccdc.panel.sources.form.dataSetTypes.RADAR')
+    await press('button.apply')
+    await press(OPTIONS)
+    expect(field(RADAR_MAGNITUDE).querySelector('input').value).toBe('0')
+    await changeNumber(RADAR_MAGNITUDE, 3)
+    await press('button.apply')
+
+    await press(SOURCES)
+    await press('process.ccdc.panel.sources.form.dataSetTypes.OPTICAL')
+    await press('button.apply')
+    await press(OPTIONS)
+    expect(field(OPTICAL_MAGNITUDE).querySelector('input').value).toBe('1200')
+    await changeNumber(OPTICAL_MAGNITUDE, 1300)
+    await press('button.apply')
+
+    await press(SOURCES)
+    await press('process.ccdc.panel.sources.form.dataSetTypes.RADAR')
+    await press('button.apply')
+    await press(OPTIONS)
+    expect(field(RADAR_MAGNITUDE).querySelector('input').value).toBe('3')
+    await press('button.close')
+
+    await press(SOURCES)
+    await toggle(DATA_SETS, dataSetLabel('ALOS_2'))
+    await press('button.apply')
+    await press(OPTIONS)
+    expect(field(RADAR_MAGNITUDE).querySelector('input').value).toBe('3')
+    expect(model().landTrendrOptions).toMatchObject({minMagnitude: 1300, radarMinMagnitude: 3})
+})
+
 const ID = 'landtrendr-1'
 const SOURCES = 'process.landTrendr.panel.sources.button'
+const OPTIONS = 'process.landTrendr.panel.options.button'
 const DATA_SETS = 'process.landTrendr.panel.sources.form.dataSets.label'
 const INDEX = 'process.landTrendr.panel.sources.form.index.label'
+const MEASURE = 'process.landTrendr.panel.sources.form.radarMeasure.label'
+const PREPROCESS = 'process.timeSeries.panel.preprocess.button'
+const PASSES = 'process.radarMosaic.panel.options.form.orbits.label'
+const OPTICAL_MAGNITUDE = 'process.landTrendr.panel.options.form.minMagnitude.label'
+const RADAR_MAGNITUDE = 'process.landTrendr.panel.options.form.radarMinMagnitude.label'
 const LISTING = [{id: ID, name: 'LandTrendr', type: 'LANDTRENDR', revision: 1}]
 const LANDSAT = ['LANDSAT_9', 'LANDSAT_8', 'LANDSAT_7', 'LANDSAT_TM']
 const INDEXES = ['ndvi', 'ndmi', 'ndwi', 'mndwi', 'ndfi', 'evi', 'evi2', 'savi', 'nbr', 'mvi', 'ui', 'ndbi', 'ibi', 'nbi', 'ebbi', 'bui', 'kndvi']
@@ -382,7 +513,7 @@ const label = index => index.toUpperCase()
 const dataSetLabel = dataSet => `sources.dataSets.${dataSet}.label`
 
 // Over Landsat surface reflectance, with the options and LandTrendr settings a new recipe starts with.
-const landTrendrRecipe = (sources, dates) => ({
+const landTrendrRecipe = (sources, dates, fitOptions) => ({
     id: ID,
     type: 'LANDTRENDR',
     title: 'LandTrendr',
@@ -392,7 +523,7 @@ const landTrendrRecipe = (sources, dates) => ({
         dates,
         sources: {cloudPercentageThreshold: 75, ...sources},
         options: {corrections: ['SR'], cloudBuffer: 0},
-        landTrendrOptions: {maxSegments: 6}
+        landTrendrOptions: {...defaultModel.landTrendrOptions, ...fitOptions}
     },
     ui: {initialized: true}
 })
@@ -451,6 +582,15 @@ const toggle = async (label, choice) => {
     await settled()
 }
 
+const changeNumber = async (label, value) => {
+    const input = field(label).querySelector('input')
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, String(value))
+        input.dispatchEvent(new Event('input', {bubbles: true}))
+    })
+    await settled()
+}
+
 // Dates as their panel's Apply commits them.
 const applyDates = async dates => {
     await act(async () => actionBuilder('APPLY_DATES').set(['process.loadedRecipes', ID, 'model.dates'], dates).dispatch())
@@ -500,8 +640,8 @@ const recipeTree = () => (
     </Provider>
 )
 
-async function open(sources, dates = {startYear: 2000, endYear: 2025}, panels = ['sources']) {
-    const recipe = landTrendrRecipe(sources, dates)
+async function open(sources, dates = {startYear: 2000, endYear: 2025}, panels = ['sources'], fitOptions) {
+    const recipe = landTrendrRecipe(sources, dates, fitOptions)
     fake.storage = recipeStorage({records: [recipe]})
     const initialState = {
         dimensions: {width: 1024, height: 768},

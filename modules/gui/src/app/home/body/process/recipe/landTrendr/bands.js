@@ -1,29 +1,37 @@
 import _ from 'lodash'
 
+import {radarCollectionSensor} from '#sepal/recipe/collectionType'
 import {IMAGE_OUTPUT} from '#sepal/recipe/output/product'
 import {ANNUAL_MOSAIC} from '#sepal/recipe/type/landTrendr'
 import {bandPresentation as opticalBandPresentation} from '~/app/home/body/process/recipe/opticalMosaic/bands'
 import {msg} from '~/translate'
 
+import {indexLabel} from './sourcesRequirements'
+
 const typeInt = {precision: 'int'}
 const typeFloat = {precision: 'float'}
 
 // How the change result's bands are shown; which of them exist is its declaration's to say.
-const changeBands = () => ({
+const changeBands = radar => ({
     yod: {dataType: typeInt, label: msg('process.landTrendr.bands.yod')},
-    mag: {dataType: typeFloat, label: msg('process.landTrendr.bands.mag')},
+    mag: {dataType: typeFloat, label: changeLabel('mag', radar)},
     dur: {dataType: typeInt, label: msg('process.landTrendr.bands.dur')},
-    preval: {dataType: typeFloat, label: msg('process.landTrendr.bands.preval')},
-    postval: {dataType: typeFloat, label: msg('process.landTrendr.bands.postval')},
-    rmse: {dataType: typeFloat, label: msg('process.landTrendr.bands.rmse')},
+    preval: {dataType: typeFloat, label: changeLabel('preval', radar)},
+    postval: {dataType: typeFloat, label: changeLabel('postval', radar)},
+    rmse: {dataType: typeFloat, label: changeLabel('rmse', radar)},
     sig: {dataType: typeFloat, label: msg('process.landTrendr.bands.sig')}
 })
 
-// The annual mosaic is an optical mosaic, and is shown as one.
-export const bandPresentation = (_recipe, {name} = {}) => {
+const changeLabel = (band, radar) => msg(`process.landTrendr.${radar ? 'radarBands' : 'bands'}.${band}`)
+
+export const bandPresentation = (recipe, {name} = {}) => {
+    const {dataSets, index} = recipe?.model?.sources || {}
+    const radar = Boolean(radarCollectionSensor(dataSets))
     switch (name) {
-        case IMAGE_OUTPUT: return changeBands()
-        case ANNUAL_MOSAIC: return opticalBandPresentation()
+        case IMAGE_OUTPUT: return changeBands(radar)
+        case ANNUAL_MOSAIC: return radar
+            ? index ? {[index]: {dataType: typeFloat, label: indexLabel(index)}} : {}
+            : opticalBandPresentation()
         default: return {}
     }
 }
@@ -66,6 +74,6 @@ export const layerConfigChanges = (dates, layerConfig = {}) => {
 // Mosaic bands are deliberately absent: they're plain annual composites,
 // unrelated to the per-pixel change segment the change bands describe, and an
 // Optical Mosaic recipe is the right way to export that imagery.
-export const groupedBandPresentation = () => [
-    Object.entries(changeBands()).map(([value, entry]) => ({value, ...entry}))
+export const groupedBandPresentation = ({radar} = {}) => [
+    Object.entries(changeBands(radar)).map(([value, entry]) => ({value, ...entry}))
 ]

@@ -1,9 +1,11 @@
+import {collectionMeasures} from '#sepal/recipe/collectionBands'
 import {dataSetDates, excludedDataSets} from '#sepal/recipe/dataSetAvailability'
 import {radarMeasures} from '#sepal/recipe/radar/collectionMeasures'
 import {RADAR_SENSORS, SENTINEL_1} from '#sepal/recipe/radar/sensors'
 import {supportProbability, supportRegression} from '#sepal/recipe/type/classification'
+import {PLANET_SOURCES} from '#sepal/recipe/type/planetMosaic'
 import {getAvailableBands as getAvailableOpticalBands, getGroupedBandOptions as getGroupedOpticalBandOptions} from '~/app/home/body/process/recipe/opticalMosaic/bands'
-import {getDataSetOptions as opticalDataSetOptions, isOpticalDataSet, toSources as toOpticalSources} from '~/app/home/body/process/recipe/opticalMosaic/sources'
+import {getDataSetIds as opticalDataSetIds, getDataSetOptions as opticalDataSetOptions, isOpticalDataSet, toSources as toOpticalSources} from '~/app/home/body/process/recipe/opticalMosaic/sources'
 import {TEMPORAL_PLANET_BANDS, temporalPlanetBandOptions} from '~/app/home/body/process/recipe/planetMosaic/bands'
 import {getDataSetOptions as planetDataSetOptions, toSources as toPlanetSources} from '~/app/home/body/process/recipe/planetMosaic/sources'
 import {radarBandPresentation} from '~/app/home/body/process/recipe/radarMosaic/bands'
@@ -31,9 +33,52 @@ export const dataSetOptions = ({type, period, chosen, radarSensors}) => {
 }
 
 // What Sources start a collection type with when the type changes: its first data set that may hold imagery in `period`.
-export const defaultDataSet = (type, period, radarSensors) => typeDataSetOptions(type, radarSensors)
-    .map(({value}) => value)
-    .find(dataSet => !excludedDataSets([dataSet], period).length)
+export const defaultDataSet = (type, period, radarSensors = [SENTINEL_1]) =>
+    dataSetIdsOf(type, radarSensors)
+        .find(dataSet => !excludedDataSets([dataSet], period).length)
+
+const dataSetIdsOf = (type, radarSensors) => {
+    switch (type) {
+        case 'OPTICAL': return opticalDataSetIds()
+        case 'RADAR': return radarSensors
+        case 'PLANET': return PLANET_SOURCES
+        default: return []
+    }
+}
+
+// Save the outgoing selection only on a source switch. Ordinary dataset, processing and evidence changes keep their bands.
+export const switchCollectionSource = ({current, target, draft = {selections: {}}, defaults, period, options}) => {
+    const radar = current.type === 'RADAR' && current.dataSets[0]
+    const currentSource = current.type === 'RADAR' ? radar : current.type
+    // An unavailable source displays a blank form without replacing its remembered selection.
+    const selections = currentSource && (draft.source !== null || current.dataSets.length)
+        ? {...draft.selections, [currentSource]: current}
+        : draft.selections
+    const lastRadar = radar || draft.lastRadar
+    const type = isRadarDataSet(target) ? 'RADAR' : target
+    const radarSensors = (target === 'RADAR' ? [lastRadar, ...Object.keys(defaults.RADAR)] : [target])
+        .filter(sensor => Object.hasOwn(defaults.RADAR, sensor))
+    const first = Object.hasOwn(defaults, type)
+        ? defaultDataSet(type, period, radarSensors)
+        : undefined
+    const source = type === 'RADAR' ? first : type
+    const band = type === 'RADAR' ? defaults.RADAR[first] : defaults[type]
+    const selection = first
+        ? selections[source] ?? initialSourceSelection({type, first, band, options})
+        : {type, dataSets: [], bands: []}
+    return {
+        selection,
+        draft: {selections, source: first ? source : null, lastRadar}
+    }
+}
+
+const initialSourceSelection = ({type, first, band, options}) => {
+    const dataSets = [first]
+    const bands = band && collectionMeasures({sources: {dataSets: toSources(dataSets)}, options}).includes(band)
+        ? [band]
+        : []
+    return {type, dataSets, bands}
+}
 
 // What Sources propose of the data sets `preferred`, for `period`: each that may hold imagery in it, or else the first
 // data set of their collection type that may (defaultDataSet), or else none, to be chosen.

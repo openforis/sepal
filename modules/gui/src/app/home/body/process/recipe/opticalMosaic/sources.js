@@ -48,8 +48,10 @@ export const getDataSet = dataSetId => {
 }
 
 // Which of them can be chosen for a recipe's dates is the shared policy's (dataSetOptions, ~/sources.js).
+export const getDataSetIds = () => Object.keys(dataSetById)
+
 export const getDataSetOptions = () =>
-    Object.keys(dataSetById)
+    getDataSetIds()
         .map(dataSetId => ({
             value: dataSetId,
             label: msg(['sources.dataSets', dataSetId, 'label']),

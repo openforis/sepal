@@ -90,6 +90,7 @@ const TYPES = [
         Root: ccdc().components.recipe,
         Sources: CcdcSources,
         field: 'breakpointBands',
+        planetBand: 'ndvi',
         form: 'process.ccdc.panel.sources.form',
         src: 'process.ccdc.panel.sources.button',
         chosen: bands => bands,
@@ -106,6 +107,7 @@ const TYPES = [
         Root: phenology().components.recipe,
         Sources: PhenologySources,
         field: 'band',
+        planetBand: 'evi',
         form: 'process.phenology.panel.sources.form',
         src: 'process.changeAlerts.panel.sources.button',
         // Of the bands a scenario names, the last.
@@ -243,22 +245,34 @@ describe.each(TYPES)('a $type whose processing is changed so its collection no l
 })
 
 describe.each(TYPES)('a $type whose Sources draft changes collection', t => {
-    it('keeps a band the radar collection does not carry chosen and explained, refusing Apply, until a radar band is chosen', async () => {
+    it('starts Radar with its own band and restores a custom optical band on return', async () => {
         await open(t, {chosen: ['ndvi'], corrections: ['SR'], panels: ['sources']})
 
         await toggle(`${t.form}.dataSetType.label`, `${t.form}.dataSetTypes.RADAR`)
 
         expect(chosenOf(dataSetsOf(t))).toEqual(['sources.dataSets.SENTINEL_1.label'])
-        expect(chosenOf(bandsOf(t))).toEqual(['ndvi'])
-        expect(errorsOf(bandsOf(t))).toEqual([unsupported(t, ['ndvi'])])
-        expect(button('button.apply').disabled).toBe(true)
-
-        await t.replace(bandsOf(t), 'ndvi', 'VV')
+        expect(chosenOf(bandsOf(t))).toEqual(['VV'])
         expect(errorsOf(bandsOf(t))).toEqual([])
+        await toggle(`${t.form}.dataSetType.label`, `${t.form}.dataSetTypes.OPTICAL`)
+        expect(chosenOf(bandsOf(t))).toEqual(['ndvi'])
+        await toggle(`${t.form}.dataSetType.label`, `${t.form}.dataSetTypes.RADAR`)
         await press('button.apply')
 
         expect(applied().model.sources.dataSets).toEqual({SENTINEL_1: ['SENTINEL_1']})
         expect(applied().model.sources[t.field]).toEqual(t.chosen(['VV']))
+    })
+
+    it('keeps Thermal visible and explains the incompatibility when Sentinel-2 is added', async () => {
+        await open(t, {chosen: ['thermal'], corrections: ['SR'], panels: ['sources']})
+
+        await toggle(dataSetsOf(t), 'sources.dataSets.SENTINEL_2.label')
+        expect(chosenOf(bandsOf(t))).toEqual(['thermal'])
+        expect(errorsOf(bandsOf(t))).toEqual([unsupported(t, ['thermal'])])
+        expect(button('button.apply').disabled).toBe(true)
+
+        await toggle(dataSetsOf(t), 'sources.dataSets.SENTINEL_2.label')
+        expect(chosenOf(bandsOf(t))).toEqual(['thermal'])
+        expect(errorsOf(bandsOf(t))).toEqual([])
     })
 
     it('keeps the bands chosen, judging none of them, while no data set is chosen, and judges them by the data sets chosen next', async () => {
@@ -293,18 +307,22 @@ describe.each(TYPES)('a $type set up by its wizard', t => {
         expect(applied().ui.initialized).toBe(false)
     })
 
-    it('refuses Done and Enter on Sources once a draft changing to Planet keeps the optical brightness', async () => {
+    it('commits Planet with its own default on Enter after switching from optical brightness', async () => {
         await open(t, {chosen: ['brightness'], corrections: ['SR'], panels: ['sources'], initialized: false})
-        const model = applied().model
         expect(button('button.done').disabled).toBe(false)
 
         await toggle(`${t.form}.dataSetType.label`, `${t.form}.dataSetTypes.PLANET`)
 
-        expect(button('button.done').disabled).toBe(true)
-        await submitByKeyboard()
+        expect(chosenOf(bandsOf(t))).toEqual([t.planetBand])
+        expect(button('button.done').disabled).toBe(false)
+        await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})))
+        await settled()
 
-        expect(applied().model).toBe(model)
-        expect(applied().ui.initialized).toBe(false)
+        expect(applied().model.sources).toMatchObject({
+            dataSets: {PLANET: ['NICFI']},
+            [t.field]: t.chosen([t.planetBand])
+        })
+        expect(applied().ui.initialized).toBe(true)
     })
 })
 
@@ -350,29 +368,14 @@ describe.each(TYPES)('a $type over Planet imagery', t => {
         t.heldGates().forEach(gate => expect(gate).toBe(null))
     })
 
-    it('keeps the optical brightness chosen and refused in a Sources draft changing to Planet, refusing Apply and Enter', async () => {
-        await open(t, {chosen: ['brightness'], corrections: ['SR'], panels: ['sources']})
-        expect(errorsOf(bandsOf(t))).toEqual([])
-        const model = applied().model
-
-        await toggle(`${t.form}.dataSetType.label`, `${t.form}.dataSetTypes.PLANET`)
-
-        expect(chosenOf(bandsOf(t))).toEqual(['brightness'])
-        expect(errorsOf(bandsOf(t))).toEqual([unsupported(t, ['brightness'])])
-        expect(button('button.apply').disabled).toBe(true)
-        await submitByKeyboard()
-
-        expect(applied().model).toBe(model)
-        expect(chosenOf(bandsOf(t))).toEqual(['brightness'])
-    })
-
-    it('clears the refusal, brightness still chosen, as the draft returns to optical imagery holding the tasseled cap\'s inputs', async () => {
+    it('restores brightness and its Landsat dataset on returning from Planet', async () => {
         await open(t, {chosen: ['brightness'], corrections: ['SR'], panels: ['sources']})
         await toggle(`${t.form}.dataSetType.label`, `${t.form}.dataSetTypes.PLANET`)
-        expect(errorsOf(bandsOf(t))).toEqual([unsupported(t, ['brightness'])])
+        expect(chosenOf(bandsOf(t))).toEqual([t.planetBand])
 
-        // Which data set the family change defaults to depends on the recipe's dates, so one is chosen.
         await toggle(`${t.form}.dataSetType.label`, `${t.form}.dataSetTypes.OPTICAL`)
+        expect(chosenOf(dataSetsOf(t))).toEqual(['sources.dataSets.LANDSAT_8.label'])
+        expect(chosenOf(bandsOf(t))).toEqual(['brightness'])
         await toggle(dataSetsOf(t), 'sources.dataSets.SENTINEL_2.label')
 
         expect(chosenOf(dataSetsOf(t))).toContain('sources.dataSets.SENTINEL_2.label')

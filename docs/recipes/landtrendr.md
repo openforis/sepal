@@ -2,18 +2,41 @@
 
 Segments a yearly index series over an area with Earth Engine's LandTrendr (`lib/js/ee/src/timeSeries/landTrendr.js`) and
 maps the greatest change: its year, magnitude and duration, the fitted values before and after it, the fit's error and
-its significance (`LANDTRENDR_BANDS`, `lib/js/shared/src/recipe/type/landTrendr.js`). A layer can show an annual mosaic
-instead: an Optical Mosaic of one year over the same data sets and options. Its pixel chart plots a pixel's yearly series
-and fit.
+its significance (`LANDTRENDR_BANDS`, `lib/js/shared/src/recipe/type/landTrendr.js`). The annual map shows an Optical
+Mosaic for optical inputs or the selected year's fitted input composite for radar. The pixel chart plots the yearly
+series and fit.
 
 ## Inputs
 
-`aoi` bounds the series, and `dates` its years (`startYear`, `endYear`). `sources` hold the optical `dataSets`, the
-`cloudPercentageThreshold` and the `index` segmented. `options` (PRC) process the collection: their corrections decide
-TOA or SR. `landTrendrOptions` configure the fit.
+`aoi` bounds the series, and `dates` its years (`startYear`, `endYear`). `sources` hold the `dataSets` and the
+`index` segmented. The optical collection uses `cloudPercentageThreshold`, and its `options` (PRC) choose TOA or SR.
+`landTrendrOptions` configure the fit.
 
 New recipes start with Landsat 9, 8, 7 and TM, NBR and SR (`defaultModel`, `landTrendr/landTrendrRecipe.js`). A saved
 recipe is never migrated on opening.
+
+### Radar
+
+Select one sensor in Sources. Sentinel-1 offers VV, VH and VV/VH. ALOS-2 offers HH, HV and HH/HV. Orbit is acquisition
+metadata and cannot be fitted. The preprocessing panel starts with Dominant when first configured for radar, using
+one path per pixel across the fitted period. Sentinel-1 starts with ascending passes since reading both passes over
+long series can exceed Earth Engine's memory limit. ALOS-2 starts with both passes. When switching sensors, the default
+passes follow the new sensor. Passes chosen in Preprocess carry over.
+
+The fit and annual preview use the median of the selected measure's observations at each pixel for each calendar year,
+in dB. A year without observations stays masked. The default fit requires six years with valid observations at a pixel.
+Increases and decreases refer to the selected radar measure. The change map's signed magnitude is after minus before,
+in dB.
+
+### Minimum magnitude
+
+OPT keeps separate thresholds for optical and radar. Optical uses `landTrendrOptions.minMagnitude` in the fitted
+band's stored units. Sentinel-1 and ALOS-2 share `landTrendrOptions.radarMinMagnitude` in dB. The change map only
+reports changes whose magnitude is strictly greater than the active threshold. Each threshold starts at zero.
+Switching sources preserves both values.
+
+A radar draft saved with only `minMagnitude` uses 0 dB until a radar threshold is set in OPT. Its original
+`minMagnitude` remains available for optical.
 
 ### Sources
 
@@ -42,8 +65,7 @@ mosaic (ANNUAL_MOSAIC):
     a 2016 to 2020 series, is not repaired by removing it.
 
 Preview and Retrieve are held for these, and Retrieve's server export refuses them before building anything. A layer
-showing an annual mosaic is withdrawn for them too, whatever year it shows, though the mosaic reads no index: it shows
-the imagery the series is fitted to. Its year is the year picker's: one outside the fitted years is clamped to the
+showing an annual mosaic is withdrawn for them too, whatever year it shows. Its year is the year picker's: one outside the fitted years is clamped to the
 nearer end, and the layer is withheld until that is written (`landTrendrImageLayer.jsx`). No year needs imagery of its
 own. The pixel chart is not gated, and neither preview nor the chart is checked on the server
 ([server preview readiness](../design/workplan.md#server-preview-readiness)).
@@ -79,6 +101,8 @@ The Sources panel binds the same rules (`landTrendr/sourcesRequirements.js`):
   bands, with no inputs named.
 - `modules/gee/test/jobs/task/export/imageAssetExport.test.js`: the export refused for each requirement before
   anything is built, and exported once the Sources can be built.
+- `modules/gee/test/ee/timeSeries/landTrendr.test.js`: the change map applies the optical or radar magnitude
+  threshold, including the zero default for radar drafts with only an optical threshold.
 - `modules/gui/src/app/home/body/process/recipe/landTrendr/sourcesRequirements.test.jsx`, through the root, toolbar and
   Sources panel:
   - untouched opening of valid, incompatible, date-excluded, index-less, blank-index and empty, null or absent
@@ -87,6 +111,7 @@ The Sources panel binds the same rules (`landTrendr/sourcesRequirements.js`):
   - data-set changes, with Apply and Enter refused;
   - repair through Sources, Dates and another index, and Cancel;
   - the index choices for each data-set family;
+  - the separate minimum magnitudes across applied optical and radar source changes;
   - native bands saved as the index;
   - the missing-input messages in English, with and without removal, and the native-band message;
   - the held operations, the annual mosaic as its layer reads it among them.

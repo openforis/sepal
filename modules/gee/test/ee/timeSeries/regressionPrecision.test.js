@@ -62,6 +62,18 @@ it('preserves ALOS-2 ratios beyond the int16 limits at the existing download sca
     assert.deepEqual(castToLargest(stored).bands, stored.bands)
 })
 
+it('preserves wide Sentinel-1 ratios on request and keeps the existing storage by default', async () => {
+    state.source = image({VV: [-5, -12, -40, null], VH: [-40, -42, -5, -40]})
+    const recipe = {model: {sources: {dataSets: {SENTINEL_1: ['SENTINEL_1']}}, dates: {}, options: {}}}
+    const options = {recipe, geometry: 'aoi', bands: ['ratio_VV_VH']}
+
+    const wide = await firstValueFrom(getCollection$({...options, wideRadarRatio: true}))
+    const legacy = await firstValueFrom(getCollection$(options))
+
+    assert.deepEqual(wide.images[0].bands.ratio_VV_VH, [35000, 30000, -35000, null])
+    assert.deepEqual(legacy.images[0].bands.ratio_VV_VH, [32767, 30000, -32768, null])
+})
+
 it('refuses mixed radar data sets and ALOS-2 models for unsupported producers before reading their AOI', async () => {
     for (const [type, dataSets] of [
         ['TIME_SERIES', {SENTINEL_1: ['SENTINEL_1'], ALOS_2: ['ALOS_2']}],

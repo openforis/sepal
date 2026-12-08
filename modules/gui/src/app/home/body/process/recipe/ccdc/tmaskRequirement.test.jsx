@@ -76,6 +76,25 @@ afterEach(async () => {
 })
 
 describe('a TMask band removed from the breakpoint bands in Sources', () => {
+    it('retains the TMask selection in OPT when a radar source replaces the optical breakpoint bands', async () => {
+        await open({breakpointBands: ['green', 'swir1'], tmaskBands: ['green', 'swir1'], panels: ['sources']})
+
+        await press('process.ccdc.panel.sources.form.dataSetTypes.RADAR')
+        await press('button.apply')
+
+        expect(model().sources.breakpointBands).toEqual(['VV'])
+        expect(model().ccdcOptions.tmaskBands).toEqual(['green', 'swir1'])
+        for (const gate of [retrieveGate(), operationGate(IMAGE_OUTPUT), operationGate(PIXEL_SEGMENTS)]) {
+            expect(gate).toMatchObject({withdraw: true, section: OPT})
+        }
+        expect(operationGate(PIXEL_OBSERVATIONS)).toBe(null)
+        expect(countGate()).toBe(null)
+
+        await press(OPT)
+        expect(chosenOf(TMASK_BANDS)).toEqual(['green', 'swir1'])
+        expect(errorsOf(TMASK_BANDS)).toEqual([missing(['green', 'swir1'])])
+    })
+
     it('is removed, marking OPT and holding what segments the image, while the count and the observations stay available', async () => {
         await open({breakpointBands: ['green', 'swir1', 'ndvi'], tmaskBands: ['green', 'swir1'], panels: ['sources']})
         expect(inError(OPT)).toBe(false)

@@ -19,7 +19,7 @@ export const sourcesRequirements = sources => [
 ]
 
 // An index is named in capitals, as Sources offer it.
-export const indexLabel = index => index.toUpperCase()
+export const indexLabel = index => index.toUpperCase().replace(/^RATIO_(.+)_(.+)$/, '$1/$2')
 
 // Why the data sets cannot compute the index, where the index table says: the input bands some lack, and those data
 // sets. Removing them is suggested only where the finding says that leaves Sources the change map can use. Anything

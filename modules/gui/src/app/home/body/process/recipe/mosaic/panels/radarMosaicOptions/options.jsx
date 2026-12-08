@@ -383,10 +383,11 @@ class _Options extends React.Component {
 
 }
 
-const modelToValues = model => {
+const modelToValues = (model, {defaultOrbits} = {}) => {
     const [strongScattererValue1, strongScattererValue2] = model.strongScattererValues || [7, 2]
     return ({
         ...model,
+        ...defaultOrbits && {orbits: model.orbits ?? defaultOrbits},
         strongScattererValue1,
         strongScattererValue2
     })
@@ -419,6 +420,7 @@ export const Options = compose(
 )
 
 Options.propTypes = {
+    defaultOrbits: PropTypes.arrayOf(PropTypes.string),
     showStrongScatterers: PropTypes.bool,
     disabled: PropTypes.any,
     recipeId: PropTypes.string,

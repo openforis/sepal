@@ -1,13 +1,13 @@
 import _ from 'lodash'
 import React from 'react'
 
-import {RADAR_SENSORS} from '#sepal/recipe/radar/sensors'
 import {dataSetPeriod} from '#sepal/recipe/type/ccdc'
+import {CollectionSourceForm} from '~/app/home/body/process/recipe/collections/collectionSourceForm'
 import {draftSelection, withSelectedClassification} from '~/app/home/body/process/recipe/collections/selectedClassification'
 import {RecipeInput} from '~/app/home/body/process/recipe/sources/recipeInput'
 import {RecipeFormPanel, recipeFormPanel} from '~/app/home/body/process/recipeFormPanel'
 import {compose} from '~/compose'
-import {dataSetOptions, dataSetTypeOf, defaultDataSet, groupedBandOptions, toDataSetIds, toSources, withChosenBands} from '~/sources'
+import {dataSetOptions, dataSetTypeOf, groupedBandOptions, toDataSetIds, toSources, withChosenBands} from '~/sources'
 import {selectFrom} from '~/stateUtils'
 import {msg} from '~/translate'
 import {Button} from '~/widget/button'
@@ -16,7 +16,14 @@ import {Layout} from '~/widget/layout'
 import {Panel} from '~/widget/panel/panel'
 
 import {breakDetectionForSourceChange} from '../../breakDetection'
+import {defaultModel} from '../../ccdcRecipe'
 import styles from './sources.module.css'
+
+const BAND_DEFAULTS = {
+    OPTICAL: defaultModel.sources.breakpointBands[0],
+    RADAR: {SENTINEL_1: 'VV', ALOS_2: 'HH'},
+    PLANET: 'ndvi',
+}
 
 const fields = {
     advanced: new Form.Field(),
@@ -44,6 +51,13 @@ const mapRecipeToProps = recipe => ({
 })
 
 class _Sources extends React.Component {
+    sourceForm = new CollectionSourceForm({
+        panelWizard: this.props.panelWizard,
+        defaults: BAND_DEFAULTS,
+        bandField: 'breakpointBands',
+        multiple: true
+    })
+
     // More is where the classification is chosen, so Sources open on it while one is selected, as on More pressed before.
     constructor(props) {
         super(props)
@@ -57,6 +71,7 @@ class _Sources extends React.Component {
             <RecipeFormPanel
                 className={this.panelClassName()}
                 additionalUpdates={values => this.additionalUpdates(values)}
+                onApply={this.sourceForm.save}
                 placement='bottom-right'>
                 <Panel.Header
                     icon='cog'
@@ -117,16 +132,15 @@ class _Sources extends React.Component {
 
     renderDataSetTypes() {
         const {inputs: {dataSetType}} = this.props
-        const options = [
-            {value: 'OPTICAL', label: msg('process.ccdc.panel.sources.form.dataSetTypes.OPTICAL')},
-            {value: 'RADAR', label: msg('process.ccdc.panel.sources.form.dataSetTypes.RADAR')},
-            {value: 'PLANET', label: msg('process.ccdc.panel.sources.form.dataSetTypes.PLANET')},
-        ]
+        const options = Object.keys(BAND_DEFAULTS).map(value => ({
+            value, label: msg(`process.ccdc.panel.sources.form.dataSetTypes.${value}`)
+        }))
         return (
             <Form.Buttons
                 label={msg('process.ccdc.panel.sources.form.dataSetType.label')}
                 input={dataSetType}
                 options={options}
+                onChange={type => this.switchSource(type)}
             />
         )
     }
@@ -143,6 +157,7 @@ class _Sources extends React.Component {
                 options={this.dataSetOptions()}
                 multiple={dataSetType.value === 'OPTICAL'}
                 errorMessage={form.getErrorMessage(dataSets)}
+                onChange={dataSetType.value === 'RADAR' ? sensor => this.switchSource(sensor) : undefined}
             />
         )
     }
@@ -180,7 +195,7 @@ class _Sources extends React.Component {
         )
     }
 
-    // Every band chosen stays shown, so the form has none to drop (form/buttons.jsx) and a refused one is explained beside it.
+    // Keep incompatible bands visible for repair when the draft still selects them.
     renderBreakpointBands() {
         const {form, selectedClassification: {labelOf}, inputs: {breakpointBands}} = this.props
         const options = withChosenBands(this.breakpointBandOptions(), breakpointBands.value, labelOf)
@@ -211,15 +226,15 @@ class _Sources extends React.Component {
                 placeholder={msg('process.planetMosaic.panel.sources.form.asset.placeholder')}
                 allowedTypes={['ImageCollection']}
                 autoFocus
-                onLoading={() => validAsset.set('')}
-                onLoaded={() => validAsset.set('valid')}
+                onLoading={() => validAsset.setInitialValue('')}
+                onLoaded={() => validAsset.setInitialValue('valid')}
             />
         )
     }
 
     dataSetOptions() {
         const {inputs: {dataSetType, dataSets}} = this.props
-        return dataSetOptions({type: dataSetType.value, period: this.period(), chosen: dataSets.value, radarSensors: RADAR_SENSORS})
+        return dataSetOptions({type: dataSetType.value, period: this.period(), chosen: dataSets.value, radarSensors: Object.keys(BAND_DEFAULTS.RADAR)})
     }
 
     period() {
@@ -248,21 +263,9 @@ class _Sources extends React.Component {
         }
     }
 
-    componentDidUpdate(prevProps) {
-        const {inputs: {dataSetType: {value: prevDataSetType}}} = prevProps
-        const {inputs: {dataSetType: {value: dataSetType}, dataSets, asset}} = this.props
-        const dataSetTypeChanged = prevDataSetType !== dataSetType
-        if (dataSetTypeChanged) {
-            const options = this.dataSetOptions()
-            const validDataSets = _.intersection(options.map(({value}) => value), dataSets.value)
-            if (!validDataSets.length) {
-                const first = defaultDataSet(dataSetType, this.period(), RADAR_SENSORS)
-                dataSets.set(dataSetType === 'OPTICAL' ? [first].filter(Boolean) : first ?? null)
-            }
-            if (dataSetType !== 'PLANET') {
-                asset.set(null)
-            }
-        }
+    switchSource(source) {
+        const {inputs, corrections} = this.props
+        this.sourceForm.select(inputs, source, this.period(), {corrections})
     }
 
     setAdvanced(enabled) {

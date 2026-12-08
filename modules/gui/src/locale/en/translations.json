@@ -5690,6 +5690,10 @@
               "missingInputs": "{index} requires the {bands} {count, plural, one {band} other {bands}}, which {dataSets} {dataSetCount, plural, one {does} other {do}} not provide. Choose another index or data sets that provide {count, plural, one {it} other {them}}.",
               "removeDataSets": "{index} requires the {bands} {count, plural, one {band} other {bands}}, which {dataSets} {dataSetCount, plural, one {does} other {do}} not provide. Remove {removable}, or choose another index.",
               "unsupported": "The selected data sets don't provide {index}. Choose another index."
+            },
+            "radarMeasure": {
+              "label": "Measure",
+              "tooltip": "Radar backscatter or polarization ratio to fit, in decibels."
             }
           }
         },
@@ -5717,6 +5721,26 @@
             "minMagnitude": {
               "label": "Min. magnitude",
               "tooltip": "Minimum absolute change in the index value (on its native, e.g. ×10000, scale) required for a segment to be reported. Pixels whose greatest change falls below this are masked out entirely. 0 disables filtering."
+            },
+            "radarDirection": {
+              "label": "Show",
+              "tooltip": "Which change in the radar measure to report per pixel",
+              "GREATEST": {
+                "label": "Greatest",
+                "tooltip": "Report the largest change in either direction"
+              },
+              "LOSS": {
+                "label": "Decrease only",
+                "tooltip": "Report the largest decrease in the radar measure"
+              },
+              "GAIN": {
+                "label": "Increase only",
+                "tooltip": "Report the largest increase in the radar measure"
+              }
+            },
+            "radarMinMagnitude": {
+              "label": "Min. magnitude (dB)",
+              "tooltip": "Minimum absolute change in decibels to report. Use 0 to disable filtering."
             },
             "maxSegments": {
               "label": "Max segments",
@@ -5766,6 +5790,12 @@
         "postval": "Post-disturbance value",
         "rmse": "Fit RMSE",
         "sig": "Significance (magnitude / RMSE)"
+      },
+      "radarBands": {
+        "mag": "Change (dB)",
+        "preval": "Before change (dB)",
+        "postval": "After change (dB)",
+        "rmse": "Fit RMSE (dB)"
       },
       "imageLayerForm": {
         "visualizationType": {
