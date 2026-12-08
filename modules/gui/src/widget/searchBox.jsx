@@ -34,6 +34,7 @@ class _SearchBox extends React.Component {
         this.selectOption = this.selectOption.bind(this)
         this.clear = this.clear.bind(this)
         this.escape = this.escape.bind(this)
+        this.arrowDown = this.arrowDown.bind(this)
         this.focus = this.focus.bind(this)
         this.onChange = this.onChange.bind(this)
     }
@@ -44,7 +45,7 @@ class _SearchBox extends React.Component {
         return (
             <Keybinding keymap={{
                 Escape: onEscape || this.escape,
-                ArrowDown: this.showOptions,
+                ArrowDown: this.arrowDown,
                 'Ctrl+f': this.focus,
                 'Meta+f': this.focus
             }}>
@@ -80,6 +81,15 @@ class _SearchBox extends React.Component {
             return false
         }
         this.clear()
+    }
+
+    // A box without options has nothing to open, so the key goes on, such as to the list below the box.
+    arrowDown() {
+        const {options} = this.props
+        if (!options?.length) {
+            return false
+        }
+        this.showOptions()
     }
 
     clear() {

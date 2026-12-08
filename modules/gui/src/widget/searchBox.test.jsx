@@ -14,9 +14,9 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 describe('Escape in a search box', () => {
     it('clears what was typed, and goes no further', () => {
         const dialogCancel = vi.fn()
-        mount({value: 'mosaic', dialogCancel})
+        mount({value: 'mosaic', keymap: {Escape: dialogCancel}})
 
-        act(() => pressEscape())
+        act(() => press('Escape'))
 
         expect(container.querySelector('input').value).toBe('')
         expect(dialogCancel).not.toHaveBeenCalled()
@@ -24,20 +24,40 @@ describe('Escape in a search box', () => {
 
     it('goes on to what else answers to it when there is nothing to clear', () => {
         const dialogCancel = vi.fn()
-        mount({value: '', dialogCancel})
+        mount({value: '', keymap: {Escape: dialogCancel}})
 
-        act(() => pressEscape())
+        act(() => press('Escape'))
 
         expect(dialogCancel).toHaveBeenCalled()
+    })
+})
+
+describe('ArrowDown in a search box', () => {
+    it('stays with a box that has options to show', () => {
+        const listDown = vi.fn()
+        mount({value: '', options: [{value: 'mosaic', label: 'Mosaic'}], keymap: {ArrowDown: listDown}})
+
+        act(() => press('ArrowDown'))
+
+        expect(listDown).not.toHaveBeenCalled()
+    })
+
+    it('goes on to what else answers to it when the box has no options', () => {
+        const listDown = vi.fn()
+        mount({value: '', keymap: {ArrowDown: listDown}})
+
+        act(() => press('ArrowDown'))
+
+        expect(listDown).toHaveBeenCalled()
     })
 })
 
 let mounted
 let container
 
-// The dialog's Cancel is bound before the box, as a box mounted again inside an open dialog is: the box
-// then answers to the key first.
-const mount = ({value, dialogCancel}) => {
+// The other keymap is bound before the box, as a box mounted again beside a list or inside an open dialog
+// is: the box then answers to the key first.
+const mount = ({value, options, keymap}) => {
     const store = createStore((state = {dimensions: {width: 1200, height: 900}}) => state)
     const restoreStore = initStore(store)
     container = document.createElement('div')
@@ -45,8 +65,8 @@ const mount = ({value, dialogCancel}) => {
     const root = createRoot(container)
     act(() => root.render(
         <Provider store={store}>
-            <Keybinding keymap={{Escape: dialogCancel}}/>
-            <SearchBox value={value}/>
+            <Keybinding keymap={keymap}/>
+            <SearchBox value={value} options={options}/>
         </Provider>
     ))
     mounted.push(() => {
@@ -56,8 +76,8 @@ const mount = ({value, dialogCancel}) => {
     })
 }
 
-const pressEscape = () =>
-    document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}))
+const press = key =>
+    document.dispatchEvent(new KeyboardEvent('keydown', {key}))
 
 beforeEach(() => {
     mounted = []
