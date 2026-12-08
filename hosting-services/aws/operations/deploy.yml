@@ -140,7 +140,7 @@
       copy:
         content: |
           {{ lookup('file', env_file) }}
-          CONTAINER_MEMORY_LIMIT={{ (ansible_memtotal_mb / 2) | int }}m
+          CONTAINER_MEMORY_LIMIT={{ (ansible_facts['memtotal_mb'] / 2) | int }}m
         dest: "/etc/sepal/env"
 
     - name: Copy scripts to /usr/local/bin

@@ -201,7 +201,7 @@
         content: |
           SEPAL_VERSION={{ version }}
           SYSLOG_ADDRESS={{ syslog_address }}
-          CONTAINER_MEMORY_LIMIT={{ (ansible_memtotal_mb * 0.8) | int }}m
+          CONTAINER_MEMORY_LIMIT={{ (ansible_facts['memtotal_mb'] * 0.8) | int }}m
 
     - name: Resolve module image digests
       command: python3 {{ playbook_dir }}/images.py env {{ version }} {{ host_images | join(' ') }}

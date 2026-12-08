@@ -40,7 +40,7 @@ class ContainerMemoryTest(unittest.TestCase):
             with self.subTest(playbook=os.path.relpath(playbook, SEPAL_DIR)):
                 with open(playbook) as file:
                     self.assertRegex(file.read(), re.compile(
-                        r'^\s*CONTAINER_MEMORY_LIMIT=\{\{ \(ansible_memtotal_mb ' + share + r'\) \| int \}\}m$',
+                        r"^\s*CONTAINER_MEMORY_LIMIT=\{\{ \(ansible_facts\['memtotal_mb'\] " + share + r'\) \| int \}\}m$',
                         re.MULTILINE))
 
     def test_every_host_gathers_its_memory_total(self):
@@ -49,7 +49,7 @@ class ContainerMemoryTest(unittest.TestCase):
                 play = load_yaml(playbook)[0]
                 subset = play.get('gather_subset', ['all'])
                 self.assertTrue(play.get('gather_facts', True))
-                self.assertTrue('all' in subset or 'hardware' in subset, 'ansible_memtotal_mb needs hardware facts')
+                self.assertTrue('all' in subset or 'hardware' in subset, 'memtotal_mb needs hardware facts')
 
 
 def compose(file):
