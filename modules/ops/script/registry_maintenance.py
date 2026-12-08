@@ -147,7 +147,7 @@ def protect_run(git, environment, build, record, command, *, wait=False, legacy=
             return status
     finally:
         if status != 0:
-            print(f'Operation did not complete. Protection retained: {marker}', file=sys.stderr)
+            print(('Deployment' if record else 'Operation') + ' failed\n' + marker, file=sys.stderr)
     if record:
         prefix = 'deployed/' + environment + '/'
         if legacy:
@@ -160,7 +160,7 @@ def protect_run(git, environment, build, record, command, *, wait=False, legacy=
                 release_superseded(git, environment, started)
                 return 0
         name = prefix + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '/' + build
-        print(f'Deployment succeeded. Recording {name} and releasing {marker}', flush=True)
+        print('Deployment succeeded\n' + name, flush=True)
         try:
             git.record_deployment(name, marker, commit)
         except CleanupError as error:
@@ -183,7 +183,6 @@ def release_superseded(git, environment, started):
                     earlier[name] = sha
         if earlier:
             git.expire(earlier)
-            print(f'Released earlier {environment} deployment markers: ' + ', '.join(sorted(earlier)), flush=True)
     except CleanupError as error:
         print(f'Earlier {environment} deployment markers remain until expiry: {error}', file=sys.stderr)
 

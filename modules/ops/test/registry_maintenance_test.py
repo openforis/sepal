@@ -390,7 +390,7 @@ fi
         result = deploy('y', '--wait')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('bin/publish --key', result.stdout, result.stderr)
-        self.assertNotIn('Protection retained', result.stderr)
+        self.assertNotIn('Deployment failed', result.stderr)
         self.assertEqual(trace.read_text().splitlines(), ['confirm', 'missing', 'ready', 'guarded', 'build', 'run', 'publish'])
         result = deploy('y', PUBLISH_STATUS='0')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
