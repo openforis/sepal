@@ -16,6 +16,8 @@ export const withPanelWizard = withContext(Context, 'panelWizard')
 // set up can wait too. That progress is the wizard's alone, kept while it is shown and never saved;
 // once done, or for a recipe already set up, every panel counts as reached.
 class _PanelWizard extends React.Component {
+    appliedStepValues = new Map()
+
     constructor(props) {
         super(props)
         this.state = {initialized: props.initialized, opened: []}
@@ -56,13 +58,17 @@ class _PanelWizard extends React.Component {
         const next = navigate(currentIndex + 1)
 
         const done = () => {
+            this.appliedStepValues.clear()
             this.setState({initialized: true})
             currentActivatable && currentActivatable.deactivate()
             onDone && onDone()
         }
 
         return (
-            <Context.Provider value={{wizard, back, next, done, reached, step: currentId || null}}>
+            <Context.Provider value={{
+                wizard, back, next, done, reached, step: currentId || null,
+                appliedStepValues: wizard ? this.appliedStepValues : undefined
+            }}>
                 {children}
             </Context.Provider>
         )

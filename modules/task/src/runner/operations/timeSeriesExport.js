@@ -4,6 +4,7 @@ import {join} from 'node:path'
 import {lastValueFrom, tap} from 'rxjs'
 
 import {getLogger} from '#sepal/log'
+import {radarMeasureNoData} from '#sepal/recipe/radar/collectionMeasures'
 import {terminal$} from '#sepal/terminal'
 
 import {chunkDateRanges} from '../dateRanges.js'
@@ -59,7 +60,12 @@ export const timeSeriesExport = async (params, {sepal, report, signal, sleep, lo
                 const sits = additionalOutputs?.includes('SITS')
                     ? ['--band', indicator, '--sits-dir', join(downloadDir, 'sits', `${tileIndex}`)]
                     : []
-                await localProcessing.run(() => stack([indicatorDir, ...sits, ...(freshIndicators.includes(indicator) ? ['--require-floating-point'] : [])]), signal)
+                const noData = radarMeasureNoData(recipe.model.sources?.dataSets, indicator)
+                await localProcessing.run(() => stack([
+                    indicatorDir, ...sits,
+                    ...(freshIndicators.includes(indicator) ? ['--require-floating-point'] : []),
+                    ...(noData === undefined ? [] : ['--expected-nodata', String(noData)])
+                ]), signal)
             }
         }
     }

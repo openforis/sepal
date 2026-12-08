@@ -21,7 +21,7 @@ import {Notifications} from '~/widget/notifications'
 import {PortalContainer, PortalContext} from '~/widget/portal'
 import {stubTooltipTexts} from '~/widget/tooltipTexts.test.fixtures'
 
-import {breakDetectionOptions} from '../ccdc/ccdcRecipe'
+import {breakDetectionPresets} from '../ccdc/breakDetection'
 import {changeAlertsObservation} from '../changeAlerts/referenceObservation'
 import {pixelOperationsAvailability} from '../requirements/operationAvailability'
 import {sourceProblemsOfState} from '../requirements/selectedSourceStatus'
@@ -112,7 +112,7 @@ const TYPES = [
     {
         type: 'CCDC', dataSets: 'process.ccdc.panel.sources.form.dataSets.label', required: 'fieldValidation.notEmpty',
         datesPath: 'dates', datesFor: (from, to) => ({startDate: `${from}-01-01`, endDate: `${to + 1}-01-01`}),
-        model: (dataSets, dates) => ({dates, sources: {...optical(dataSets), breakpointBands: ['ndvi']}, options: {corrections: ['SR']}, ccdcOptions: breakDetectionOptions.moderate}),
+        model: (dataSets, dates) => ({dates, sources: {...optical(dataSets), breakpointBands: ['ndvi']}, options: {corrections: ['SR']}, ccdcOptions: breakDetectionPresets().moderate}),
         gated: [IMAGE_OUTPUT, PIXEL_OBSERVATIONS]
     },
     {

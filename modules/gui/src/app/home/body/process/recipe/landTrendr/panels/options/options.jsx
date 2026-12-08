@@ -1,5 +1,7 @@
 import React from 'react'
 
+import {radarCollectionSensor} from '#sepal/recipe/collectionType'
+import {landTrendrMagnitudeThreshold} from '#sepal/recipe/type/landTrendr'
 import {RecipeFormPanel, recipeFormPanel} from '~/app/home/body/process/recipeFormPanel'
 import {compose} from '~/compose'
 import {msg} from '~/translate'
@@ -51,6 +53,11 @@ const fields = {
         .min(1)
         .notBlank()
 }
+
+const mapRecipeToProps = ({model}) => ({
+    radar: Boolean(radarCollectionSensor(model?.sources?.dataSets)),
+    magnitudeThreshold: landTrendrMagnitudeThreshold(model)
+})
 
 class _Options extends React.Component {
     state = {advanced: false}
@@ -107,40 +114,28 @@ class _Options extends React.Component {
     }
 
     renderChangeDirection() {
-        const {inputs: {changeDirection}} = this.props
+        const {radar, inputs: {changeDirection}} = this.props
+        const key = `process.landTrendr.panel.options.form.${radar ? 'radarDirection' : 'changeDirection'}`
         return (
             <Form.Buttons
-                label={msg('process.landTrendr.panel.options.form.changeDirection.label')}
-                tooltip={msg('process.landTrendr.panel.options.form.changeDirection.tooltip')}
+                label={msg(`${key}.label`)}
+                tooltip={msg(`${key}.tooltip`)}
                 input={changeDirection}
                 multiple={false}
-                options={[
-                    {
-                        value: 'GREATEST',
-                        label: msg('process.landTrendr.panel.options.form.changeDirection.GREATEST.label'),
-                        tooltip: msg('process.landTrendr.panel.options.form.changeDirection.GREATEST.tooltip')
-                    },
-                    {
-                        value: 'LOSS',
-                        label: msg('process.landTrendr.panel.options.form.changeDirection.LOSS.label'),
-                        tooltip: msg('process.landTrendr.panel.options.form.changeDirection.LOSS.tooltip')
-                    },
-                    {
-                        value: 'GAIN',
-                        label: msg('process.landTrendr.panel.options.form.changeDirection.GAIN.label'),
-                        tooltip: msg('process.landTrendr.panel.options.form.changeDirection.GAIN.tooltip')
-                    }
-                ]}
+                options={['GREATEST', 'LOSS', 'GAIN'].map(value => ({
+                    value, label: msg(`${key}.${value}.label`), tooltip: msg(`${key}.${value}.tooltip`)
+                }))}
             />
         )
     }
 
     renderMinMagnitude() {
-        const {inputs: {minMagnitude}} = this.props
+        const {magnitudeThreshold: {field}, inputs: {minMagnitude}} = this.props
+        const key = `process.landTrendr.panel.options.form.${field}`
         return (
             <Form.Input
-                label={msg('process.landTrendr.panel.options.form.minMagnitude.label')}
-                tooltip={msg('process.landTrendr.panel.options.form.minMagnitude.tooltip')}
+                label={msg(`${key}.label`)}
+                tooltip={msg(`${key}.tooltip`)}
                 input={minMagnitude}
                 type='number'
             />
@@ -248,9 +243,10 @@ class _Options extends React.Component {
     }
 }
 
-const valuesToModel = values => ({
+const valuesToModel = (values, {model, magnitudeThreshold}) => ({
+    ...model,
     changeDirection: values.changeDirection,
-    minMagnitude: parseFloat(values.minMagnitude),
+    [magnitudeThreshold.field]: parseFloat(values.minMagnitude),
     maxSegments: parseInt(values.maxSegments),
     spikeThreshold: parseFloat(values.spikeThreshold),
     vertexCountOvershoot: parseInt(values.vertexCountOvershoot),
@@ -261,11 +257,11 @@ const valuesToModel = values => ({
     minObservationsNeeded: parseInt(values.minObservationsNeeded)
 })
 
-const modelToValues = model => ({...model})
+const modelToValues = (model, {magnitudeThreshold}) => ({...model, minMagnitude: magnitudeThreshold.value})
 
 export const Options = compose(
     _Options,
-    recipeFormPanel({id: 'landTrendrOptions', fields, modelToValues, valuesToModel})
+    recipeFormPanel({id: 'landTrendrOptions', fields, modelToValues, valuesToModel, mapRecipeToProps})
 )
 
 Options.propTypes = {}

@@ -2125,7 +2125,8 @@
         "PENDING": "checking reference settings",
         "UNAVAILABLE": "could not read reference settings",
         "unreadable": "The reference’s recorded processing settings cannot be read. Repair the metadata or select another reference.",
-        "dateFormatRequired": "The asset does not record its date format. Select the format used by its segments."
+        "dateFormatRequired": "The asset does not record its date format. Select the format used by its segments.",
+        "unsupportedRadarSource": "Change Alerts cannot monitor the radar data sets used to fit this reference. Select another reference."
       }
     },
     "dias": {
@@ -4524,7 +4525,7 @@
     },
     "radarMosaic": {
       "create": "Radar mosaic",
-      "description": "Create a mosaic using Sentinel 1.",
+      "description": "Create a mosaic using Sentinel-1 or ALOS-2.",
       "panel": {
         "dates": {
           "button": "DAT",
@@ -4741,6 +4742,17 @@
           },
           "title": "Options",
           "tooltip": "Configure mosaic options"
+        },
+        "sources": {
+          "button": "SRC",
+          "form": {
+            "required": "Choose a radar sensor",
+            "sensor": {
+              "label": "Sensor"
+            }
+          },
+          "title": "Sources",
+          "tooltip": "Choose the radar sensor"
         }
       },
       "preview": {
@@ -5678,6 +5690,10 @@
               "missingInputs": "{index} requires the {bands} {count, plural, one {band} other {bands}}, which {dataSets} {dataSetCount, plural, one {does} other {do}} not provide. Choose another index or data sets that provide {count, plural, one {it} other {them}}.",
               "removeDataSets": "{index} requires the {bands} {count, plural, one {band} other {bands}}, which {dataSets} {dataSetCount, plural, one {does} other {do}} not provide. Remove {removable}, or choose another index.",
               "unsupported": "The selected data sets don't provide {index}. Choose another index."
+            },
+            "radarMeasure": {
+              "label": "Measure",
+              "tooltip": "Radar backscatter or polarization ratio to fit, in decibels."
             }
           }
         },
@@ -5705,6 +5721,26 @@
             "minMagnitude": {
               "label": "Min. magnitude",
               "tooltip": "Minimum absolute change in the index value (on its native, e.g. ×10000, scale) required for a segment to be reported. Pixels whose greatest change falls below this are masked out entirely. 0 disables filtering."
+            },
+            "radarDirection": {
+              "label": "Show",
+              "tooltip": "Which change in the radar measure to report per pixel",
+              "GREATEST": {
+                "label": "Greatest",
+                "tooltip": "Report the largest change in either direction"
+              },
+              "LOSS": {
+                "label": "Decrease only",
+                "tooltip": "Report the largest decrease in the radar measure"
+              },
+              "GAIN": {
+                "label": "Increase only",
+                "tooltip": "Report the largest increase in the radar measure"
+              }
+            },
+            "radarMinMagnitude": {
+              "label": "Min. magnitude (dB)",
+              "tooltip": "Minimum absolute change in decibels to report. Use 0 to disable filtering."
             },
             "maxSegments": {
               "label": "Max segments",
@@ -5754,6 +5790,12 @@
         "postval": "Post-disturbance value",
         "rmse": "Fit RMSE",
         "sig": "Significance (magnitude / RMSE)"
+      },
+      "radarBands": {
+        "mag": "Change (dB)",
+        "preval": "Before change (dB)",
+        "postval": "After change (dB)",
+        "rmse": "Fit RMSE (dB)"
       },
       "imageLayerForm": {
         "visualizationType": {
@@ -6333,6 +6375,8 @@
       },
       "dataSets": {
         "noPeriodOverlap": "None of the selected data sets covers any part of {period}. Select one that does, or change the dates.",
+        "oneRadarSource": "Select one radar sensor for this collection.",
+        "alos2Unavailable": "This recipe does not support ALOS-2. Select another data set.",
         "noWindowOverlap": "None of the selected data sets covers any part of {windows}. Select one that does, or change the dates.",
         "imagery": {
           "from": "Imagery from {from}.",
@@ -6381,6 +6425,10 @@
   },
   "sources": {
     "dataSets": {
+      "ALOS_2": {
+        "label": "ALOS-2",
+        "tooltip": "JAXA PALSAR-2 ScanSAR Level 2.2 (HH/HV)"
+      },
       "LANDSAT_7": {
         "label": "L7",
         "tooltip": "Landsat 7",

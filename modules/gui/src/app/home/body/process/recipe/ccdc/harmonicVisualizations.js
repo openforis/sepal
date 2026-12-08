@@ -1,10 +1,20 @@
+import {ALOS_2, RADAR_SENSORS, radarPolarisations, radarRatioBand} from '#sepal/recipe/radar/sensors'
+
 import {normalize} from '../../../../map/visParams/visParams'
 
-const bandDefs = {
-    VV: {amplitude: [40, 400], rmse: [150, 350]},
-    VH: {amplitude: [30, 400], rmse: [150, 400]},
-    ratio_VV_VH: {amplitude: [0, 12], rmse: [0, 30]},
+const radarBandDefs = Object.fromEntries(RADAR_SENSORS.flatMap(sensor => {
+    const [co, cross] = radarPolarisations(sensor)
+    return [
+        [co, {amplitude: [40, 400], rmse: [150, 350]}],
+        [cross, {amplitude: [30, 400], rmse: [150, 400]}],
+        [radarRatioBand(co, cross), sensor === ALOS_2
+            ? {amplitude: [0, 4000], rmse: [500, 6000]}
+            : {amplitude: [0, 12], rmse: [0, 30]}]
+    ]
+}))
 
+const bandDefs = {
+    ...radarBandDefs,
     blue: {amplitude: [0, 500], rmse: [0, 500]},
     green: {amplitude: [0, 500], rmse: [0, 500]},
     red: {amplitude: [0, 700], rmse: [0, 700]},

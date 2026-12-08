@@ -123,6 +123,29 @@ test('the SITS files output writes the indicators of each tile to a sits directo
     ])
 })
 
+test('requires the GeoTIFF NoData marker when stacking the ALOS-2 ratio', async () => {
+    const ratio = 'ratio_HH_HV'
+    const radarImage = {
+        ...params.image,
+        recipe: {
+            model: {...params.image.recipe.model, sources: {dataSets: {ALOS_2: ['ALOS_2']}}}
+        },
+        indicators: ['orbit', ratio],
+        additionalOutputs: ['SITS']
+    }
+    const sepal = fakeSepal({tileIds: ['a'], ranges: {a: [RANGE]}})
+    const dir = join(home, 'downloads', 'series')
+
+    await timeSeriesExport({...params, image: radarImage}, context(sepal))
+
+    assert.deepEqual(events.filter(({stack}) => stack).map(({stack}) => stack), [
+        ['sepal-stack-time-series', [join(dir, 'orbit', '0'), '--band', 'orbit', '--sits-dir', join(dir, 'sits', '0')]],
+        ['sepal-stack-time-series', [
+            join(dir, ratio, '0'), '--band', ratio, '--sits-dir', join(dir, 'sits', '0'), '--expected-nodata', '-2147483648'
+        ]]
+    ])
+})
+
 test('reports progress per tile and chunk with the existing messages', async () => {
     const sepal = fakeSepal({tileIds: ['a', 'b'], ranges: {a: [RANGE], b: [RANGE, RANGE_2]}})
     const reports = []

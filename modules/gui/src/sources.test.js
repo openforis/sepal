@@ -1,11 +1,61 @@
 import {describe, expect, it} from 'vitest'
 
+import {classifiedImageFeatures} from '#sepal/recipe/classifierInputs'
 import {collectionMeasures} from '#sepal/recipe/collectionBands'
+import {periodOfDates} from '#sepal/recipe/dataSetAvailability'
+import {RADAR_SENSORS} from '#sepal/recipe/radar/sensors'
 import {stubMessages} from '~/stubMessages.test.fixtures'
 
 stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 
-const {getAvailableBands, groupedBandOptions, toSources, withChosenBands} = await import('./sources')
+const {dataSetOptions, getAvailableBands, groupedBandOptions, switchCollectionSource, toSources, withChosenBands} = await import('./sources')
+
+describe('switching a collection source', () => {
+    const defaults = {OPTICAL: 'ndfi', RADAR: {SENTINEL_1: 'VV', ALOS_2: 'HH'}, PLANET: 'ndvi'}
+    const period = periodOfDates('2020-01-01', '2022-01-01')
+    const optical = {type: 'OPTICAL', dataSets: ['LANDSAT_8'], bands: ['ndvi', 'ndfi']}
+
+    it('uses the target default on a first visit and restores each source’s ordered band selection', () => {
+        const sentinel = switchCollectionSource({current: optical, target: 'RADAR', defaults, period})
+        expect(sentinel.selection).toEqual({type: 'RADAR', dataSets: ['SENTINEL_1'], bands: ['VV']})
+        const editedSentinel = {...sentinel.selection, bands: ['VH', 'VV']}
+        const alos = switchCollectionSource({current: editedSentinel, target: 'ALOS_2', draft: sentinel.draft, defaults, period})
+        expect(alos.selection.bands).toEqual(['HH'])
+
+        const restoredOptical = switchCollectionSource({current: alos.selection, target: 'OPTICAL', draft: alos.draft, defaults, period})
+        expect(restoredOptical.selection).toEqual(optical)
+        const restoredRadar = switchCollectionSource({
+            current: optical, target: 'RADAR', draft: restoredOptical.draft, defaults, period
+        })
+        expect(restoredRadar.selection).toEqual(alos.selection)
+        const restoredSentinel = switchCollectionSource({
+            current: restoredRadar.selection, target: 'SENTINEL_1', draft: restoredRadar.draft, defaults, period
+        })
+        expect(restoredSentinel.selection).toEqual(editedSentinel)
+    })
+
+    it('keeps prior selections through an unavailable source and restores a deliberately emptied band list', () => {
+        const beforeRadar = periodOfDates('2010-01-01', '2011-01-01')
+        const radar = switchCollectionSource({current: optical, target: 'RADAR', defaults, period})
+        const planet = switchCollectionSource({current: {...radar.selection, bands: []}, target: 'PLANET', draft: radar.draft, defaults, period})
+
+        const unavailable = switchCollectionSource({current: planet.selection, target: 'RADAR', draft: planet.draft, defaults, period: beforeRadar})
+        expect(unavailable.selection).toEqual({type: 'RADAR', dataSets: [], bands: []})
+        const restoredPlanet = switchCollectionSource({
+            current: unavailable.selection, target: 'PLANET', draft: unavailable.draft, defaults, period: beforeRadar
+        })
+        expect(restoredPlanet.selection).toEqual(planet.selection)
+        const restoredRadar = switchCollectionSource({
+            current: restoredPlanet.selection, target: 'RADAR', draft: restoredPlanet.draft, defaults, period
+        })
+        expect(restoredRadar.selection).toEqual({...radar.selection, bands: []})
+    })
+
+    it('leaves the band empty when a first visit has a dataset that cannot supply its default', () => {
+        const {selection} = switchCollectionSource({current: optical, target: 'PLANET', defaults: {...defaults, PLANET: 'nbr'}, period})
+        expect(selection).toEqual({type: 'PLANET', dataSets: ['NICFI'], bands: []})
+    })
+})
 
 // What a Sentinel-1 collection offers a temporal consumer - CCDC's base bands, the time-series and change-alerts
 // charts - one value per image: not what a Radar Mosaic composites it into.
@@ -24,6 +74,33 @@ describe('the measures of a Sentinel-1 collection', () => {
             [{value: 'orbit', label: 'orbit', dataType: {precision: 'int'}}],
             []
         ])
+    })
+})
+
+describe('ALOS-2 time series', () => {
+    it('offers the two radar sensors only where the recipe supports both, subject to their imagery dates', () => {
+        const period = periodOfDates('2024-01-01', '2025-01-01')
+        const choices = {type: 'RADAR', period}
+        expect(dataSetOptions(choices).map(({value}) => value)).toEqual(['SENTINEL_1'])
+        expect(dataSetOptions({...choices, radarSensors: RADAR_SENSORS}).map(({value}) => value))
+            .toEqual(['SENTINEL_1', 'ALOS_2'])
+
+        const early = periodOfDates('2014-08-01', '2014-09-01')
+        expect(dataSetOptions({...choices, period: early, radarSensors: RADAR_SENSORS})
+            .filter(({neverSelected}) => !neverSelected).map(({value}) => value))
+            .toEqual(['ALOS_2'])
+    })
+
+    it('uses HH and HV for charts and exports and computes the ratio after classification', () => {
+        const dataSets = toSources(['ALOS_2'])
+        const model = {sources: {dataSets}}
+        const measures = ['HH', 'HV', 'ratio_HH_HV', 'orbit']
+
+        expect(dataSets).toEqual({ALOS_2: ['ALOS_2']})
+        expect(collectionMeasures(model)).toEqual(measures)
+        expect(getAvailableBands({dataSets: ['ALOS_2']})).toEqual(measures)
+        expect(groupedBandOptions({dataSets: ['ALOS_2']}).flat().map(({value}) => value)).toEqual(measures)
+        expect(classifiedImageFeatures(model)).toEqual(['HH', 'HV', 'orbit'])
     })
 })
 

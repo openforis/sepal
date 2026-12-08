@@ -59,10 +59,9 @@ afterEach(async () => {
     container?.remove()
 })
 
-// `radarBand`: what else a radar collection needs chosen - a CCDC's breakpoint band.
-for (const {recipeType, Sources, classificationLabel, extraSources, radarBand} of [
+for (const {recipeType, Sources, classificationLabel, extraSources} of [
     {recipeType: 'TIME_SERIES', Sources: TimeSeriesSources, classificationLabel: 'process.timeSeries.panel.sources.form.classification.label', extraSources: {}},
-    {recipeType: 'CCDC', Sources: CcdcSources, classificationLabel: 'process.ccdc.panel.sources.form.classification.label', extraSources: {breakpointBands: ['ndvi']}, radarBand: 'VV'}
+    {recipeType: 'CCDC', Sources: CcdcSources, classificationLabel: 'process.ccdc.panel.sources.form.classification.label', extraSources: {breakpointBands: ['ndvi']}}
 ]) {
     const open = (sources = {}) => mount({recipeType, Sources, sources: {...extraSources, ...sources}})
     const classificationMessages = () => messagesOf(classificationLabel)
@@ -134,7 +133,6 @@ for (const {recipeType, Sources, classificationLabel, extraSources, radarBand} o
             expect(button('button.apply').disabled).toBe(true)
 
             await press('process.ccdc.panel.sources.form.dataSetTypes.RADAR')
-            radarBand && await press(radarBand)
 
             expect(classificationMessages()).toEqual([])
             await press('button.apply')

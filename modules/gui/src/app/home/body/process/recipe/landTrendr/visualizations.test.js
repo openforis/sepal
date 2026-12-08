@@ -30,6 +30,16 @@ it('offers the optical mosaic band combinations for the annual mosaic', () => {
     expect(bandsOf(ANNUAL_MOSAIC)).not.toContain('yod')
 })
 
+it('shows only the fitted radar measure for an annual preview and uses dB ranges', () => {
+    const radar = {...recipe, model: {...recipe.model, sources: {dataSets: {ALOS_2: ['ALOS_2']}, index: 'HH'}}}
+
+    const [annual] = visualizationOptions(radar, ANNUAL_MOSAIC)
+    expect(annual.options).toEqual([expect.objectContaining({
+        label: 'HH', visParams: expect.objectContaining({bands: ['HH'], min: [-20], max: [0]})
+    })])
+    expect(getPreSetVisualizations(radar).find(({bands: [band]}) => band === 'mag')).toMatchObject({min: [-6], max: [6]})
+})
+
 it('offers nothing while nothing is described', () => {
     expect(bandsOf(NOTHING_DESCRIBED)).toEqual([])
 })

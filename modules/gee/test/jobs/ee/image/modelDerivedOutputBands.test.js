@@ -349,6 +349,21 @@ describe('LandTrendr', () => {
         })
     }
 
+    inOperation('names only the fitted radar measure for an annual map request', async () => {
+        const index = 'ratio_HH_HV'
+        const radar = {...withSources, model: {...withSources.model, sources: {dataSets: {ALOS_2: ['ALOS_2']}, index}}}
+        const year = 2018
+
+        assert.deepEqual(await firstValueFrom(imageFactory(radar, {visualizationType: 'mosaics', year}).getBands$()), [index])
+        assert.deepEqual(describedProduct(radar, {name: 'ANNUAL_MOSAIC', parameters: {year}}).map(({name}) => name), [index])
+    })
+
+    inOperation('does not advertise acquisition orbit as an annual radar band', async () => {
+        const radar = {...withSources, model: {...withSources.model, sources: {dataSets: {ALOS_2: ['ALOS_2']}, index: 'orbit'}}}
+
+        assert.deepEqual(await firstValueFrom(imageFactory(radar, {visualizationType: 'mosaics'}).getBands$()), [])
+    })
+
     for (const year of ['2018', 2018.5]) {
         inOperation(`refuses an annual mosaic of ${JSON.stringify(year)}`, async () => {
             assert.throws(() => imageFactory(withSources, {visualizationType: 'mosaics', year}), /integer year/)

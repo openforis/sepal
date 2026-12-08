@@ -1,8 +1,12 @@
+import _ from 'lodash'
 import React from 'react'
 
+import {radarCollectionSensor} from '#sepal/recipe/collectionType'
+import {landTrendrDefaultOrbits} from '#sepal/recipe/type/landTrendr'
 import {setInitialized} from '~/app/home/body/process/recipe'
 import {ChartPixelButton} from '~/app/home/body/process/recipe/charts/chartPixelButton'
 import {Aoi} from '~/app/home/body/process/recipe/mosaic/panels/aoi/aoi'
+import {Options as RadarOptions} from '~/app/home/body/process/recipe/mosaic/panels/radarMosaicOptions/options'
 import {createCompositeOptions} from '~/app/home/body/process/recipe/opticalMosaic/panels/compositeOptions/compositeOptions'
 import {withRecipe} from '~/app/home/body/process/recipeContext'
 import {compose} from '~/compose'
@@ -23,8 +27,17 @@ import {Sources} from './sources/sources'
 
 const mapRecipeToProps = recipe => ({
     recipeId: recipe.id,
-    initialized: selectFrom(recipe, 'ui.initialized')
+    initialized: selectFrom(recipe, 'ui.initialized'),
+    sensor: radarCollectionSensor(recipe.model?.sources?.dataSets)
 })
+
+const applyPreprocessing = (values, saved) => ({...saved, ...values})
+
+const applyRadarPreprocessing = (defaultOrbits, {orbits, ...values}, saved) => {
+    // Missing passes inherit the sensor's default across source changes.
+    const keepOrbits = saved?.orbits != null || _.xor(orbits, defaultOrbits).length > 0
+    return {...saved, ...values, ...keepOrbits && {orbits}}
+}
 
 class _LandTrendrToolbar extends React.Component {
     constructor(props) {
@@ -33,7 +46,8 @@ class _LandTrendrToolbar extends React.Component {
     }
 
     render() {
-        const {recipeId, initialized} = this.props
+        const {recipeId, initialized, sensor} = this.props
+        const defaultOrbits = sensor ? landTrendrDefaultOrbits(sensor) : undefined
         return (
             <PanelWizard
                 panels={['aoi', 'dates', 'sources']}
@@ -45,11 +59,18 @@ class _LandTrendrToolbar extends React.Component {
                 <Aoi layerIndex={2}/>
                 <Dates/>
                 <Sources/>
-                <OpticalOptions
-                    className={styles.preprocess}
-                    title={msg('process.timeSeries.panel.preprocess.title')}
-                    forCollection
-                />
+                {sensor
+                    ? <RadarOptions
+                        sensor={sensor}
+                        defaultOrbits={defaultOrbits}
+                        modelToApply={(values, saved) => applyRadarPreprocessing(defaultOrbits, values, saved)}
+                    />
+                    : <OpticalOptions
+                        className={styles.preprocess}
+                        title={msg('process.timeSeries.panel.preprocess.title')}
+                        modelToApply={applyPreprocessing}
+                        forCollection
+                    />}
                 <Options/>
 
                 <Toolbar

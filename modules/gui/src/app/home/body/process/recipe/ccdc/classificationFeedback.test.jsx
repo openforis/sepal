@@ -167,6 +167,22 @@ describe('a CCDC saved fitting a regression its trainable Classification\'s SVM 
     })
 })
 
+it('keeps regression selected when the upstream Classification stops providing it during a Sources edit', async () => {
+    await open({breakpointBands: ['ndvi', 'regression'], classifier: RANDOM_FOREST, points: true})
+    expect(errorsOf(BREAKPOINT_BANDS_LABEL)).toEqual([])
+    await act(async () => buttonLabelled(LANDSAT_7).click())
+    await settled()
+
+    await act(async () => actionBuilder('CHANGE_CLASSIFIER')
+        .set(['process.loadedRecipes', CLASSIFICATION, 'model.classifier'], C_SVC)
+        .dispatch())
+    await settled()
+
+    expect(selectedLabelsOf(BREAKPOINT_BANDS_LABEL)).toContain('process.classification.bands.regression')
+    expect(errorsOf(BREAKPOINT_BANDS_LABEL)).toContainEqual(expect.stringContaining('process.source.classifiedOutputs.breakpointBands'))
+    expect(buttonLabelled('button.apply').disabled).toBe(true)
+})
+
 const CCDC = 'ccdc-1'
 const CLASSIFICATION = 'classification-1'
 const REUSING = 'classification-2'

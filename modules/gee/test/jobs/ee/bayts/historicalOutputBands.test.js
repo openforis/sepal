@@ -71,10 +71,9 @@ mock.module('#sepal/ee/radar/mosaic', {
     }
 })
 
-mock.module('#sepal/ee/radar/collection', {
+mock.module('#sepal/ee/radar/sentinel1Collection', {
     namedExports: {
-        hasImagery: ({orbits: [orbitPass]}) => scenes[orbitPass],
-        createCollection: () => assert.fail('No radar collection is built here')
+        hasSentinel1Imagery: ({orbits: [orbitPass]}) => scenes[orbitPass]
     }
 })
 

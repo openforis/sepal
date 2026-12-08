@@ -6,7 +6,7 @@ import {
     NO_AVAILABLE_MEASURE,
     NO_OBSERVED_MEASURE
 } from '#sepal/recipe/requirement/ccdcSegments'
-import {REFERENCE_DATE_FORMAT_REQUIRED} from '#sepal/recipe/requirement/changeAlertsProcessing'
+import {REFERENCE_DATE_FORMAT_REQUIRED, UNSUPPORTED_REFERENCE_RADAR_DATA_SETS} from '#sepal/recipe/requirement/changeAlertsProcessing'
 import {COLLECTION_MOSAIC, PRIMARY_IMAGE} from '#sepal/recipe/type/changeAlerts'
 import {msg} from '~/translate'
 
@@ -92,10 +92,15 @@ export const referenceRequirements = [
         ...fieldRequirement({
             id: 'reference.processing',
             section: REFERENCE,
-            codes: [UNREADABLE_PROCESSING, REFERENCE_DATE_FORMAT_REQUIRED],
+            codes: [UNREADABLE_PROCESSING, REFERENCE_DATE_FORMAT_REQUIRED, UNSUPPORTED_REFERENCE_RADAR_DATA_SETS],
             path: ['model', 'reference'],
-            message: ({code}) => msg(code === REFERENCE_DATE_FORMAT_REQUIRED
-                ? 'process.changeAlerts.processing.dateFormatRequired' : 'process.changeAlerts.processing.unreadable'),
+            message: ({code}) => msg([
+                'process.changeAlerts.processing',
+                {
+                    [REFERENCE_DATE_FORMAT_REQUIRED]: 'dateFormatRequired',
+                    [UNSUPPORTED_REFERENCE_RADAR_DATA_SETS]: 'unsupportedRadarSource'
+                }[code] || 'unreadable'
+            ]),
             editor: {
                 input: (diagnostic, values) => diagnostic.code === REFERENCE_DATE_FORMAT_REQUIRED ? 'dateFormat' : REFERENCE.input(values),
                 candidate: (recipe, reference) => ({...recipe, model: {...recipe.model, reference}})

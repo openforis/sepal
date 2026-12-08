@@ -6,6 +6,7 @@ import {toGeometry$} from '#sepal/ee/aoi'
 import ee from '#sepal/ee/ee'
 import landTrendr from '#sepal/ee/timeSeries/landTrendr'
 import {fileName} from '#sepal/path'
+import {landTrendrScale} from '#sepal/recipe/type/landTrendr'
 
 const worker$ = ({
     requestArgs: {recipe, latLng}
@@ -20,7 +21,7 @@ const worker$ = ({
                     image.reduceRegion({
                         reducer: ee.Reducer.first(),
                         geometry,
-                        scale: 30,
+                        scale: landTrendrScale(recipe.model),
                         tileScale: 16
                     }),
                     `Get LandTrendr segments for pixel (${latLng})`

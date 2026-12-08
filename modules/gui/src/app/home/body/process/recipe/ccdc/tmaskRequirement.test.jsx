@@ -27,8 +27,8 @@ import * as aoiLayer from '../map/aoi'
 import * as layerSources from '../map/recipeImageLayerSource'
 import {mapProductGate, pixelOperationsAvailability, retrieveAvailability} from '../requirements/operationAvailability'
 import {requestGate} from '../requirements/sourceRequirements'
+import {breakDetectionPresets} from './breakDetection'
 import ccdc from './ccdc'
-import {breakDetectionOptions} from './ccdcRecipe'
 
 // TMask screens a pixel's observations with two of the bands CCDC segments, so an enabled one must use breakpoint bands
 // (type/ccdc.js). A Sources Apply may remove one it uses: OPT is then marked, and what segments the image is held,
@@ -76,6 +76,25 @@ afterEach(async () => {
 })
 
 describe('a TMask band removed from the breakpoint bands in Sources', () => {
+    it('retains the TMask selection in OPT when a radar source replaces the optical breakpoint bands', async () => {
+        await open({breakpointBands: ['green', 'swir1'], tmaskBands: ['green', 'swir1'], panels: ['sources']})
+
+        await press('process.ccdc.panel.sources.form.dataSetTypes.RADAR')
+        await press('button.apply')
+
+        expect(model().sources.breakpointBands).toEqual(['VV'])
+        expect(model().ccdcOptions.tmaskBands).toEqual(['green', 'swir1'])
+        for (const gate of [retrieveGate(), operationGate(IMAGE_OUTPUT), operationGate(PIXEL_SEGMENTS)]) {
+            expect(gate).toMatchObject({withdraw: true, section: OPT})
+        }
+        expect(operationGate(PIXEL_OBSERVATIONS)).toBe(null)
+        expect(countGate()).toBe(null)
+
+        await press(OPT)
+        expect(chosenOf(TMASK_BANDS)).toEqual(['green', 'swir1'])
+        expect(errorsOf(TMASK_BANDS)).toEqual([missing(['green', 'swir1'])])
+    })
+
     it('is removed, marking OPT and holding what segments the image, while the count and the observations stay available', async () => {
         await open({breakpointBands: ['green', 'swir1', 'ndvi'], tmaskBands: ['green', 'swir1'], panels: ['sources']})
         expect(inError(OPT)).toBe(false)
@@ -215,6 +234,18 @@ describe('OPT\'s TMask bands', () => {
     })
 })
 
+it('saves the chosen detection preset for the applied ALOS-2 source', async () => {
+    await open({
+        breakpointBands: ['HH'], sources: {dataSetType: 'RADAR', dataSets: {ALOS_2: ['ALOS_2']}},
+        panels: ['ccdcOptions']
+    })
+
+    await toggle(BREAK_DETECTION, 'process.ccdc.panel.options.form.breakDetection.aggressive.label')
+    await press('button.apply')
+
+    expect(model().ccdcOptions).toMatchObject({minObservations: 3, chiSquareProbability: 0.75, lambda: 30})
+})
+
 const CCDC = 'ccdc-1'
 const OPT = 'process.ccdc.panel.options.button'
 const BREAKPOINT_BANDS = 'process.ccdc.panel.sources.form.breakpointBands.label'
@@ -225,9 +256,7 @@ const LISTING = [{id: CCDC, name: 'CCDC', type: 'CCDC', revision: 1}]
 
 const missing = bands => `process.ccdc.panel.options.form.tmaskBands.notBreakpointBands ${JSON.stringify({bands: bands.join(', '), count: bands.length})}`
 
-// Over Landsat 8 surface reflectance, selecting no Classification, its options a preset's but for the TMask bands and
-// `options` given.
-const ccdcRecipe = ({breakpointBands, tmaskBands, options}) => ({
+const ccdcRecipe = ({breakpointBands, tmaskBands, options, sources = {}}) => ({
     id: CCDC,
     type: 'CCDC',
     title: 'CCDC',
@@ -235,10 +264,10 @@ const ccdcRecipe = ({breakpointBands, tmaskBands, options}) => ({
     model: {
         aoi: {type: 'POLYGON', path: [[0, 0], [0, 1], [1, 1]]},
         dates: {startDate: '2020-01-01', endDate: '2021-01-01'},
-        sources: {dataSetType: 'OPTICAL', classification: null, dataSets: {LANDSAT: ['LANDSAT_8']}, assets: [], cloudPercentageThreshold: 75, breakpointBands},
+        sources: {dataSetType: 'OPTICAL', classification: null, dataSets: {LANDSAT: ['LANDSAT_8']}, assets: [], cloudPercentageThreshold: 75, breakpointBands, ...sources},
         options: {corrections: ['SR']},
         opticalPreprocess: {corrections: ['SR']},
-        ccdcOptions: {...breakDetectionOptions.moderate, ...options, ...(tmaskBands && {tmaskBands})}
+        ccdcOptions: {...breakDetectionPresets(sources.dataSets).moderate, ...options, ...(tmaskBands && {tmaskBands})}
     },
     ui: {initialized: true}
 })
@@ -306,8 +335,8 @@ const RuntimeProbe = withSourceRuntime()(({sourceRuntime}) => {
     return null
 })
 
-async function open({breakpointBands, tmaskBands, options, panels}) {
-    const recipe = ccdcRecipe({breakpointBands, tmaskBands, options})
+async function open({breakpointBands, tmaskBands, options, sources, panels}) {
+    const recipe = ccdcRecipe({breakpointBands, tmaskBands, options, sources})
     fake.storage = recipeStorage({records: [recipe]})
     const initialState = {
         dimensions: {width: 1024, height: 768},

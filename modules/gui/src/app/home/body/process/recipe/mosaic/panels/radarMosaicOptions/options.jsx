@@ -1,6 +1,7 @@
 import PropTypes from 'prop-types'
 import React from 'react'
 
+import {ALOS_2} from '#sepal/recipe/radar/sensors'
 import {RecipeFormPanel, recipeFormPanel} from '~/app/home/body/process/recipeFormPanel'
 import {compose} from '~/compose'
 import {msg} from '~/translate'
@@ -61,13 +62,14 @@ class _Options extends React.Component {
     }
 
     renderAdvanced() {
-        const {inputs: {mask}} = this.props
+        const {sensor, inputs: {mask}} = this.props
+        const showSentinel1Corrections = sensor !== ALOS_2
         return (
             <Layout>
                 {this.renderOrbits()}
-                {this.renderMask()}
-                {mask.value?.includes('SIDES') ? this.renderMaskOptions() : null}
-                {this.renderGeometricCorrection()}
+                {showSentinel1Corrections ? this.renderMask() : null}
+                {showSentinel1Corrections && mask.value?.includes('SIDES') ? this.renderMaskOptions() : null}
+                {showSentinel1Corrections ? this.renderGeometricCorrection() : null}
                 {this.renderSpatialSpeckleFilter()}
                 {this.usingSpatialSpeckleFilter() ? this.renderSpatialSpeckleFilterOptions() : null}
                 {this.usingSpatialSpeckleFilter() ? this.renderMultitemporalSpeckleFilter() : null}
@@ -83,7 +85,7 @@ class _Options extends React.Component {
         return (
             <Layout>
                 {this.renderOrbits()}
-                {this.renderGeometricCorrection()}
+                {this.props.sensor !== ALOS_2 ? this.renderGeometricCorrection() : null}
                 {this.renderSpatialSpeckleFilter()}
                 {this.usingSpatialSpeckleFilter() ? this.renderMultitemporalSpeckleFilter() : null}
                 {this.renderOutlierRemoval()}
@@ -381,10 +383,11 @@ class _Options extends React.Component {
 
 }
 
-const modelToValues = model => {
+const modelToValues = (model, {defaultOrbits} = {}) => {
     const [strongScattererValue1, strongScattererValue2] = model.strongScattererValues || [7, 2]
     return ({
         ...model,
+        ...defaultOrbits && {orbits: model.orbits ?? defaultOrbits},
         strongScattererValue1,
         strongScattererValue2
     })
@@ -417,8 +420,10 @@ export const Options = compose(
 )
 
 Options.propTypes = {
+    defaultOrbits: PropTypes.arrayOf(PropTypes.string),
     showStrongScatterers: PropTypes.bool,
     disabled: PropTypes.any,
     recipeId: PropTypes.string,
+    sensor: PropTypes.string,
     sources: PropTypes.any
 }
