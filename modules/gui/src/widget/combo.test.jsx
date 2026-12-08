@@ -91,6 +91,20 @@ describe('a picker that stays open, keeping what is chosen', () => {
 })
 
 describe('an ordinary selector', () => {
+    it('lets the user edit a selected numeric label with the keyboard', async () => {
+        const years = [2000, 2014].map(year => ({label: year, value: year}))
+        await show(<Selector options={years} initialValue={2000}/>)
+        await act(async () => input().focus())
+
+        await press('ArrowRight')
+
+        expect(input().value).toBe('2000')
+        expect(input().selectionStart).toBe(4)
+        await typeFilter('2014')
+        await click(option('2014'))
+        expect(chosen).toEqual([2014])
+    })
+
     it('closes on a choice, and opens again with it highlighted', async () => {
         await show(<Selector options={LETTERS}/>)
         await click(input())
@@ -145,8 +159,8 @@ const KeepingPicker = ({options}) => (
     />
 )
 
-const Selector = ({options}) => {
-    const [value, setValue] = useState()
+const Selector = ({options, initialValue}) => {
+    const [value, setValue] = useState(initialValue)
     return (
         <Combo
             options={options}
