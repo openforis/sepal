@@ -16,3 +16,5 @@ services:
       - ${SEPAL_PROJECT_DIR}/modules/gateway/lib/shared/node_modules:/usr/local/src/sepal/lib/js/shared/node_modules
       # module
       - ${SEPAL_PROJECT_DIR}/modules/gateway:/usr/local/src/sepal/modules/gateway
+      # The composed credential test exercises the real User routes and SSH-key handler.
+      - ${SEPAL_PROJECT_DIR}/modules/user:/usr/local/src/sepal/modules/user:ro

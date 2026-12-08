@@ -8,7 +8,7 @@ import unittest
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from select_jobs import changed_paths, select_jobs  # noqa: E402
+from select_jobs import REPO_ROOT, changed_paths, select_jobs  # noqa: E402
 
 SHARED = {'module': 'lib/js/shared', 'lock': 'modules/worker/lib/shared/package-lock.json'}
 GEE = {'module': 'modules/gee', 'libs': 'lib/js/shared lib/js/ee'}
@@ -60,6 +60,13 @@ class SelectJobsTest(unittest.TestCase):
         jobs = select_jobs(['modules/user-files/src/main.js'], self.root, MODULES)
 
         self.assertEqual(jobs['tests'], [USER_FILES])
+
+    def test_the_real_matrix_runs_gateway_for_changes_to_either_composed_module(self):
+        for path in ['modules/gateway/src/user.js', 'modules/user/src/routes.js']:
+            with self.subTest(path=path):
+                jobs = select_jobs([path], REPO_ROOT)
+
+                self.assertIn('modules/gateway', [entry['module'] for entry in jobs['tests']])
 
     def test_a_shared_library_change_runs_every_module_that_links_it(self):
         jobs = select_jobs(['lib/js/shared/src/log.js'], self.root, MODULES)

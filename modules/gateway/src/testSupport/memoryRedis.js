@@ -16,6 +16,16 @@ export class MemoryRedis {
         return 'OK'
     }
 
+    async mGet(keys) {
+        return keys.map(key => this.values.get(key) ?? null)
+    }
+
+    // One batch, of the keys starting with what precedes the pattern's trailing `*`.
+    async* scanIterator({MATCH}) {
+        const prefix = MATCH.replace(/\*$/, '')
+        yield [...this.values.keys()].filter(key => key.startsWith(prefix))
+    }
+
     async del(key) {
         return this.values.delete(key) ? 1 : 0
     }

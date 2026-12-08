@@ -76,6 +76,10 @@ jobs:
           done
       - run: npm ci
         working-directory: ${{matrix.module}}
+      - name: Install the module exercised by composed tests
+        if: matrix.testWith
+        run: npm ci
+        working-directory: ${{matrix.testWith}}
       # SEPAL's own image, for its locale and extensions
       - name: Start Postgres
         if: matrix.postgres

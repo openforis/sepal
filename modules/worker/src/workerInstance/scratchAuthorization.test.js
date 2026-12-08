@@ -94,7 +94,7 @@ const scenario = (context, apiKey) => {
     const provisioner = createDockerInstanceProvisioner({
         config: {dockerPort: 2375, dockerEntryPoint: 'v1.44', sepalHostDataDir: '/data'},
         instanceTypes: [{id: 'T3aSmall', ramBytes: 2 ** 31, devices: []}],
-        sandboxSessionApiKey: apiKey, userPublicKeys: {publicKey: async () => ''},
+        sandboxSessionApiKey: apiKey, sandboxUsers: {sandboxUser: async () => ({publicKey: '', googleProjectId: null})},
     })
     const claims = {sessionIdForInstance: async () => SESSION_ID, release: async () => true}
     const {instanceManager: manager} = createWorkerInstanceComponent({claims, provider, provisioner, instanceTypes: []})

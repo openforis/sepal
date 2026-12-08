@@ -19,43 +19,86 @@ export class GoogleService {
         this.#clock = clock
     }
 
+    // Connecting replaces the whole grant, whatever a refresh in flight started from.
+    async saveTokens(username, tokens) {
+        await this.#repository.updateGoogleTokens(username, tokens)
+        return this.#grantChanged(username)
+    }
+
+    // Revokes the grant with Google, then clears it. Only that grant is cleared: one refreshed meanwhile still is it,
+    // one connected meanwhile is not. A grant Google could not revoke is cleared all the same.
+    async disconnect(username) {
+        const revoked = await this.#storedTokens(username)
+        if (revoked) {
+            try {
+                await this.#googleOAuth.revokeTokens(revoked)
+            } catch (error) {
+                log.info(`Failed to revoke Google tokens for '${username}': ${error.message}`)
+            }
+            await this.#clearGrant(username, revoked.refreshToken)
+        }
+        return this.#grantChanged(username)
+    }
+
+    // A refresh writes only onto the grant it started from. When the grant changed while Google was answering,
+    // the answer is discarded and the grant that replaced it is used: a disconnect stays disconnected, a reconnect
+    // or a competing refresh keeps its token. A token Google has rejected is cleared rather than kept: it would
+    // fail on every attempt.
+    async refreshGoogleTokens(username) {
+        const tokens = await this.#storedTokens(username)
+        if (!tokens || !dueForRefresh(tokens, this.#clock())) {
+            return tokens
+        }
+        const refreshed = await this.#refreshOrReject(username, tokens)
+        if (await this.#repository.updateGoogleTokensIfUnchanged(username, tokens, refreshed)) {
+            return (await this.#grantChanged(username)).googleTokens
+        }
+        log.debug(`Google credentials of '${username}' changed during a refresh; using the current ones`)
+        return this.#storedTokens(username)
+    }
+
+    async updateProject(username, {projectId, legacyProject}) {
+        if (await this.#repository.updateGoogleProject(username, {projectId, legacyProject})) {
+            await this.#grantChanged(username)
+        }
+    }
+
+    async #clearGrant(username, refreshToken) {
+        const tokens = await this.#storedTokens(username)
+        if (tokens?.refreshToken === refreshToken
+            && !await this.#repository.updateGoogleTokensIfUnchanged(username, tokens, null)) {
+            await this.#clearGrant(username, refreshToken)
+        }
+    }
+
+    async #refreshOrReject(username, tokens) {
+        try {
+            return await this.#googleOAuth.refreshAccessToken(tokens)
+        } catch (error) {
+            if (error instanceof InvalidTokenError) {
+                log.info(`Invalid Google refresh token for '${username}'; clearing stored credentials`)
+                return null
+            }
+            throw error
+        }
+    }
+
     // The credentials file is best-effort: the database is the source of truth, and the gee module
     // reads tokens off the user as well as off the file, so a file that cannot be written must not
     // fail the request.
-    async saveTokens(username, tokens) {
-        await this.#repository.updateGoogleTokens(username, tokens)
+    async #grantChanged(username) {
+        const user = await this.#repository.findByUsername(username)
         try {
-            await this.#saveCredentials(username, tokens)     // saveCredentials(null) deletes the file
+            await this.#saveCredentials(username, user.googleTokens)     // saveCredentials(null) deletes the file
         } catch (error) {
             log.warn(`Failed to write EE credentials file for '${username}': ${error.message}`)
         }
-        const user = await this.#repository.findByUsername(username)
         this.#publishUserUpdated(user)
         return user
     }
 
-    // A token Google has rejected is cleared rather than kept: it would fail on every attempt.
-    async refreshGoogleTokens(username, passedTokens) {
-        const tokens = passedTokens ?? (await this.#repository.findByUsername(username)).googleTokens
-        if (!tokens) {
-            return null
-        }
-        if (!dueForRefresh(tokens, this.#clock())) {
-            return tokens
-        }
-        let refreshed
-        try {
-            refreshed = await this.#googleOAuth.refreshAccessToken(tokens)
-        } catch (error) {
-            if (error instanceof InvalidTokenError) {
-                log.info(`Invalid Google refresh token for '${username}'; clearing stored credentials`)
-                refreshed = null
-            } else {
-                throw error
-            }
-        }
-        await this.saveTokens(username, refreshed)
-        return refreshed
+    async #storedTokens(username) {
+        return (await this.#repository.findByUsername(username))?.googleTokens ?? null
     }
 }
 

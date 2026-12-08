@@ -95,6 +95,21 @@ test('userToMap reproduces the public API contract (dates as ISO-8601 strings, n
     assert.equal('token' in map, false)
 })
 
+test('userToMap hands out the access token and project of a grant, never its refresh token', () => {
+    const user = rowToUser({
+        ...baseRow,
+        google_refresh_token: 'r',
+        google_access_token: 'a',
+        google_access_token_expiration: new Date('2024-04-02T03:04:05.000Z'),
+        google_project_id: 'proj'
+    })
+    assert.deepEqual(userToMap(user).googleTokens, {
+        accessToken: 'a',
+        accessTokenExpiryDate: new Date('2024-04-02T03:04:05.000Z').getTime(),
+        projectId: 'proj'
+    })
+})
+
 test('userToMap with withGoogleTokens=false nulls the tokens field', () => {
     const user = rowToUser({...baseRow, google_refresh_token: 'r', google_access_token: 'a'})
     assert.equal(userToMap(user, false).googleTokens, null)

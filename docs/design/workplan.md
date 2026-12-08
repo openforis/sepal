@@ -679,6 +679,9 @@ The panel offers `DECISION_TREE`, which execution does not construct. Resolve th
 A `RECIPE` training dataset currently counts as data without assessing what its provider supplies; extend
 operation-scoped `TRAINING_DATA` requirements before claiming that reuse is validated.
 
+Proposed: [GEDI calibrated with field plots](recipes/regression-gedi-calibration.md), a training data set whose
+GEDI footprints are valued by a model fitted to local plots.
+
 ### Remapping
 
 Used-band checks and automatic source recovery are implemented. Unused-selection policy remains above.

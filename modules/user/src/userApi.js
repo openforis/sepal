@@ -8,7 +8,7 @@ import {LoginThrottle} from './loginThrottle.js'
 import {renderGroup, renderPasswd, snapshotVersion} from './nss.js'
 import {recaptcha} from './recaptcha.js'
 import {generateToken, getOrGenerateToken, isExpired} from './tokens.js'
-import {userToMap} from './user.js'
+import {toPublicGoogleTokens, userToMap} from './user.js'
 import {DuplicateUserError} from './userRepository.js'
 import {isText, isValidEmail, isValidPassword, isValidUsername} from './validation.js'
 
@@ -53,7 +53,7 @@ export class UserApi {
             await this.#repository.setLastLoginTime(user.username)
             await this.#maybeRehashPassword(user, password)
             try {
-                await this.#googleService.refreshGoogleTokens(user.username, user.googleTokens)
+                await this.#googleService.refreshGoogleTokens(user.username)
             } catch (error) {
                 log.warn(`Google token refresh failed for '${user.username}': ${error.message}`)
             }
@@ -86,6 +86,20 @@ export class UserApi {
             return
         }
         ctx.body = userToMap(user)
+    }
+
+    // What the worker starts a user's sandbox with: the public half of the keypair SEPAL generated for the user, which
+    // the sandbox authorizes for ssh, and the Google project its Earth Engine credentials default to, never the tokens.
+    // The key file itself is readable only by the user.
+    async sandboxUser(ctx) {
+        const username = ctx.query.username
+        const user = isText(username) ? await this.#repository.findByUsername(username) : null
+        if (!user?.sshPublicKey) {
+            ctx.status = 404
+            ctx.body = {message: 'SSH public key not found'}
+            return
+        }
+        ctx.body = {publicKey: user.sshPublicKey, googleProjectId: user.googleTokens?.projectId ?? null}
     }
 
     // Google tokens are left out of a listing.
@@ -403,13 +417,13 @@ export class UserApi {
         ctx.redirect(destination)
     }
 
-    // No tokens are passed: refreshGoogleTokens loads the user's stored ones itself.
+    // Module-to-module only: the gateway refuses it from outside.
     async refreshGoogleAccessToken(ctx) {
         const {username} = ctx.state.currentUser
         const tokens = await this.#googleService.refreshGoogleTokens(username)
         ctx.set('sepal-user-updated', username)
         if (tokens) {
-            ctx.body = tokens
+            ctx.body = toPublicGoogleTokens(tokens)
         } else {
             ctx.status = 204
         }
@@ -417,32 +431,19 @@ export class UserApi {
 
     async revokeGoogleAccess(ctx) {
         const {username} = ctx.state.currentUser
-        const user = await this.#repository.findByUsername(username)
-        if (user.googleTokens) {
-            try {
-                await this.#googleOAuth.revokeTokens(user.googleTokens)
-            } catch (error) {
-                log.info(`Failed to revoke Google tokens for '${username}': ${error.message}`)
-            }
-        }
-        const updated = await this.#googleService.saveTokens(username, null)
+        const updated = await this.#googleService.disconnect(username)
         ctx.set('sepal-user-updated', username)
         ctx.body = userToMap(updated)
     }
 
     async updateGoogleProject(ctx) {
         const {username} = ctx.state.currentUser
-        const user = await this.#repository.findByUsername(username)
-        if (user.googleTokens) {
-            const legacyProject = ctx.query.legacyProject === 'true'
-            const tokens = {
-                ...user.googleTokens,
-                projectId: legacyProject ? null : (ctx.query.projectId ?? null),
-                legacyProject
-            }
-            await this.#googleService.saveTokens(username, tokens)
-            ctx.set('sepal-user-updated', username)
-        }
+        const legacyProject = ctx.query.legacyProject === 'true'
+        await this.#googleService.updateProject(username, {
+            projectId: legacyProject ? null : (ctx.query.projectId ?? null),
+            legacyProject
+        })
+        ctx.set('sepal-user-updated', username)
         ctx.status = 204
     }
 

@@ -24,8 +24,8 @@ export DEPLOY_ENVIRONMENT=OPS
 export DOCKER_BUILDKIT=1 
 # The Compose project of every test container, network, volume and image of Jenkins builds
 export TEST_PROJECT=sepal-jenkins-tests
-# The suites and images this job last tested successfully
-export TEST_RECORD=${JENKINS_HOME}/sepal-tests/${JOB_NAME}
+# Every passing fingerprint is reusable by any job on this host
+export TEST_CACHE=${JENKINS_HOME}/sepal-test-passes.sqlite
 TESTS=${WORKSPACE}/ci/test-images.sh
 # What builds leave behind; cleanup removes the images no container uses
 CI_IMAGES=("${DOCKER_REGISTRY_HOST}/openforis/*" openforis/sandbox-base)
@@ -162,7 +162,7 @@ trap 'stop_progress; clean_up' EXIT
 logged leftovers cleanup "${TESTS}" clean "${CI_IMAGES[@]}"
 
 if [[ ${SKIP_TESTS:-} == true ]]; then
-  warn "SKIP_TESTS: pushing untested images; this job's test record stays as it is"
+  warn "SKIP_TESTS: pushing untested images; no passing fingerprints are added"
 fi
 tests begin
 # The checks that need no image of this build
@@ -243,4 +243,3 @@ logged registry logout docker logout "${DOCKER_REGISTRY_HOST}"
 
 clean_up
 trap - EXIT
-tests record

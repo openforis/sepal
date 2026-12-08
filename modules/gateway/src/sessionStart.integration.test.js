@@ -6,6 +6,7 @@ import express from 'express'
 import Session from 'express-session'
 import {firstValueFrom, Subject} from 'rxjs'
 
+import {ACCOUNT_MANAGEMENT_ROLE} from '#sepal/currentUser'
 import {configureNoLogging} from '#sepal/log'
 
 import {MemoryRedis} from './testSupport/memoryRedis.js'
@@ -55,7 +56,7 @@ describe('starting a browser session on a session another user holds', () => {
         const response = await gateway.login('bob', alice)
 
         assert.equal(response.status, 200)
-        assert.deepEqual(response.body, {id: 2, username: 'bob', status: 'ACTIVE', roles: ['application_admin']})
+        assert.deepEqual(response.body, {id: 2, username: 'bob', status: 'ACTIVE', roles: ['application_admin', ACCOUNT_MANAGEMENT_ROLE]})
         assert.deepEqual(await gateway.sessionUsernames(), ['bob'])
     })
 

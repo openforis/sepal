@@ -19,6 +19,30 @@ protection is absent or cannot be verified. Only explicit `DEPLOY_ENVIRONMENT=DE
 retains the normal mount. Managed directory paths must be real directories;
 credential deletion refuses symlinks instead of reporting success.
 
+## Google credentials
+
+The Google refresh token never leaves this module: responses, events and the refresh answer carry only
+`accessToken`, `accessTokenExpiryDate` and `projectId` (`toPublicGoogleTokens`). A refresh writes onto the grant it
+started from only (`updateGoogleTokensIfUnchanged`, compared by refresh token, access token and expiry); when the grant
+changed meanwhile, the current one is used. A disconnect clears only the grant it revoked, so a reconnect made while
+Google revokes survives. A project update changes the project alone, of a connected account only.
+`/sandbox-user` serves the worker the SSH public key and selected project a sandbox starts with. See
+[sandbox Earth Engine credentials](../../docs/design/sandbox-earth-engine-credentials.md).
+
+## Account management
+
+Sensitive account routes use `requireAccountManagement` from the shared `currentUser` guards (re-exported by
+`src/currentUser.js`). The gateway grants the request-local `account_management` role to browser-session and
+username/password authentication, never workload API keys. It is not a stored user role. Password and profile
+changes, privacy consent, SSH-key listing/addition/removal, Google linking/disconnection and project selection
+require it. An administrator role alone does not bypass this guard. Ordinary profile reads and Google
+access-token refresh remain authenticated operations without this permission.
+
+For live deployments that introduce a new request permission, Gateway must supply it before User starts requiring
+it to avoid a temporary 403 on legitimate account changes. Update the existing Gateway first when uninterrupted
+account management is required; normal module startup order remains backend-first. A stopped installation can
+start both new versions before accepting traffic.
+
 ## Login throttling
 
 `/authenticate` (gateway) and `/auth/password` (ssh-gateway) share one in-memory `LoginThrottle`. Per 15 minutes

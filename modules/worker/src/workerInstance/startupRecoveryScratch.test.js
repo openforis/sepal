@@ -191,7 +191,7 @@ const aScenario = (context, {pooled = false} = {}) => {
         config: {dockerPort: 2375, dockerEntryPoint: 'v1.44', sepalHostDataDir: '/data'},
         instanceTypes: [{id: 'T3aSmall', ramBytes: 2 ** 31, devices: []}],
         sandboxSessionApiKey: {apiKeyForSession: async () => 'session-key'},
-        userPublicKeys: {publicKey: async () => ''},
+        sandboxUsers: {sandboxUser: async () => ({publicKey: '', googleProjectId: null})},
     })
     const {instanceManager: manager} = createWorkerInstanceComponent({claims, provider, provisioner, instanceTypes: []})
     context.after(async () => {

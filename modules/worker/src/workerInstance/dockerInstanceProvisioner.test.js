@@ -16,7 +16,8 @@ import {createApiKeyRetryWrapper, NULL_API_KEY_IMPL} from './sandboxSessionApiKe
 const SESSION_API_KEY = {apiKeyForSession: async () => 'session-key'}
 
 const userPublicKey = username => `ssh-rsa AAAAB3NzaC1yc2E Sandbox key for ${username}`
-const USER_PUBLIC_KEYS = {publicKey: async username => userPublicKey(username)}
+const GOOGLE_PROJECT_ID = 'a-project'
+const SANDBOX_USERS = {sandboxUser: async username => ({publicKey: userPublicKey(username), googleProjectId: GOOGLE_PROJECT_ID})}
 
 const CONFIG = {
     workerAmiVersion: '5.1.0',
@@ -100,7 +101,7 @@ describe('buildContainerBody — SANDBOX', () => {
             config: cfg,
             instanceTypes: INSTANCE_TYPES,
             sandboxSessionApiKey: SESSION_API_KEY,
-            userPublicKeys: USER_PUBLIC_KEYS,
+            sandboxUsers: SANDBOX_USERS,
         })
         return provisioner.provisionInstance(makeInstance())
     }
@@ -123,6 +124,11 @@ describe('buildContainerBody — SANDBOX', () => {
     test('Env contains the public key of the reservation\'s user', async () => {
         await runProvision()
         assert.ok(capturedBody.Env.includes(`USER_PUBLIC_KEY=${userPublicKey('alice')}`))
+    })
+
+    test('Env contains the Google project of the reservation\'s user', async () => {
+        await runProvision()
+        assert.ok(capturedBody.Env.includes(`SEPAL_GOOGLE_PROJECT_ID=${GOOGLE_PROJECT_ID}`))
     })
 
     test('Env contains the session api key', async () => {
@@ -188,7 +194,7 @@ describe('buildContainerBody — SANDBOX', () => {
             config: CONFIG,
             instanceTypes: INSTANCE_TYPES,
             sandboxSessionApiKey: SESSION_API_KEY,
-            userPublicKeys: USER_PUBLIC_KEYS,
+            sandboxUsers: SANDBOX_USERS,
         })
         await provisioner.provisionInstance(makeInstance({type: 'G5Xlarge'}))
         assert.deepEqual(capturedBody.HostConfig.Devices, [
@@ -247,7 +253,7 @@ describe('buildContainerBody — SANDBOX', () => {
             config: CONFIG,
             instanceTypes: INSTANCE_TYPES,
             sandboxSessionApiKey: SESSION_API_KEY,
-            userPublicKeys: USER_PUBLIC_KEYS,
+            sandboxUsers: SANDBOX_USERS,
         })
         await provisioner.provisionInstance(makeInstance({type: 'G5Xlarge'}))
         assert.ok(capturedBody.Env.includes('SEPAL_INSTANCE_TYPE=g5.xlarge'))
@@ -271,7 +277,7 @@ describe('buildContainerBody — SANDBOX', () => {
             config: CONFIG,
             instanceTypes: INSTANCE_TYPES,
             sandboxSessionApiKey: SESSION_API_KEY,
-            userPublicKeys: USER_PUBLIC_KEYS,
+            sandboxUsers: SANDBOX_USERS,
             extraHosts: ['sepal.example.com:host-gateway'],
         })
         await provisioner.provisionInstance(makeInstance())
@@ -306,7 +312,7 @@ describe('provisionInstance sequence', () => {
             config: CONFIG,
             instanceTypes: INSTANCE_TYPES,
             sandboxSessionApiKey: SESSION_API_KEY,
-            userPublicKeys: USER_PUBLIC_KEYS,
+            sandboxUsers: SANDBOX_USERS,
         })
         await provisioner.provisionInstance(makeInstance())
         const paths = calls.map(c => `${c.method} ${new URL(c.url).pathname}`)
@@ -350,7 +356,7 @@ describe('provisionInstance on a scratch device', () => {
         config: CONFIG,
         instanceTypes: INSTANCE_TYPES,
         sandboxSessionApiKey: SESSION_API_KEY,
-        userPublicKeys: USER_PUBLIC_KEYS,
+        sandboxUsers: SANDBOX_USERS,
     })
 
     const formatName = 'sandbox.format-tmp.inst-abc123'
@@ -472,7 +478,7 @@ describe('provisionInstance deletes .worker containers only', () => {
             config: CONFIG,
             instanceTypes: INSTANCE_TYPES,
             sandboxSessionApiKey: SESSION_API_KEY,
-            userPublicKeys: USER_PUBLIC_KEYS,
+            sandboxUsers: SANDBOX_USERS,
         })
         await provisioner.provisionInstance(makeInstance())
 
@@ -751,7 +757,7 @@ describe('apiKey retry', () => {
             config: CONFIG,
             instanceTypes: INSTANCE_TYPES,
             sandboxSessionApiKey: retryWrapper,
-            userPublicKeys: USER_PUBLIC_KEYS,
+            sandboxUsers: SANDBOX_USERS,
         })
         await provisioner.provisionInstance(makeInstance())
 
@@ -804,7 +810,7 @@ describe('user public key', () => {
             config: CONFIG,
             instanceTypes: INSTANCE_TYPES,
             sandboxSessionApiKey: SESSION_API_KEY,
-            userPublicKeys: {publicKey: async () => { throw new Error('user module unavailable') }},
+            sandboxUsers: {sandboxUser: async () => { throw new Error('user module unavailable') }},
         })
 
         await assert.rejects(provisioner.provisionInstance(makeInstance()), /user module unavailable/)
@@ -894,9 +900,9 @@ describe('release during provisioning', () => {
                     await pauseLookup('API key lookup')
                     return 'session-key'
                 }},
-                userPublicKeys: {publicKey: async username => {
+                sandboxUsers: {sandboxUser: async username => {
                     await pauseLookup('public key lookup')
-                    return userPublicKey(username)
+                    return {publicKey: userPublicKey(username), googleProjectId: null}
                 }},
             })
             const provider = {
@@ -935,7 +941,7 @@ describe('release during provisioning', () => {
         setupFetchMock()
         const provisioner = createDockerInstanceProvisioner({
             config: CONFIG, instanceTypes: INSTANCE_TYPES,
-            sandboxSessionApiKey: SESSION_API_KEY, userPublicKeys: USER_PUBLIC_KEYS,
+            sandboxSessionApiKey: SESSION_API_KEY, sandboxUsers: SANDBOX_USERS,
         })
         await assert.rejects(provisioner.provisionInstance(instance, {isCurrent: () => false}), {name: 'ProvisioningCanceled'})
         assert.equal(globalThis.fetch.mock.callCount(), 0)
@@ -953,7 +959,7 @@ describe('release during provisioning', () => {
             setupFetchMock()
             const provisioner = createDockerInstanceProvisioner({
                 config: CONFIG, instanceTypes: INSTANCE_TYPES,
-                sandboxSessionApiKey: SESSION_API_KEY, userPublicKeys: USER_PUBLIC_KEYS,
+                sandboxSessionApiKey: SESSION_API_KEY, sandboxUsers: SANDBOX_USERS,
             })
             await assert.rejects(provisioner.provisionInstance({...instance, ...invalid}), /Unknown instance type|No worker type/)
             assert.ok(callsOf(globalThis.fetch).every(([, options]) => options.method === 'GET'))
@@ -1040,7 +1046,7 @@ describe('waitUntilDockerIsAvailable', () => {
             config: CONFIG,
             instanceTypes: INSTANCE_TYPES,
             sandboxSessionApiKey: SESSION_API_KEY,
-            userPublicKeys: USER_PUBLIC_KEYS,
+            sandboxUsers: SANDBOX_USERS,
             _dockerRetryDelayMs: 0,
         })
         assert.equal(await provisioner.provisionInstance(makeInstance()), undefined)

@@ -19,7 +19,7 @@ trap stop_progress EXIT
 # name operation command... → runs the command, without colours, with its output in the operation's log; fails as
 # the command fails
 function logged {
-    local name=$1 operation=$2 log started=$SECONDS status statuses details progress=() interrupted=0 handlers
+    local name=$1 operation=$2 log started=$SECONDS status statuses details progress=() interrupted=0 handlers success=passed
     shift 2
     log=$BUILD_LOGS/$name.${operation// /-}.log
     mkdir -p "$BUILD_LOGS" || return
@@ -58,7 +58,8 @@ function logged {
     details=$(tail -n 20 "$log")
     # One write, so a section is never left open
     printf '%s\n' "Details of $name: $operation" ${details:+"$details"} "Full log: $(link "$log")"
-    echo "$name: $operation ${PASSED}passed${PLAIN} in $(duration $((SECONDS - started)))"
+    if [[ $operation == 'test image' ]]; then success=ready; fi
+    echo "$name: $operation ${PASSED}${success}${PLAIN} in $(duration $((SECONDS - started)))"
 }
 
 function warn {

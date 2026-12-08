@@ -18,9 +18,21 @@ are not references. `classifier` configures the classifier: random forest, gradi
 | `EE_TABLE` | the table's rows, read into `referenceData` (`x`, `y`, `value`) when the data set is applied | no |
 | `SAMPLE_IMAGE` | samples of an image or recipe, taken in the editor and stored in `referenceData` | no |
 | `RECIPE` | none stored: execution reads another Regression's training data (`getTrainingData$`) | yes |
+| `GEDI_CALIBRATED` | GEDI footprints within the first input image, valued by a model fitted to field plots, into `referenceData` when the data set is applied | no |
 
-A table or sampled image is not read again when the recipe runs: what `referenceData` stores is what is trained on, and
-a data set storing none contributes none. A `RECIPE` data set's points are unknown until execution reads them.
+A table, sampled image or calibration is not read again when the recipe runs: what `referenceData` stores is what is
+trained on, and a data set storing none contributes none. A `RECIPE` data set's points are unknown until execution reads them.
+
+A `GEDI_CALIBRATED` data set calibrates GEDI with field plots as Bullock et al. 2023 do
+([design](../design/recipes/regression-gedi-calibration.md)): each plot in its table is paired with the nearest
+suitable shot, plot values are fitted to the shots' metrics by ordinary least squares, and at most `footprintCount`
+footprints within the recipe's first input image are valued by that fit
+(`lib/js/ee/src/regression/gediCalibration.js`). Its editor calibrates the draft through
+`POST /api/gee/regression/gediCalibration` and shows the fit; once that pairs enough plots - a coefficient's worth for
+each predictor and the constant, and two - it values the footprints through `POST /api/gee/regression/gediFootprints`,
+and Apply waits for them and stores them. Footprints are not valued as the recipe runs: Earth Engine trains as a map is
+created, and calibrating nationally within that request does not finish. Changing the input imagery's area afterwards
+leaves the stored footprints as they are until the data set is applied again.
 
 ## Configuration checks
 
@@ -36,7 +48,7 @@ readiness finding ([Execution readiness](../design/recipes/source-resolution.md#
   the Regression, though its own description reads nothing of it;
 - the asset export refuses it: `Recipe X cannot run: NO_TRAINING_DATA`.
 
-Applying a data set that stores points, or reads them from another recipe, clears all of these. Input imagery is
+Applying a data set that stores points or reads them from another recipe clears all of these. Input imagery is
 judged by the shared input rule: a Regression listing no input image cannot run, and its IMG button is marked as
 unfinished, saying "Please add at least one image.", once its wizard has moved on from it, or at once for a Regression
 already set up. The Regression stays
@@ -64,4 +76,8 @@ Known limitations and follow-ups are tracked in the [workplan](../design/workpla
 - `modules/gui/src/app/home/body/process/recipe/regression/trainingDataReadiness.test.jsx`: TRN/layer/Retrieve
   agreement, empty data, draft Apply/Cancel and a table changed while its rows load.
 - `modules/gee/test/jobs/task/export/imageAssetExport.test.js`: direct/downstream refusal and export after repair.
+- `modules/gui/src/app/home/body/process/recipe/regression/gediCalibration.test.jsx`: the calibration editor's
+  footprints and Apply, a draft edited or answered late, failures, Cancel, and a calibration storing no footprints.
+- `modules/gee/verify/regressionGediCalibration.mjs` (live): pairing, the fit against plain-JavaScript least squares,
+  footprint values and the too-few-pairs failure.
 These establish readiness, not statistical adequacy or successful training on arbitrary inputs.

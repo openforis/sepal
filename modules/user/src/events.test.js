@@ -23,7 +23,7 @@ const user = {
     revision: 7
 }
 
-test('userToEventMap carries the event payload shape (no googleUser/admin; 4-field googleTokens; the revision)', () => {
+test('userToEventMap carries the event payload shape (no googleUser/admin; googleTokens without the refresh token; the revision)', () => {
     assert.deepEqual(userToEventMap(user), {
         id: 10006,
         name: 'Look One',
@@ -31,7 +31,7 @@ test('userToEventMap carries the event payload shape (no googleUser/admin; 4-fie
         email: 'l1@example.org',
         organization: 'FAO',
         intendedUse: 'mapping',
-        googleTokens: {accessToken: 'a', accessTokenExpiryDate: 123, refreshToken: 'r', projectId: 'p'},
+        googleTokens: {accessToken: 'a', accessTokenExpiryDate: 123, projectId: 'p'},
         emailNotificationsEnabled: true,
         manualMapRenderingEnabled: false,
         privacyPolicyAccepted: true,

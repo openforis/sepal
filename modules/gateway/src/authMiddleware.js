@@ -4,6 +4,7 @@ import {get$, post$} from '#sepal/httpClient'
 import {getLogger} from '#sepal/log'
 
 import modules from '../config/modules.json' with {type: 'json'}
+import {apiKeyOwner, INTERNAL_ADMIN_HEADER} from './apiKeys.js'
 import {urlTag, usernameTag} from './tag.js'
 import {getRequestUser, setApiKeyContext, setRequestUser} from './user.js'
 import {userSessionStarter} from './userSession.js'
@@ -11,20 +12,7 @@ import {userSessionStarter} from './userSession.js'
 const log = getLogger('authMiddleware')
 
 const AUTHENTICATION_URL = `http://${modules.user}/authenticate`
-const API_KEY_AUTH_URL = `http://${modules.worker}/sessions/api-key-authenticate`
-const TASK_API_KEY_AUTH_URL = `http://${modules.taskManager}/tasks/api-key-authenticate`
-const TASK_API_KEY_PREFIX = 'task_'
 const USER_LOOKUP_URL = `http://${modules.user}/info`
-
-// sepal-user header the gateway sends itself to call [ADMIN] endpoints internally.
-const INTERNAL_ADMIN_HEADER = {
-    'sepal-user': JSON.stringify({
-        username: 'sepal-gateway',
-        roles: ['application_admin'],
-        status: 'ACTIVE',
-        systemUser: true
-    })
-}
 
 const OK = 200
 const UNAUTHORIZED = 401
@@ -128,24 +116,12 @@ const AuthMiddleware = (userStore, ensureSessionFor) => {
             }
 
             const authenticateApiKey$ = apiKey =>
-                apiKey.startsWith(TASK_API_KEY_PREFIX)
-                    ? keyOwner$(TASK_API_KEY_AUTH_URL, apiKey, ({username, taskId}) => loadUser$(username, {workerType: 'task', taskId}))
-                    : keyOwner$(API_KEY_AUTH_URL, apiKey, ({username, sessionId, workerType}) => loadUser$(username, {sessionId, workerType}))
-
-            const keyOwner$ = (url, apiKey, authorized$) =>
-                post$(url, {
-                    body: {apiKey},
-                    headers: INTERNAL_ADMIN_HEADER,
-                    responseType: 'json',
-                    validStatuses: [OK, UNAUTHORIZED]
-                }).pipe(switchMap(response => {
-                    switch (response.statusCode) {
-                        case OK:
-                            req.authenticatedWithApiKey = true
-                            return authorized$(response.body)
-                        case UNAUTHORIZED: return unauthorized$('')
-                        default: return failure$('', response)
+                from(apiKeyOwner(apiKey)).pipe(switchMap(owner => {
+                    if (!owner) {
+                        return unauthorized$('')
                     }
+                    req.authenticatedWithApiKey = true
+                    return loadUser$(owner.username, owner.context)
                 }))
 
             const loadUser$ = (username, apiKeyContext = null) =>

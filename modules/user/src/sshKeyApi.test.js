@@ -165,36 +165,6 @@ describe('GET /auth/authorized-keys', () => {
     })
 })
 
-describe('GET /sandbox-public-key', () => {
-    test('serves the SEPAL key as plain text, without the user\'s own keys', async () => {
-        const alice = anActiveUser('alice', {sshPublicKey: SEPAL_KEY})
-        await api.add(request(alice, {body: {publicKey: `ssh-ed25519 ${ED25519}`}}))
-        const ctx = usernameQuery(alice.username)
-
-        await api.sandboxPublicKey(ctx)
-
-        assert.equal(ctx.type, 'text/plain')
-        assert.equal(ctx.body, SEPAL_KEY)
-    })
-
-    test('is not found for a user without a SEPAL key', async () => {
-        const alice = anActiveUser('alice', {sshPublicKey: null})
-        const ctx = usernameQuery(alice.username)
-
-        await api.sandboxPublicKey(ctx)
-
-        assert.equal(ctx.status, 404)
-    })
-
-    test('is not found for an unknown user', async () => {
-        const ctx = usernameQuery('nobody')
-
-        await api.sandboxPublicKey(ctx)
-
-        assert.equal(ctx.status, 404)
-    })
-})
-
 let users
 let keys
 let notices

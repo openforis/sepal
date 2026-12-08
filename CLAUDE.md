@@ -245,8 +245,9 @@ pulls), changing no running container, then recreates containers on every host a
 the gui last, on its own (`deploy-run-gui.yml`).
 
 Jenkins runs the suites in `ci/tests.yml` through `ci/test-images.sh` before publishing. Regular builds reuse
-passing results for unchanged test and service images. Clean builds run every suite. An explicit
-`SKIP_TESTS=true` skips the gate and leaves the saved test record unchanged.
+passing fingerprints across jobs for matching test images, service images and runtime configuration. Each
+pass is saved immediately, and a failure invalidates its matching fingerprint. Clean builds run every suite.
+An explicit `SKIP_TESTS=true` skips the gate and adds no passing fingerprints.
 
 A module with tests gives its Dockerfile a `test` stage before the final stage. Its default command runs the
 suite and exits. List the suite and its dependencies in `ci/tests.yml` so Jenkins can build those services

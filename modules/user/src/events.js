@@ -1,7 +1,9 @@
 import {Subject} from 'rxjs'
 
+import {toPublicGoogleTokens} from './user.js'
+
 // The RabbitMQ payload shape, also relayed over the gateway websocket — the Java User.toMap() (NOT the endpoint
-// userToMap): no googleUser, no admin, and googleTokens has only 4 fields (no legacyProject). The revision lets
+// userToMap): no googleUser and no admin. The revision lets
 // consumers ignore an update that arrives after a newer one.
 const userToEventMap = user => ({
     id: user.id,
@@ -10,14 +12,7 @@ const userToEventMap = user => ({
     email: user.email,
     organization: user.organization,
     intendedUse: user.intendedUse,
-    googleTokens: user.googleTokens
-        ? {
-            accessToken: user.googleTokens.accessToken,
-            accessTokenExpiryDate: user.googleTokens.accessTokenExpiryDate,
-            refreshToken: user.googleTokens.refreshToken,
-            projectId: user.googleTokens.projectId
-        }
-        : null,
+    googleTokens: toPublicGoogleTokens(user.googleTokens),
     emailNotificationsEnabled: user.emailNotificationsEnabled,
     manualMapRenderingEnabled: user.manualMapRenderingEnabled,
     privacyPolicyAccepted: user.privacyPolicyAccepted,

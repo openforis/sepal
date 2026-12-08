@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {join} from 'node:path'
 import {after, before, beforeEach, describe, mock, test} from 'node:test'
 
+import {ACCOUNT_MANAGEMENT_ROLE} from '#sepal/currentUser'
 import {configureNoLogging} from '#sepal/log'
 import {dirName} from '#sepal/path'
 import {createTestDb} from '#sepal/testSupport/db/testDb'
@@ -149,7 +150,7 @@ describe('a credential that is not a string', () => {
             const active = await givenActiveUser()
 
             const response = await request('POST', '/current/password', {
-                body: {oldPassword: PASSWORD, newPassword: NOT_A_PASSWORD}, user: {username: USERNAME, roles: []}
+                body: {oldPassword: PASSWORD, newPassword: NOT_A_PASSWORD}, user: {username: USERNAME, roles: [ACCOUNT_MANAGEMENT_ROLE]}
             })
 
             const stored = await repository.findByUsername(USERNAME)
@@ -161,7 +162,7 @@ describe('a credential that is not a string', () => {
             await givenActiveUser()
 
             const response = await request('POST', '/current/password', {
-                body: {oldPassword: PASSWORD, newPassword: NEW_PASSWORD}, user: {username: USERNAME, roles: []}
+                body: {oldPassword: PASSWORD, newPassword: NEW_PASSWORD}, user: {username: USERNAME, roles: [ACCOUNT_MANAGEMENT_ROLE]}
             })
 
             const stored = await repository.findByUsername(USERNAME)

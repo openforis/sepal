@@ -69,6 +69,11 @@ injects the session as `sepal-session`.
 Keys resolve only while the session is PENDING or ACTIVE; closing a session clears `api_key`, so the
 last terminal callback of a session revokes its own credential.
 
+Sandboxes also use the key as the refresh token of their Google Application Default Credentials, exchanged at the
+gateway's `/api/google/token`. The provisioner passes the Google project selected at start as
+`SEPAL_GOOGLE_PROJECT_ID`, from the user module's `/sandbox-user`. See
+[sandbox Earth Engine credentials](../../docs/design/sandbox-earth-engine-credentials.md).
+
 ## Session expiration
 Lifetime is a stored `timeout_time` moved only by
 `workerSessionRepository.extendSession` — one monotonic UPDATE that is also atomic with the

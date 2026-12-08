@@ -1,0 +1,4 @@
+/* Trimmed to its capitals like the tag's label, so that centring the two lines their capitals up. */
+.label {
+    text-box: trim-both cap alphabetic;
+}
