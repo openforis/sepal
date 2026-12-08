@@ -1,7 +1,7 @@
 import _ from 'lodash'
 import PropTypes from 'prop-types'
 import React from 'react'
-import {from, throwError} from 'rxjs'
+import {from, of, throwError} from 'rxjs'
 
 import {withContext} from '~/context'
 import {getLogger} from '~/log'
@@ -9,6 +9,10 @@ import {getLogger} from '~/log'
 const log = getLogger('recaptcha')
 
 const Context = React.createContext()
+
+const isEnabled = siteKey => Boolean(siteKey?.trim())
+    && siteKey !== '${GOOGLE_RECAPTCHA_SITE_KEY}'
+    && siteKey !== '%VITE_GOOGLE_RECAPTCHA_SITE_KEY%'
 
 export const withRecaptcha = withContext(Context, 'recaptcha')
 
@@ -26,13 +30,16 @@ export class Recaptcha extends React.Component {
     render() {
         const {siteKey, children} = this.props
         const {loaded} = this.state
-        return loaded ? (
+        const enabled = isEnabled(siteKey)
+        return loaded || !enabled ? (
             <Context.Provider value={{recaptcha$: this.recaptcha$}}>
-                <div
-                    className="g-recaptcha"
-                    data-sitekey={siteKey}
-                    data-size="invisible"
-                />
+                {enabled ? (
+                    <div
+                        className="g-recaptcha"
+                        data-sitekey={siteKey}
+                        data-size="invisible"
+                    />
+                ) : null}
                 {children}
             </Context.Provider>
         ) : null
@@ -40,6 +47,9 @@ export class Recaptcha extends React.Component {
 
     recaptcha$(action) {
         const {siteKey} = this.props
+        if (!isEnabled(siteKey)) {
+            return of(undefined)
+        }
         log.debug(`Requesting reCAPTCHA assessment: ${action}`)
         try {
             return from(window.grecaptcha.enterprise.execute(siteKey, {action})) // Enterprise
@@ -56,7 +66,7 @@ export class Recaptcha extends React.Component {
     componentWillUnmount() {
         this.removeRecaptchaBadge()
     }
-    
+
     removeRecaptchaBadge() {
         const recaptchaBadge = document.getElementsByClassName('grecaptcha-badge')
         recaptchaBadge && _.forEach(recaptchaBadge, element => element.remove())
@@ -64,6 +74,9 @@ export class Recaptcha extends React.Component {
 
     loadRecaptcha() {
         const {siteKey} = this.props
+        if (!isEnabled(siteKey)) {
+            return
+        }
         log.debug('Loading Google reCAPTCHA')
         if (!window.grecaptcha) {
             const script = document.createElement('script')
@@ -75,7 +88,7 @@ export class Recaptcha extends React.Component {
             log.debug('Google reCAPTCHA already loaded')
         }
     }
-    
+
     handleLoaded() {
         window.grecaptcha.enterprise.ready(() => {
             log.debug('Google reCAPTCHA enterprise loaded')
@@ -85,6 +98,6 @@ export class Recaptcha extends React.Component {
 }
 
 Recaptcha.propTypes = {
-    siteKey: PropTypes.string.isRequired,
+    siteKey: PropTypes.string,
     children: PropTypes.any
 }
