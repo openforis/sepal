@@ -1,21 +1,28 @@
 #!/usr/bin/env bash
-# Builds, tests and pushes SEPAL's images as Jenkins jobs run it: build-and-push-images.sh version [--clean]
+# Builds and tests SEPAL's images. Publishes them unless --test-only is given.
 # A clean build rebuilds every layer on the latest base images and runs every test suite.
 set -e
 
 function usage {
-  echo "Usage: $0 version [--clean]" >&2
+  echo "Usage: $0 version [--clean] [--test-only]" >&2
   exit 2
 }
 
 # Before anything changes; the version is an image tag
 [[ ${1:-} =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || usage
 CLEAN=''
+TEST_ONLY=false
 for option in "${@:2}"; do
-  [[ ${option} == --clean ]] || usage
-  CLEAN=true
+  case ${option} in
+    --clean) CLEAN=true ;;
+    --test-only) TEST_ONLY=true ;;
+    *) usage ;;
+  esac
 done
 export CLEAN
+if [[ ${TEST_ONLY} == true ]]; then
+  unset SKIP_TESTS
+fi
 
 export SEPAL_VERSION=$1
 export SEPAL_DATA_DIR=/data
@@ -206,6 +213,10 @@ build scene
 build sandbox
 
 tests complete
+
+if [[ ${TEST_ONLY} == true ]]; then
+  exit 0  # Run local cleanup through the EXIT trap.
+fi
 
 logged registry login registry_login
 

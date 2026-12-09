@@ -70,7 +70,7 @@ check "an operation fails when its log cannot take all its output" \
 for _ in $(seq 100); do docker version > /dev/null 2>&1 && break; sleep 0.2; done
 docker pull --quiet alpine:3 > /dev/null
 docker pull --quiet registry:3 > /dev/null
-docker run --detach --publish 127.0.0.1:5000:5000 registry:3 > /dev/null
+docker run --detach --name docker-registry --publish 127.0.0.1:5000:5000 registry:3 > /dev/null
 for _ in $(seq 50); do curl --fail --silent http://localhost:5000/v2/ > /dev/null && break; sleep 0.2; done
 # The base image of the fixtures, which clean builds pull from the disposable registry
 BASE=localhost:5000/fixture/alpine:3
@@ -373,7 +373,7 @@ JENKINS=(JENKINS_HOME="$WORK/jenkins" JOB_URL=https://jenkins.example/job/Sepal-
     DOCKER_REGISTRY_USERNAME=user DOCKER_REGISTRY_PASSWORD=password GIT_COMMIT=0123abc)
 # In a process group of its own, as Jenkins runs a build; $build is its ID
 function jenkins_build {
-    env "${JENKINS[@]}" setsid "$WORKSPACE/$BUILD_SCRIPT" "$@" > "$WORK/out" 2>&1 & build=$!
+    env "${JENKINS[@]}" setsid "$REPO/modules/ops/script/sepal-build.sh" "$@" > "$WORK/out" 2>&1 & build=$!
     wait "$build"
 }
 
@@ -410,11 +410,12 @@ function pushed {  # version → the pushed modules the registry serves under it
 
 function built { grep -qx "$1: build\.\.\." "$WORK/out"; }
 
-# A docker that keeps the arguments of image builds in $WORK/builds
+# A docker that records image build arguments and registry publishing commands
 mkdir "$WORK/spy"
 cat > "$WORK/spy/docker" <<EOF
 #!/bin/sh
 case " \$* " in *" build "*) echo "\$*" >> "$WORK/builds" ;; esac
+case "\$1" in login|push|logout) echo "\$1" >> "$WORK/publishing" ;; esac
 exec $(command -v docker) "\$@"
 EOF
 chmod +x "$WORK/spy/docker"
@@ -462,6 +463,9 @@ function data_files { on_host 'find /data -type f -exec sha256sum {} +' | sort; 
 function cache_dirs { on_host 'stat -c "%n %u:%g %a" /data/r-proxy/repo /data/r-proxy/site-library /data/r-proxy-redis'; }
 
 workspace; unset TEST_PROJECT TEST_CACHE
+git init --quiet --bare "$WORK/origin.git"
+git -C "$WORKSPACE" init --quiet
+git -C "$WORKSPACE" remote add origin "$WORK/origin.git"
 cp "$REPO/ci/tests.yml" "$WORKSPACE/ci/tests.yml"
 # The services that merge the suite anchor
 # shellcheck disable=SC2034  # read by the conditions check evaluates
@@ -591,13 +595,13 @@ passes "$RECORD" > "$WORK/record-before"
 # shellcheck disable=SC2034  # read by the conditions check evaluates
 DIRS=$(cache_dirs)
 rm -f "$WORK/builds"
-status=0; PATH=$WORK/spy:$PATH jenkins_build 8-weekly --clean || status=$?
+status=0; PATH=$WORK/spy:$PATH jenkins_build 8-test --clean || status=$?
 check "a clean build runs every suite, then pushes every image and records every suite" \
-    '[[ $status == 0 && $(ran) == "$SUITES" && $(pushed 8-weekly | wc -l) == "$PUSH_COUNT" && $(recorded "$RECORD") == "$SUITES" ]]' \
-    "status $status, ran: $(ran), pushed $(pushed 8-weekly | wc -l) of $PUSH_COUNT: $(tail -5 "$WORK/out")"
+    '[[ $status == 0 && $(ran) == "$SUITES" && $(pushed 8-test | wc -l) == "$PUSH_COUNT" && $(recorded "$RECORD") == "$SUITES" ]]' \
+    "status $status, ran: $(ran), pushed $(pushed 8-test | wc -l) of $PUSH_COUNT: $(tail -5 "$WORK/out")"
 check "a clean build builds images without cache, on the latest base images but openforis/sandbox-base" \
     '[[ $(image_builds | wc -l) == "$IMAGE_BUILDS" ]] && clean_build_options' "$(clean_build_options)"
-BUILT=$(docker run --rm localhost:5000/openforis/email:8-weekly cat /built)
+BUILT=$(docker run --rm localhost:5000/openforis/email:8-test cat /built)
 check "a clean build tests the layers it pushes" 'grep -qxF "$BUILT" "$LOGS/email.tests.log"' \
     "pushed: $BUILT, tested: $(head -5 "$LOGS/email.tests.log" | xargs)"
 check "a clean build preserves the R binaries, installed packages and queue" \
@@ -605,6 +609,23 @@ check "a clean build preserves the R binaries, installed packages and queue" \
     "lost or changed: $(comm -23 <(echo "$SEEDED") <(data_files))"
 check "a clean build leaves r-proxy and r-proxy-redis running, ready" \
     '[[ $(docker inspect --format "{{.State.Health.Status}}" r-proxy r-proxy-redis | xargs) == "healthy healthy" ]]'
+
+rm -f "$WORK/publishing"
+status=0; SKIP_TESTS=true JOB_NAME=Sepal-weekly PATH=$WORK/spy:$PATH jenkins_build 9-weekly --clean --test-only || status=$?
+check "the weekly build runs every suite with cached passes and SKIP_TESTS set, without publishing" \
+    '[[ $status == 0 && $(ran) == "$SUITES" && ! -e $WORK/publishing && -z $(pushed 9-weekly) ]]' \
+    "status $status, ran: $(ran), pushed: $(pushed 9-weekly | xargs): $(tail -5 "$WORK/out")"
+check "a successful weekly build cleans up its test resources and unused images and keeps its logs" \
+    '[[ -z $(project_resources sepal-jenkins-tests) ]] && ! docker image inspect localhost:5000/openforis/email:9-weekly >/dev/null 2>&1 \
+        && grep -qx "email suite ran" "$LOGS/email.tests.log" && grep -q " postgres fixture ready$" "$LOGS/postgres.service.log"'
+
+suite email 'echo "weekly suite failed"; exit 17'
+status=0; SKIP_TESTS=true JOB_NAME=Sepal-weekly PATH=$WORK/spy:$PATH jenkins_build 9-weekly-failed --clean --test-only || status=$?
+check "a failed weekly suite fails the job, keeps its log and does not publish" \
+    '[[ $status == 17 && ! -e $WORK/publishing && -z $(pushed 9-weekly-failed) && -z $(project_resources sepal-jenkins-tests) ]] \
+        && grep -qx "weekly suite failed" "$LOGS/email.tests.log" && ! built gateway' \
+    "status $status, ran: $(ran): $(tail -5 "$WORK/out")"
+suite email 'exit 0'
 
 passes "$RECORD" > "$WORK/record-before"
 status=0; FIXTURE_R_PROXY_HEALTH=false jenkins_build 10-weekly --clean || status=$?
