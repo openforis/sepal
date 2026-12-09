@@ -108,12 +108,17 @@ class Scanners:
         if report['SchemaVersion'] != 2 or report['ArtifactType'] != 'container_image' or not report['Metadata']:
             raise CleanupError(f'Unexpected Trivy report (see {name}.json)')
         scan = {'findings': []}
+        layers = set(report['Metadata'].get('DiffIDs') or [])
         for result in report.get('Results') or []:
             vulnerabilities = result.get('Vulnerabilities') or []
             findings = [{
                 'id': v['VulnerabilityID'], 'package': v['PkgName'], 'installed': v['InstalledVersion'],
                 'fixed': v.get('FixedVersion', ''), 'severity': v['Severity'],
             } for v in vulnerabilities]
+            for vulnerability, finding in zip(vulnerabilities, findings):
+                layer = (vulnerability.get('Layer') or {}).get('DiffID')
+                if layer in layers:
+                    finding['layer'] = layer
             scan['findings'].extend(findings)
             if result.get('Type') != 'node-pkg' or result.get('Class') != 'lang-pkgs':
                 continue
