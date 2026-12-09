@@ -4,7 +4,7 @@ import React from 'react'
 
 import {isReadClipboardSupported, readClipboard} from '~/clipboard'
 import {compose} from '~/compose'
-import {parseCsvFile$} from '~/csv'
+import {parseCsv$} from '~/csv'
 import {msg} from '~/translate'
 import {uuid} from '~/uuid'
 import {withActivatable} from '~/widget/activation/activatable'
@@ -15,6 +15,7 @@ import {FormCombo} from '~/widget/form/combo'
 import {withForm} from '~/widget/form/form'
 import {Icon} from '~/widget/icon'
 import {Layout} from '~/widget/layout'
+import {Notifications} from '~/widget/notifications'
 import {Panel} from '~/widget/panel/panel'
 import {Widget} from '~/widget/widget'
 
@@ -254,11 +255,12 @@ class _LegendImport extends React.Component {
         const {stream, inputs: {name, rows: rowsInput}} = this.props
         name.set(source)
         stream('LOAD_CSV_ROWS',
-            parseCsvFile$(data),
+            parseCsv$(data),
             ({columns, rows}) => {
                 rowsInput.set(rows)
                 this.setState({columns, rows})
-            }
+            },
+            error => Notifications.error({message: error.message})
         )
     }
 
