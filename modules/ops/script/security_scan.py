@@ -17,6 +17,9 @@ from security_scanners import ERRORS, ScanBudget, Scanners, now, timed
 
 DIGEST = re.compile(r'sha256:[a-f0-9]{64}')
 LIB_DEPENDENCY = re.compile(r'(?:file:)?\.\./\.\./lib/js/([a-z0-9-]+)')
+APP_LAUNCHER_IMAGE = 'openforis/app-launcher'
+APP_LAUNCHER_SHARED_LOCK = 'modules/app-launcher/lib/shared/package-lock.json'
+EMPTY_GIT_BLOB = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391'
 
 
 def targets(git, budget, remote_error=None):
@@ -132,21 +135,43 @@ def audit_commit(git, scanners, commit, repositories, record, scratch, budget, a
         if pair[1] is None:
             lockfiles[lock] = {'error': f'Missing manifest {package} at {commit}'}
             continue
+        if lock == APP_LAUNCHER_SHARED_LOCK and pair[0] == EMPTY_GIT_BLOB:
+            lockfiles[lock] = {'requires_image_fallback': True}
+            continue
         if pair not in audited:
-            entry = {'artifact': f'scans/npm-{commit}-{index}'}
+            entry = {}
 
             def audit():
+                lock_contents = git.git('show', commit + ':' + lock)
+                if not lock_contents:
+                    raise CleanupError(f'Empty lockfile at {commit}')
                 with tempfile.TemporaryDirectory(dir=scratch) as root:
                     directory = Path(root) / Path(lock).parent
                     directory.mkdir(parents=True, exist_ok=True)
-                    (directory / 'package-lock.json').write_text(git.git('show', commit + ':' + lock) + '\n')
+                    (directory / 'package-lock.json').write_text(lock_contents + '\n')
                     (directory / 'package.json').write_text(git.git('show', commit + ':' + package) + '\n')
+                    entry['artifact'] = f'scans/npm-{commit}-{index}'
                     return scanners.audit(directory, entry['artifact'])
 
             if result := budget.timed(entry, audit):
                 entry.update(result)
             audited[pair] = entry
         lockfiles[lock] = audited[pair]
+
+
+def app_launcher_image_evidence(report, target):
+    # Deployments need their own digest. Branch tips can use a scanned build of the exact commit.
+    sources = [target] if 'build' in target else (
+        source for source in report['targets'].values() if source.get('commit') == target['commit'])
+    for source in sources:
+        for image in source['images']:
+            if image['image'] != APP_LAUNCHER_IMAGE or 'error' in image:
+                continue
+            scanned = report['image_scans'][image['digest']]
+            if 'error' not in scanned and (shared := scanned.get('app_launcher_shared')):
+                return {'image': image['image'], 'tag': image['tag'], 'digest': image['digest'],
+                    'artifact': scanned['artifact'] + '.json', 'package_count': shared['package_count']}
+    return None
 
 
 def scan(git, registry, scanners, scratch, redis, remote_error=None, *, budget=None):
@@ -186,10 +211,10 @@ def scan(git, registry, scanners, scratch, redis, remote_error=None, *, budget=N
             if 'error' in db:
                 entry['error'] = db['error']
             else:
-                findings = budget.timed(entry, lambda: scanners.image(reference,
+                result = budget.timed(entry, lambda: scanners.image(reference,
                     not upstream and registry_url.scheme == 'http', entry['artifact']))
-                if findings is not None:
-                    entry['findings'] = findings
+                if result is not None:
+                    entry.update(result)
         return scans[digest]
 
     for name, target in report['targets'].items():
@@ -232,6 +257,15 @@ def scan(git, registry, scanners, scratch, redis, remote_error=None, *, budget=N
             for path, audit in entry.get('lockfiles', {}).items():
                 if 'error' in audit:
                     errors.append(f"{path}: {audit['error']}")
+    for target in report['targets'].values():
+        audits = report['lockfile_scans'].get(target.get('commit'), {}) if target.get('locks') else {}
+        lock = audits.get('lockfiles', {}).get(APP_LAUNCHER_SHARED_LOCK, {})
+        if lock.get('requires_image_fallback'):
+            if evidence := app_launcher_image_evidence(report, target):
+                target['lockfile_fallbacks'] = {APP_LAUNCHER_SHARED_LOCK: evidence}
+            else:
+                target['errors'].append(f'{APP_LAUNCHER_SHARED_LOCK}: Empty lockfile and no successful '
+                    'app-launcher image scan with verified shared package inventory for this target')
     report['finished_at'] = now().isoformat()
     return report
 

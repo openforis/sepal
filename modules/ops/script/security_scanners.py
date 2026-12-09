@@ -16,6 +16,7 @@ from registry_cleanup import CleanupError
 DB_MAX_AGE = timedelta(hours=48)
 TRIVY = ('trivy', 'image', '--no-progress', '--disable-telemetry', '--skip-version-check')
 NPM_REGISTRY = 'https://registry.npmjs.org'
+SHARED_IMAGE_PACKAGES = 'usr/local/src/sepal/lib/js/shared/node_modules/'
 
 
 class ScanBudget:
@@ -100,16 +101,30 @@ class Scanners:
 
     def image(self, reference, insecure, name):
         command = (*TRIVY, '--cache-dir', str(self.cache), '--skip-db-update', '--cache-backend', 'fs',
-            '--scanners', 'vuln', '--format', 'json', '--exit-code', '0', '--image-src', 'remote',
+            '--scanners', 'vuln', '--list-all-pkgs', '--format', 'json', '--exit-code', '0', '--image-src', 'remote',
             '--platform', 'linux/amd64', '--parallel', '2')
         self.command((*command, *(['--insecure'] if insecure else []), reference), name)
         report = self.read(name)
         if report['SchemaVersion'] != 2 or report['ArtifactType'] != 'container_image' or not report['Metadata']:
             raise CleanupError(f'Unexpected Trivy report (see {name}.json)')
-        return [{
-            'id': v['VulnerabilityID'], 'package': v['PkgName'], 'installed': v['InstalledVersion'],
-            'fixed': v.get('FixedVersion', ''), 'severity': v['Severity'],
-        } for result in report.get('Results') or [] for v in result.get('Vulnerabilities') or []]
+        scan = {'findings': []}
+        for result in report.get('Results') or []:
+            vulnerabilities = result.get('Vulnerabilities') or []
+            findings = [{
+                'id': v['VulnerabilityID'], 'package': v['PkgName'], 'installed': v['InstalledVersion'],
+                'fixed': v.get('FixedVersion', ''), 'severity': v['Severity'],
+            } for v in vulnerabilities]
+            scan['findings'].extend(findings)
+            if result.get('Type') != 'node-pkg' or result.get('Class') != 'lang-pkgs':
+                continue
+            paths = {p['FilePath'].lstrip('/') for p in result.get('Packages') or []
+                if p.get('Name') and p.get('Version') and p.get('FilePath', '').lstrip('/').startswith(SHARED_IMAGE_PACKAGES)}
+            if paths:
+                shared = scan.setdefault('app_launcher_shared', {'package_count': 0, 'findings': []})
+                shared['package_count'] += len(paths)
+                shared['findings'].extend(finding for v, finding in zip(vulnerabilities, findings)
+                    if v.get('PkgPath', '').lstrip('/') in paths)
+        return scan
 
     def audit(self, directory, name):
         checked = now().isoformat()
