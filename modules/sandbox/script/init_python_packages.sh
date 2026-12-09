@@ -16,3 +16,7 @@ function template {
 template /config/requirements.txt /tmp/requirements.txt
 
 uv pip install --system -r /tmp/requirements.txt
+
+# [SECURITY] Patch virtualenv (CVE-2026-115586) without changing the scientific stack's packaging pin.
+UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin \
+    uv tool install --python /usr/bin/python3 --with 'virtualenv>=21.14.13' --with-executables-from virtualenv pre-commit
