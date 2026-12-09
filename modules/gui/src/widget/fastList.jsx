@@ -57,7 +57,10 @@ FastList.propTypes = {
     children: PropTypes.func,
     itemRenderer: PropTypes.func,
     overflow: PropTypes.number,
-    spacing: PropTypes.any
+    spacing: PropTypes.any,
+    startKeyboardAt: PropTypes.func,
+    onEnter: PropTypes.func,
+    onRight: PropTypes.func
 }
 
 class _FastListContent extends React.PureComponent {
@@ -87,6 +90,7 @@ class _FastListContent extends React.PureComponent {
         this.handleHome = this.handleHome.bind(this)
         this.handleEnd = this.handleEnd.bind(this)
         this.handleEnter = this.handleEnter.bind(this)
+        this.handleRight = this.handleRight.bind(this)
         this.handleMouseActivity = this.handleMouseActivity.bind(this)
         this.handleItemMouseEnter = this.handleItemMouseEnter.bind(this)
         this.handleItemMouseLeave = this.handleItemMouseLeave.bind(this)
@@ -129,6 +133,7 @@ class _FastListContent extends React.PureComponent {
     }
 
     getKeymap() {
+        const {onRight} = this.props
         const {keyboardHover} = this.state
         const navigation = {
             'ArrowDown': this.handleArrowDown,
@@ -138,9 +143,12 @@ class _FastListContent extends React.PureComponent {
             'Home': this.handleHome,
             'End': this.handleEnd
         }
-        return keyboardHover !== NOT_HOVERED
-            ? {...navigation, 'Enter': this.handleEnter}
-            : navigation
+        if (keyboardHover === NOT_HOVERED) {
+            return navigation
+        }
+        return onRight
+            ? {...navigation, 'Enter': this.handleEnter, 'ArrowRight': this.handleRight}
+            : {...navigation, 'Enter': this.handleEnter}
     }
 
     renderList() {
@@ -224,11 +232,28 @@ class _FastListContent extends React.PureComponent {
         }
     }
 
+    // Laid out at once, as a browser stops the scroll to the start at the end of what is drawn: the list drawn
+    // for the items before could be too short to reach it.
     reset() {
         const {scrollable} = this.props
         scrollable.setScrollTop(0)
         this.update$.next()
-        this.setState({keyboardHover: NOT_HOVERED})
+        this.setState({
+            ...this.getLayout(0),
+            keyboardHover: this.takeKeyboardStart()
+        }, this.scrollToKeyboardHover)
+    }
+
+    // A start belongs to the items it came with. It holds while they are drawn again, as after their heights are
+    // measured, and a later change of the items, such as a live update, starts with no pointer again.
+    takeKeyboardStart() {
+        const {items, startKeyboardAt} = this.props
+        const taken = this.keyboardStart
+        if (!startKeyboardAt || (startKeyboardAt === taken?.startKeyboardAt && items !== taken.items)) {
+            return NOT_HOVERED
+        }
+        this.keyboardStart = {startKeyboardAt, items}
+        return items.findIndex(startKeyboardAt)
     }
 
     getItemHeight() {
@@ -291,12 +316,13 @@ class _FastListContent extends React.PureComponent {
             : NOT_HOVERED
     }
 
+    // The element's own offset: the scrollable hears of a scroll, such as reset's, only later, from its event.
     scrollToKeyboardHover() {
-        const {scrollable: {scrollTop, clientHeight, setScrollTop}} = this.props
+        const {scrollable: {getElement, clientHeight, setScrollTop}} = this.props
         const {keyboardHover} = this.state
         if (keyboardHover !== NOT_HOVERED) {
             const {top, bottom} = this.getDrawnItemBounds(keyboardHover) || this.getItemBounds(keyboardHover)
-            setScrollTop(Math.min(top, Math.max(scrollTop, bottom - clientHeight)))
+            setScrollTop(Math.min(top, Math.max(getElement().scrollTop, bottom - clientHeight)))
         }
     }
 
@@ -323,6 +349,12 @@ class _FastListContent extends React.PureComponent {
         onEnter && onEnter(items[keyboardHover])
     }
 
+    handleRight() {
+        const {items, onRight} = this.props
+        const {keyboardHover} = this.state
+        onRight(items[keyboardHover])
+    }
+
     handleMouseActivity() {
         this.setState({keyboardHover: NOT_HOVERED})
     }
@@ -336,7 +368,12 @@ class _FastListContent extends React.PureComponent {
     }
 
     update() {
-        const {items, overflow, scrollable: {scrollTop, clientHeight}} = this.props
+        const {scrollable: {scrollTop}} = this.props
+        this.setState(this.getLayout(scrollTop))
+    }
+
+    getLayout(scrollTop) {
+        const {items, overflow, scrollable: {clientHeight}} = this.props
         const {itemHeight, itemSpacing} = this.getItemHeight()
         const firstVisibleItem = Math.max(0, Math.ceil(scrollTop / itemHeight))
         const lastVisibleItem = Math.min(items.length, Math.floor((scrollTop + clientHeight + itemSpacing) / itemHeight))
@@ -344,7 +381,7 @@ class _FastListContent extends React.PureComponent {
         const lastRenderedItem = Math.min(items.length, lastVisibleItem + overflow)
         const marginTop = firstRenderedItem * itemHeight
         const marginBottom = (items.length - lastRenderedItem) * itemHeight
-        this.setState({firstVisibleItem, lastVisibleItem, firstRenderedItem, lastRenderedItem, marginTop, marginBottom})
+        return {firstVisibleItem, lastVisibleItem, firstRenderedItem, lastRenderedItem, marginTop, marginBottom}
     }
 
     componentDidMount() {

@@ -13,13 +13,14 @@ import * as crudItem from '~/widget/crudItem'
 import * as fastList from '~/widget/fastList'
 import * as listItem from '~/widget/listItem'
 import {published$} from '~/widget/notificationPublisher'
+import {Panel} from '~/widget/panel/panel'
 import {guiRoot} from '~test/guiRoot.test.fixtures'
 import {stubMessages} from '~test/stubMessages.test.fixtures'
 import {stubTooltipTexts} from '~test/widget/tooltipTexts.test.fixtures'
 
 import {registerPanelRecipeTypes, stubPanelFunctions} from '../recipeSession/panelDependencies.test.fixtures'
 
-const confirms = [], crudItems = [], folderForms = [], listItems = [], warnings = []
+const confirms = [], crudItems = [], fastLists = [], folderForms = [], listItems = [], warnings = []
 const createFolder = vi.fn(), moveItems = vi.fn(), removeItems = vi.fn(), renameFolder = vi.fn()
 
 stubMessages((key, values = {}) => [key, ...Object.entries(values).map(([name, value]) => `${name}=${value}`)].join(' '))
@@ -27,17 +28,21 @@ stubTooltipTexts()
 
 registerPanelRecipeTypes(() => ['MOSAIC', 'CCDC', 'TIME_SERIES'].map(id => ({id, labels: {name: id}})))
 stubPanelFunctions(folderActions, {createFolder, moveItems, removeItems, renameFolder})
+// The list's dialogs are modal panels, as the real ones are, so they cover the list.
 stubPanelFunctions(folderForm, {FolderForm: props => {
     folderForms.push(props)
-    return null
+    return <Panel placement='modal'><div/></Panel>
 }})
 stubPanelFunctions(confirmation, {RecipeListConfirm: props => {
     confirms.push(props)
-    return null
+    return <Panel placement='modal'><div/></Panel>
 }})
 stubPanelFunctions(fastList, {
-    FastList: ({items, itemKey, itemRenderer}) =>
-        items.map(item => <div key={itemKey(item)}>{itemRenderer(item, false)}</div>)
+    FastList: props => {
+        fastLists.push(props)
+        const {items, itemKey, itemRenderer} = props
+        return items.map(item => <div key={itemKey(item)}>{itemRenderer(item, false)}</div>)
+    }
 })
 // Exercise row events at the list boundary, independent of pointer geometry.
 stubPanelFunctions(listItem, {
@@ -103,8 +108,11 @@ const editMode = (selectedIds = []) => {
 
 const dialogMessage = () => document.querySelector(`.${confirmStyles.message}`).textContent
 
-const openNewFolder = () => {
+const openNewMenu = () =>
     act(() => container.querySelector('[data-icon="chevron-down"]').closest('button').click())
+
+const openNewFolder = () => {
+    openNewMenu()
     const folderOption = [...document.querySelectorAll('[data-hook="option"]')]
         .find(({textContent}) => textContent === 'process.folder.add')
     act(() => folderOption.click())
@@ -116,6 +124,17 @@ const dialogRowIds = () => confirms.at(-1).items.map(({id}) => id)
 const confirmedRowIds = () => {
     const {items, isSelected} = confirms.at(-1)
     return items.map(({id}) => id).filter(id => isSelected(id))
+}
+
+const press = key => act(() => document.dispatchEvent(new KeyboardEvent('keydown', {key})))
+
+// New recipe draws a FastList of its own, of recipe types.
+const recipeFastList = () => fastLists.findLast(({items}) => items.every(item => item.kind))
+
+// The list calls onRight with the row its keyboard pointer is on.
+const pressRightOn = name => {
+    const {items, onRight} = recipeFastList()
+    act(() => onRight(items.find(item => (item.folder ?? item.recipe).name === name)))
 }
 
 // The items a list action is handed: what each is, and the folder holding it.
@@ -132,6 +151,7 @@ beforeEach(() => {
     mounted = []
     confirms.length = 0
     crudItems.length = 0
+    fastLists.length = 0
     folderForms.length = 0
     listItems.length = 0
     warnings.length = 0
@@ -227,6 +247,149 @@ describe('under an application dialog', () => {
 
         expect(select('process.listHistory')).toEqual({undo: [{kind: 'move', label: 'Move a recipe'}], redo: []})
         expect(event.defaultPrevented).toBe(false)
+    })
+})
+
+describe('arrow keys', () => {
+    it('Right opens the folder under the keyboard pointer', () => {
+        mount()
+
+        pressRightOn('Kenya')
+
+        expect(select('process.folderId')).toBe(KENYA.id)
+    })
+
+    it('Right on a recipe row stays in the folder', () => {
+        mount()
+
+        pressRightOn('kenya_draft')
+
+        expect(rowNames()).toEqual(['Kenya', 'Mozambique', 'mosaic_draft', 'kenya_draft'])
+    })
+
+    it('Left opens the parent folder', () => {
+        mount({folderId: Y2024.id})
+
+        press('ArrowLeft')
+
+        expect(select('process.folderId')).toBe(KENYA.id)
+    })
+
+    it('Left asks the list to start on the folder it left', () => {
+        mount({folderId: Y2024.id})
+
+        press('ArrowLeft')
+
+        const {items, startKeyboardAt} = recipeFastList()
+        expect(items.filter(startKeyboardAt).map(({id}) => id)).toEqual([Y2024.id])
+    })
+
+    it('a search after Left starts with no pointer', () => {
+        vi.useFakeTimers()
+        try {
+            mount({folderId: Y2024.id})
+            press('ArrowLeft')
+
+            act(() => {
+                const input = container.querySelector('input')
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'kenya')
+                input.dispatchEvent(new Event('input', {bubbles: true}))
+            })
+            act(() => vi.advanceTimersByTime(250))
+
+            expect(recipeFastList().startKeyboardAt).toBeFalsy()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('a click into a folder starts with no pointer', () => {
+        mount({folderId: Y2024.id})
+        press('ArrowLeft')
+
+        act(() => [...container.querySelectorAll('[data-row]')].find(row => row.textContent === 'Kenya_2024').click())
+
+        expect(recipeFastList().startKeyboardAt).toBeFalsy()
+    })
+
+    it('Left from a top-level folder opens Home', () => {
+        mount({folderId: KENYA.id})
+
+        press('ArrowLeft')
+
+        expect(rowNames()).toEqual(['Kenya', 'Mozambique', 'mosaic_draft', 'kenya_draft'])
+    })
+
+    it('Left leaves an empty folder', () => {
+        mount({folderId: EMPTY.id})
+
+        press('ArrowLeft')
+
+        expect(select('process.folderId')).toBe(KENYA.id)
+    })
+
+    it('Left stays in a search box with text', () => {
+        mount({folderId: Y2024.id, filterValue: 'mos', filterValues: ['mos']})
+
+        act(() => container.querySelector('input').dispatchEvent(
+            new KeyboardEvent('keydown', {key: 'ArrowLeft', code: 'ArrowLeft', bubbles: true})
+        ))
+
+        expect(select('process.folderId')).toBe(Y2024.id)
+    })
+
+    it('Left does nothing while a search is open, wherever the focus is', () => {
+        mount({folderId: KENYA.id, filterValue: 'mos', filterValues: ['mos']})
+
+        press('ArrowLeft')
+
+        expect(select('process.folderId')).toBe(KENYA.id)
+    })
+
+    it('Right does nothing while a search is open', () => {
+        mount({filterValue: '2024', filterValues: ['2024']})
+
+        pressRightOn('Kenya_2024')
+
+        expect(select('process.folderId')).toBeNull()
+    })
+
+    it('Left and Right do nothing in selection mode', () => {
+        mount({folderId: Y2024.id})
+        editMode()
+
+        press('ArrowLeft')
+        pressRightOn('Mosaics_2024')
+
+        expect(select('process.folderId')).toBe(Y2024.id)
+    })
+
+    it('Left and Right do nothing while a popup is open', () => {
+        mount({folderId: Y2024.id})
+        openNewMenu()
+
+        press('ArrowLeft')
+        pressRightOn('Mosaics_2024')
+
+        expect(select('process.folderId')).toBe(Y2024.id)
+    })
+
+    it('Left does nothing while the New recipe dialog is open', () => {
+        mount({folderId: Y2024.id})
+        act(() => showRecipeTypes())
+
+        press('ArrowLeft')
+
+        expect(select('process.folderId')).toBe(Y2024.id)
+    })
+
+    it('Left does nothing while the new-folder form is open', () => {
+        mount({folderId: Y2024.id})
+        openNewFolder()
+
+        press('ArrowLeft')
+
+        expect(select('process.folderId')).toBe(Y2024.id)
     })
 })
 
@@ -436,6 +599,15 @@ describe('drag and drop', () => {
     const dropTarget = folderId => container.querySelector(`[data-drop-folder-id="${folderId}"]`)
 
     const hoveredIds = () => listItems.filter(({hovered}) => hovered).map(({dragValue}) => dragValue.id)
+
+    it('Left does nothing while a row is dragged', () => {
+        mount({folderId: Y2024.id})
+        dragOver(IN_2024.id, container)
+
+        press('ArrowLeft')
+
+        expect(select('process.folderId')).toBe(Y2024.id)
+    })
 
     it('hovers the folder the drop would land in, and nothing else', () => {
         mount()

@@ -60,9 +60,10 @@ export const HistoryButtons = compose(
 const isEditable = element =>
     !!element?.closest?.(EDITABLE)
 
+// The text fields SEPAL renders: Input's text, number and password types, Textarea, and the code editor's
+// contenteditable.
 const EDITABLE = [
-    ...['text', 'search', 'email', 'url', 'tel', 'password', 'number'].map(type => `input[type="${type}" i]`),
-    'input:not([type])',
+    ...['text', 'number', 'password'].map(type => `input[type="${type}" i]`),
     'textarea',
     '[contenteditable]:not([contenteditable="false" i])'
 ].join(', ')

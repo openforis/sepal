@@ -113,8 +113,9 @@ describe('HistoryButtons', () => {
     })
 
     it.each([
-        ['a text field', () => element('input')],
-        ['a search field', () => element('input', {type: 'search'})],
+        ['a text field', () => element('input', {type: 'text'})],
+        ['a number field', () => element('input', {type: 'number'})],
+        ['a password field', () => element('input', {type: 'password'})],
         ['a text area', () => element('textarea')],
         ['editable content', () => element('div', {contenteditable: 'true'})]
     ])('ignores Ctrl+Z while focus is in %s', (_case, focused) => {

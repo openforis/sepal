@@ -1,3 +1,4 @@
+import _ from 'lodash'
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
@@ -99,6 +100,69 @@ describe('FastList hover', () => {
         expect(hover()).toEqual({a: 'mouse', b: 'mouse'})
     })
 
+    it('the keyboard pointer starts on the item startKeyboardAt accepts when the items change', () => {
+        renderList()
+
+        renderList({items: [{id: 'x'}, {id: 'y'}, {id: 'z'}], startKeyboardAt: ({id}) => id === 'y'})
+
+        expect(hover()).toEqual({x: 'off', y: 'keyboard', z: 'off'})
+    })
+
+    it('the keyboard pointer starts on the item startKeyboardAt accepts when a list of one item gets more', () => {
+        renderList({items: [{id: 'a'}]})
+
+        renderList({items: [{id: 'x'}, {id: 'y'}, {id: 'z'}], startKeyboardAt: ({id}) => id === 'y'})
+
+        expect(hover()).toEqual({x: 'off', y: 'keyboard', z: 'off'})
+    })
+
+    it('the keyboard pointer starts on the item startKeyboardAt accepts when an empty list gets items', () => {
+        renderList({items: []})
+
+        renderList({items: [{id: 'x'}, {id: 'y'}, {id: 'z'}], startKeyboardAt: ({id}) => id === 'y'})
+
+        expect(hover()).toEqual({x: 'off', y: 'keyboard', z: 'off'})
+    })
+
+    it('a list that first shows with startKeyboardAt starts on that item', () => {
+        renderList({startKeyboardAt: ({id}) => id === 'b'})
+
+        expect(hover()).toEqual({a: 'off', b: 'keyboard', c: 'off'})
+    })
+
+    it('startKeyboardAt is used once', () => {
+        const startKeyboardAt = ({id}) => id === 'b'
+        renderList({startKeyboardAt})
+
+        renderList({items: [{id: 'b'}, {id: 'c'}], startKeyboardAt})
+
+        expect(hover()).toEqual({b: 'mouse', c: 'mouse'})
+    })
+
+    it('the start item is scrolled into view', () => {
+        renderList()
+
+        renderList({items: manyItems(), startKeyboardAt: ({id}) => id === 'item-50'})
+
+        expect(viewport.scrollTop).toEqual(51 * ITEM_HEIGHT - viewport.clientHeight)
+    })
+
+    it('a start already in view leaves a scrolled list at its top', () => {
+        renderList({items: manyItems()})
+        scrollTo(30 * ITEM_HEIGHT)
+        tellOfScrollingLater()
+
+        renderList({items: otherItems(), startKeyboardAt: ({id}) => id === 'other-2'})
+
+        expect(viewport.scrollTop).toEqual(0)
+    })
+
+    it('starts with no pointer when startKeyboardAt accepts no item', () => {
+        renderList({startKeyboardAt: ({id}) => id === 'gone'})
+
+        expect(hover()).toEqual({a: 'mouse', b: 'mouse', c: 'mouse'})
+    })
+
     it('an update of the same items keeps keyboard hover and scroll position', () => {
         const onEnter = vi.fn()
         const items = manyItems()
@@ -171,6 +235,34 @@ describe('FastList hover', () => {
         press('Enter')
 
         expect(onEnter).not.toHaveBeenCalled()
+    })
+
+    it('ArrowRight hands the keyboard hovered item to onRight', () => {
+        const onRight = vi.fn()
+        renderList({onRight})
+        press('ArrowDown')
+
+        press('ArrowRight')
+
+        expect(onRight).toHaveBeenCalledWith({id: 'a'})
+    })
+
+    it('ArrowRight goes on to other keybindings while no item has keyboard hover', () => {
+        const onRight = vi.fn()
+        const otherRight = vi.fn()
+        const otherRoot = createRoot(document.createElement('div'))
+        act(() => otherRoot.render(<Keybinding keymap={{ArrowRight: otherRight}}/>))
+        try {
+            renderList({onRight})
+            hoverWithMouse('b')
+
+            press('ArrowRight')
+
+            expect(onRight).not.toHaveBeenCalled()
+            expect(otherRight).toHaveBeenCalled()
+        } finally {
+            act(() => otherRoot.unmount())
+        }
     })
 
     it('an arrow key scrolls down just enough to show an item below the view', () => {
@@ -321,6 +413,9 @@ describe('FastList hover', () => {
     const manyItems = () =>
         Array.from({length: 100}, (_, index) => ({id: `item-${index}`}))
 
+    const otherItems = () =>
+        Array.from({length: 100}, (_, index) => ({id: `other-${index}`}))
+
     const times = (count, action) =>
         Array.from({length: count}).forEach(action)
 
@@ -346,21 +441,45 @@ describe('FastList hover', () => {
         const element = viewportElement()
         Object.defineProperties(element, {
             clientHeight: {configurable: true, get: () => viewport.clientHeight},
-            scrollHeight: {configurable: true, get: () => 100000},
+            scrollHeight: {configurable: true, get: () => drawnHeight()},
             scrollTop: {
                 configurable: true,
                 get: () => viewport.scrollTop,
                 set: top => {
-                    viewport.scrollTop = top
+                    viewport.scrollTop = scrollableTo(top)
                     element.dispatchEvent(new Event('scroll'))
                 }
             }
         })
     }
 
+    // As a browser does, a scroll stops at the end of what the list has drawn.
+    const scrollableTo = top =>
+        Math.max(0, Math.min(top, drawnHeight() - viewport.clientHeight))
+
+    // A filler drawn before the rows are measured has the height NaN, which a browser draws as nothing.
+    const drawnHeight = () => {
+        const fillers = [...container.querySelectorAll(`.${styles.filler}`)]
+            .map(filler => Number(filler.style.getPropertyValue('--height')) || 0)
+        return _.sum(fillers) + container.querySelectorAll('[data-fast-list-index]').length * ITEM_HEIGHT
+    }
+
     const scrollTo = top => {
         viewport.scrollTop = top
         act(() => viewportElement().dispatchEvent(new Event('scroll')))
+    }
+
+    // As a browser does: it tells of a scroll after the code that scrolled has gone on.
+    const tellOfScrollingLater = () => {
+        const element = viewportElement()
+        Object.defineProperty(element, 'scrollTop', {
+            configurable: true,
+            get: () => viewport.scrollTop,
+            set: top => {
+                viewport.scrollTop = scrollableTo(top)
+                setTimeout(() => element.dispatchEvent(new Event('scroll')))
+            }
+        })
     }
 
     const press = key =>

@@ -28,6 +28,13 @@ const Context = React.createContext()
 
 export const withBlurDetector = withContext(Context, 'blurDetector')
 
+// Whether an overlay the element is not part of, such as an open popup, is shown above everything else. A key meant
+// for the element would then act out of sight, and moving the focus to it would close the overlay.
+export const isUnderOverlay = element => {
+    const top = _.findLast(blurDetectorStack, detector => detector.isShown())
+    return !!top && !top.ref.current?.contains(element)
+}
+
 class _BlurDetector extends React.Component {
     enabled = true
 

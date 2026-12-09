@@ -14,7 +14,7 @@ import {Shape} from '~/widget/shape'
 import styles from './searchBox.module.css'
 
 class _SearchBox extends React.Component {
-    inputRef = React.createRef()
+    inputRef = this.props.forwardedRef || React.createRef()
     containerRef = React.createRef()
     listRef = React.createRef()
 
