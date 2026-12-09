@@ -194,7 +194,7 @@ class _RecipeList extends React.Component {
 
     renderHeader1() {
         const {recipeId} = this.props
-        const {edit, move, remove, editFolder} = this.state
+        const {edit} = this.state
         return (
             <Layout type='horizontal' spacing='compact'>
                 {this.renderSearch()}
@@ -206,7 +206,7 @@ class _RecipeList extends React.Component {
                         {creating: true}
                     )}
                 />
-                {edit ? null : <HistoryButtons dialogOpen={!!(editFolder || move || remove)}/>}
+                {edit ? null : <HistoryButtons/>}
                 <Layout.Spacer/>
                 {this.renderEditButtons()}
             </Layout>

@@ -141,15 +141,6 @@ describe('HistoryButtons', () => {
 
         expect(world.undo).toHaveBeenCalledTimes(1)
     })
-
-    it('ignores Ctrl+Z while a list dialog is open', () => {
-        mount({dialogOpen: true})
-
-        const event = press('z', {ctrlKey: true})
-
-        expect(world.undo).not.toHaveBeenCalled()
-        expect(event.defaultPrevented).toBe(false)
-    })
 })
 
 const mount = props => {

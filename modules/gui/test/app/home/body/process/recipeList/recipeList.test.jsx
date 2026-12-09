@@ -2,6 +2,7 @@ import {act} from 'react'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
+import {showRecipeTypes} from '~/app/home/body/process/createRecipe'
 import * as folderActions from '~/app/home/body/process/recipeList/folderActions'
 import * as folderForm from '~/app/home/body/process/recipeList/folderForm'
 import {RecipeList} from '~/app/home/body/process/recipeList/recipeList'
@@ -212,6 +213,20 @@ describe('RecipeList', () => {
         mount({folderId})
 
         expect(select('process.folderId')).toBe(folderId)
+    })
+})
+
+describe('under an application dialog', () => {
+    it('Ctrl+Z does not undo while the New recipe dialog is open, with the focus out of its fields', () => {
+        mount()
+        act(() => showRecipeTypes())
+        act(() => document.activeElement.blur())
+
+        const event = new KeyboardEvent('keydown', {key: 'z', ctrlKey: true, bubbles: true, cancelable: true})
+        act(() => document.dispatchEvent(event))
+
+        expect(select('process.listHistory')).toEqual({undo: [{kind: 'move', label: 'Move a recipe'}], redo: []})
+        expect(event.defaultPrevented).toBe(false)
     })
 })
 

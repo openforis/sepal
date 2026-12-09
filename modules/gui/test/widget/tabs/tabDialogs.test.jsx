@@ -11,6 +11,7 @@ import {EventShield} from '~/widget/eventShield'
 import {FloatingBox} from '~/widget/floatingBox'
 import {Keybinding} from '~/widget/keybinding'
 import {published$} from '~/widget/notificationPublisher'
+import {ApplicationDialogs} from '~/widget/panel/applicationDialogs'
 import {ModalScope} from '~/widget/panel/modalScope'
 import {Panel} from '~/widget/panel/panel'
 import {DEFAULT_PORTAL_CONTAINER_ID, PortalContainer} from '~/widget/portal'
@@ -161,6 +162,17 @@ describe('a recipe\'s dialog', () => {
         expect(shortcuts).toEqual([`${A}:nested`])
     })
 
+    it('is covered by an application dialog it opens, until that dialog closes', async () => {
+        await mount({A: {dialog: true, dialogShortcut: true}, B: {}})
+        await open({A: {dialog: true, dialogShortcut: true, nested: true, nestedScope: 'application'}, B: {}})
+        await key('F2')
+        expect(shortcuts).toEqual([])
+
+        await open({A: {dialog: true, dialogShortcut: true}, B: {}})
+        await key('F2')
+        expect(shortcuts).toEqual([`${A}:dialog`])
+    })
+
     it('keeps a dialog opened inside a popup active while its covered popup is hidden', async () => {
         await mount({A: {dialog: true, popup: true, popupNested: true}, B: {}})
         const popup = document.querySelector('[data-popup]').closest('[inert]')
@@ -296,12 +308,14 @@ const Harness = ({initiallyOpened}) => {
     return (
         <Provider store={store}>
             <EventShield>
-                <Enabled enabled={sectionEnabled}>
-                    <Tabs label='Process' statePath='section' onClose={tab => closed.push(tab.id)}>
-                        {({id}) => <RecipeContent id={id} opened={opened[id === A ? 'A' : 'B']}/>}
-                    </Tabs>
-                </Enabled>
-                <PortalContainer/>
+                <ApplicationDialogs>
+                    <Enabled enabled={sectionEnabled}>
+                        <Tabs label='Process' statePath='section' onClose={tab => closed.push(tab.id)}>
+                            {({id}) => <RecipeContent id={id} opened={opened[id === A ? 'A' : 'B']}/>}
+                        </Tabs>
+                    </Enabled>
+                    <PortalContainer/>
+                </ApplicationDialogs>
             </EventShield>
         </Provider>
     )

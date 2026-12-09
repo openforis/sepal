@@ -1,5 +1,3 @@
-import PropTypes from 'prop-types'
-
 import {compose} from '~/compose'
 import {connect} from '~/connect'
 import {select} from '~/store'
@@ -29,9 +27,9 @@ const KEYMAP = {
 }
 
 // The pair shows once either stack holds an action, so neither button takes the other's place.
-const _HistoryButtons = ({history, dialogOpen}) =>
+const _HistoryButtons = ({history}) =>
     <Keybinding
-        disabled={() => !!dialogOpen || isEditable(document.activeElement)}
+        disabled={() => isEditable(document.activeElement)}
         keymap={KEYMAP}>
         {nextUndo(history) || nextRedo(history)
             ? <ButtonGroup spacing='none'>
@@ -57,10 +55,6 @@ export const HistoryButtons = compose(
     _HistoryButtons,
     connect(mapStateToProps)
 )
-
-HistoryButtons.propTypes = {
-    dialogOpen: PropTypes.bool
-}
 
 // Text fields keep the browser's own undo for what was typed. Other inputs, such as checkboxes, have none.
 const isEditable = element =>

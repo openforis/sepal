@@ -10,6 +10,7 @@ import {withTabDialogs} from '~/widget/tabs/tabContext'
 import {isMobile} from '~/widget/userAgent'
 
 import {BlurDetector} from '../blurDetector'
+import {withApplicationDialogs} from './applicationDialogs'
 import {ModalScope, withModalScope} from './modalScope'
 import styles from './panel.module.css'
 import {PanelButtons} from './panelButtons'
@@ -22,6 +23,7 @@ import {PanelTabs} from './panelTabs'
 // outside it within the tab dismisses it as its backdrop would; anything outside the tab - its handle, the menu - does
 // not. Covered by a dialog opened after it, it is inert. Focus it held when its tab was left is given back on return,
 // except on a mobile device, where leaving drops focus to close the keyboard (enabled.jsx) and returning leaves it so.
+// The application's own modal panel covers the whole application (applicationDialogs.jsx).
 // What a modal panel resolves is the scope of everything it renders, nested dialogs included.
 class _Panel extends React.Component {
     dialogId = uuid()
@@ -37,7 +39,7 @@ class _Panel extends React.Component {
         switch (placement) {
             case 'modal':
                 return (
-                    <ModalScope scope={this.scope()} dialogId={this.isTabDialog() ? this.dialogId : undefined}>
+                    <ModalScope scope={this.scope()} dialogId={this.dialogId}>
                         {this.isTabDialog() ? this.renderTabDialog() : this.renderModal()}
                     </ModalScope>
                 )
@@ -49,9 +51,7 @@ class _Panel extends React.Component {
     }
 
     componentDidMount() {
-        if (this.isTabDialog()) {
-            this.props.tabDialogs.setOpen(this.dialogId, true)
-        }
+        this.dialogs()?.setOpen(this.dialogId, true)
     }
 
     componentDidUpdate({enabled: wasEnabled}) {
@@ -62,14 +62,21 @@ class _Panel extends React.Component {
     }
 
     componentWillUnmount() {
-        if (this.isTabDialog()) {
-            this.props.tabDialogs.setOpen(this.dialogId, false)
-        }
+        this.dialogs()?.setOpen(this.dialogId, false)
     }
 
     scope() {
         const {scope, modalScope} = this.props
         return scope || modalScope?.scope || 'application'
+    }
+
+    // The open dialogs a modal panel counts among: its tab's, or the application's.
+    dialogs() {
+        const {placement, tabDialogs, applicationDialogs} = this.props
+        if (placement !== 'modal') {
+            return null
+        }
+        return this.isTabDialog() ? tabDialogs : applicationDialogs
     }
 
     // A recipe's modal panel outside any tab has no tab to keep to, and is the application's.
@@ -182,6 +189,7 @@ export const Panel = compose(
     withEnabled(),
     withModalScope(),
     withTabDialogs(),
+    withApplicationDialogs(),
     asFunctionalComponent({
         placement: 'modal'
     })
