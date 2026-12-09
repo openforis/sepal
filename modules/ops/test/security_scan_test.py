@@ -435,6 +435,72 @@ class NightlySecurityTest(unittest.TestCase):
         with gzip.open(self.root / 'build-logs/security/findings.txt.gz', 'rt') as artifact:
             self.assertIn('CVE-fixture-0499', artifact.read())
 
+    def test_summary_shows_the_production_images_and_fix_reported_for_each(self):
+        candidate_digest = 'sha256:' + 'f' * 64
+        self.registry.digests['openforis/retired', '9'] = ERROR_DIGEST
+        self.registry.digests['openforis/gui', '101'] = candidate_digest
+        by_digest = {
+            OLD_DIGEST: dict(IMAGE, fixed=''),
+            NEW_DIGEST: dict(IMAGE, severity='HIGH', fixed='1.2'),
+            candidate_digest: dict(IMAGE, fixed='1.3'),
+        }
+        scanners = ScannerFixture()
+
+        def image(reference, *_):
+            finding = by_digest.get(reference.split('@')[1])
+            return {'findings': [finding] if finding else []}
+
+        scanners.image = image
+        status, report, summary, _ = self.run_nightly(scanners)
+
+        self.assertEqual(status, 0)
+        lines = [line for line in summary.splitlines() if line.startswith('openssl 1.0 |')]
+        self.assertIn('openforis/gui:9 (fix version unavailable)', lines[0])
+        self.assertIn('openforis/worker:9 (reported fix 1.2)', lines[1])
+        self.assertNotIn('1.3', '\n'.join(lines))
+        self.assertIn(f'{LOCK} (reported fix 2.0)', summary)
+        package = next(package for package in report['production_packages'] if package['package'] == 'openssl')
+        self.assertEqual(package['advisories'], [{
+            'id': IMAGE['id'], 'severity': 'CRITICAL', 'fixed': '', 'locations': ['openforis/gui:9'],
+        }])
+
+    def test_summary_groups_identical_production_findings_only_when_they_share_a_layer(self):
+        self.registry.digests['openforis/retired', '9'] = ERROR_DIGEST
+        shared_layer = 'sha256:' + '3' * 64
+        scanners = ScannerFixture()
+
+        def image(reference, *_):
+            digest = reference.split('@')[1]
+            if digest not in (OLD_DIGEST, NEW_DIGEST):
+                return {'findings': []}
+            return {'findings': [dict(IMAGE, layer=shared_layer),
+                dict(IMAGE, id='CVE-second-shared', layer=shared_layer, fixed=''),
+                dict(IMAGE, id='CVE-shared-high', layer=shared_layer, severity='HIGH', fixed='1.3'),
+                dict(IMAGE, id='CVE-separate', layer=digest), dict(IMAGE, id='CVE-unattributed')]}
+
+        scanners.image = image
+        status, report, summary, _ = self.run_nightly(scanners)
+
+        self.assertEqual(status, 0)
+        images = 'openforis/gui:9 + openforis/worker:9'
+        self.assertIn(f'{images} | 2 critical, 1 high', summary)
+        self.assertIn('openforis/gui:9 (critical: reported fix 1.1, some unavailable / high: reported fix 1.3)', summary)
+        self.assertIn(f'| layer {shared_layer[7:19]} | {IMAGE["id"]}, CVE-second-shared, CVE-shared-high', summary)
+        shared = next(package for package in report['production_packages'] if package.get('layer') == shared_layer)
+        self.assertEqual(shared['critical'], 2)
+        self.assertEqual(shared['high'], 1)
+        self.assertEqual([advisory['id'] for advisory in shared['advisories']],
+            [IMAGE['id'], 'CVE-second-shared', 'CVE-shared-high'])
+        self.assertTrue(all(advisory['locations'] == images.split(' + ') for advisory in shared['advisories']))
+        self.assertTrue(all(len(item['locations']) == 1 for package in report['production_packages']
+            if package.get('layer') != shared_layer for item in package['advisories']))
+        with gzip.open(self.root / 'build-logs/security/findings.txt.gz', 'rt') as artifact:
+            details = artifact.read()
+        self.assertIn(f'Shared image layer: {images}', details)
+        second = details.split('CVE-second-shared openssl 1.0 [CRITICAL]', 1)[1]
+        self.assertIn(f'openforis/gui:9 [CRITICAL] | fix version unavailable | image layer {shared_layer}',
+            second.split('\nCVE-', 1)[0])
+
     def test_audit_outage_exhausts_run_budget_and_preserves_partial_report(self):
         self.assertEqual(self.run_nightly(ScannerFixture())[0], 0)
         previous = json.loads((self.state / 'last-complete.json').read_text())['production-current']

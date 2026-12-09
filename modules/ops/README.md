@@ -180,7 +180,7 @@ persistent writes. It uses no build or deployment launcher.
   reads each build's image list and application lockfiles from the recorded commit. The previous deployments
   provide some coverage for older tasks still running.
 - Candidates are the newest ordinary production and test builds in their respective successful `build-*` tag
-  series. Candidate clearance in the summary applies to the complete image set. `master` and `dev` supply
+  series. Candidate clearance in the detailed report applies to the complete image set. `master` and `dev` supply
   additional lockfile coverage. Each commit's published image list determines which application and library
   locks are in scope. Identical lockfile and manifest pairs share one audit per run.
 - Historical zero-byte app-launcher shared locks use the Trivy image scan when it includes the installed shared
@@ -194,9 +194,16 @@ persistent writes. It uses no build or deployment launcher.
 - Release discovery and scanning share a 45-minute budget. The job still writes artifacts if it runs out of
   time, retaining completed scan results and marking unfinished targets incomplete.
 
-Open `build-logs/security/summary.txt` for severity counts, coverage errors and up to 20 priority findings in
-current production. `findings.txt.gz` contains all grouped findings and candidate comparisons. `report.json`
-maps targets to commits, image digests, lockfiles, finding counts, timings and raw output in `scans/`. Each target
+Open `build-logs/security/summary.txt` for coverage errors, shared image findings and up to 20 package groups
+to investigate in current production. Each row gives the installed version, advisory counts and fix versions
+reported for the affected images or lockfiles. Critical groups come first, with reported fixes first within
+each severity. An unavailable fix version means the scanner did not supply one. The report groups a package
+across images only when the scan attributes it to the same image layer.
+
+`findings.txt.gz` starts with all current production package groups, then lists individual advisories and
+candidate comparisons across scanned targets. `report.json` includes the current production package groups
+with advisory IDs and affected locations for automated review. It also maps targets to commits, image digests,
+lockfiles, finding counts, timings and raw output in `scans/`. Each target
 establishes its own baseline on its first complete run. Later complete results replace that target's baseline
 in `$JENKINS_HOME/sepal-security/last-complete.json`. Vulnerabilities alone leave the job successful. Incomplete
 coverage fails it and remains visible in artifacts, while retaining the last complete baseline for each
