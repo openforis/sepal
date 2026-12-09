@@ -15,7 +15,7 @@ RUN go mod download
 ADD modules/ssh-gateway/router .
 RUN go vet ./... && go test ./... && go build -o /out/sepal-router .
 
-FROM node:26-trixie AS production
+FROM node:26-trixie-slim AS production
 
 EXPOSE 22
 
