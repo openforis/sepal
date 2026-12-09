@@ -183,6 +183,9 @@ persistent writes. It uses no build or deployment launcher.
   series. Candidate clearance in the summary applies to the complete image set. `master` and `dev` supply
   additional lockfile coverage. Each commit's published image list determines which application and library
   locks are in scope. Identical lockfile and manifest pairs share one audit per run.
+- Historical zero-byte app-launcher shared locks use the Trivy image scan when it includes the installed shared
+  npm inventory. Deployments use their own image digest. Branch tips require a scanned image built from the same
+  commit. The summary identifies image-backed coverage and points to its findings.
 - The job's `--redis` setting tracks the upstream Compose image series (`redis:6`). Release records carry no
   Redis digest, so this scan describes upstream Redis rather than an image verified on a deployed host.
 - The job forces a Trivy vulnerability database refresh and requires `UpdatedAt` within the past 48 hours,
@@ -191,8 +194,9 @@ persistent writes. It uses no build or deployment launcher.
 - Release discovery and scanning share a 45-minute budget. The job still writes artifacts if it runs out of
   time, retaining completed scan results and marking unfinished targets incomplete.
 
-Open `build-logs/security/summary.txt` in the build artifacts for grouped findings and candidate clearance.
-`report.json` maps targets to commits, image digests, lockfiles, timings and raw output in `scans/`. Each target
+Open `build-logs/security/summary.txt` for severity counts, coverage errors and up to 20 priority findings in
+current production. `findings.txt.gz` contains all grouped findings and candidate comparisons. `report.json`
+maps targets to commits, image digests, lockfiles, finding counts, timings and raw output in `scans/`. Each target
 establishes its own baseline on its first complete run. Later complete results replace that target's baseline
 in `$JENKINS_HOME/sepal-security/last-complete.json`. Vulnerabilities alone leave the job successful. Incomplete
 coverage fails it and remains visible in artifacts, while retaining the last complete baseline for each

@@ -2,6 +2,7 @@
 from collections import Counter
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
+import gzip
 import io
 import json
 from pathlib import Path
@@ -16,8 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'script'))
 from registry_cleanup import CleanupError
 from registry_maintenance import GitTags
 from security_report import write_report
-from security_scan import open_git, scan
-from security_scanners import ScanBudget, require_fresh_db
+from security_scan import APP_LAUNCHER_SHARED_LOCK, open_git, scan
+from security_scanners import ScanBudget, Scanners, require_fresh_db
 
 
 LOCK = 'modules/gui/package-lock.json'
@@ -30,6 +31,19 @@ NEW_DIGEST = 'sha256:' + 'b' * 64
 UPSTREAM_DIGEST = 'sha256:' + 'c' * 64
 INDEX_DIGEST = 'sha256:' + 'd' * 64
 ERROR_DIGEST = 'sha256:' + 'e' * 64
+LAUNCHER_PROD_DIGEST = 'sha256:' + '1' * 64
+LAUNCHER_TEST_DIGEST = 'sha256:' + '2' * 64
+LAUNCHER_PROD_TAG = 'deployed/prod/20261207T133000Z/101'
+LAUNCHER_TEST_TAG = 'deployed/test/20261208T133000Z/411-test'
+SHARED_PACKAGE = 'usr/local/src/sepal/lib/js/shared/node_modules/koa/package.json'
+OTHER_PACKAGE = 'usr/local/src/sepal/modules/app-launcher/node_modules/express/package.json'
+SHARED_RESULT = {'Target': 'Node.js', 'Class': 'lang-pkgs', 'Type': 'node-pkg',
+    'Packages': [{'Name': 'koa', 'Version': '3.0.0', 'FilePath': SHARED_PACKAGE}],
+    'Vulnerabilities': [{'VulnerabilityID': 'GHSA-shared', 'PkgName': 'koa', 'InstalledVersion': '3.0.0',
+        'PkgPath': SHARED_PACKAGE, 'Severity': 'HIGH'}]}
+OTHER_RESULT = dict(SHARED_RESULT, Packages=[{'Name': 'express', 'Version': '5.0.0', 'FilePath': OTHER_PACKAGE}],
+    Vulnerabilities=[{'VulnerabilityID': 'GHSA-launcher', 'PkgName': 'express', 'InstalledVersion': '5.0.0',
+        'PkgPath': OTHER_PACKAGE, 'Severity': 'HIGH'}])
 
 
 class RegistryFixture:
@@ -39,6 +53,7 @@ class RegistryFixture:
         self.lookups = Counter()
         self.missing = set()
         self.lookup_failures = set()
+        self.digests = {}
 
     def manifest(self, repository, tag):
         self.lookups[repository, tag] += 1
@@ -46,6 +61,8 @@ class RegistryFixture:
             raise CleanupError('Registry timed out')
         if (repository, tag) in self.missing:
             return None
+        if digest := self.digests.get((repository, tag)):
+            return digest, {}
         if repository == 'openforis/gui' and tag in ('9', '54-test'):
             return OLD_DIGEST, {}
         if repository == 'openforis/worker':
@@ -83,7 +100,7 @@ class ScannerFixture:
         assert insecure == reference.startswith('fixture:5000/')
         if self.image_error and reference.endswith(self.image_error):
             raise CleanupError('Trivy failed')
-        return [IMAGE] if self.advisory and reference.endswith(OLD_DIGEST) else []
+        return {'findings': [IMAGE] if self.advisory and reference.endswith(OLD_DIGEST) else []}
 
     def audit(self, directory, artifact):
         payload = json.loads((directory / 'package-lock.json').read_text())
@@ -162,6 +179,44 @@ class NightlySecurityTest(unittest.TestCase):
             status = write_report(report, output, self.state)
         return status, json.loads((output / 'report.json').read_text()), (output / 'summary.txt').read_text(), console.getvalue()
 
+    def publish_app_launcher_fixture(self):
+        self.write('dev-env/config/deps.json', {'gui': {'ci': 'push'}, 'worker': {'ci': 'push'},
+            'app-launcher': {'ci': 'push'}, 'r-proxy': {'ci': 'build'}})
+        self.write('modules/app-launcher/package.json', {'name': 'app-launcher', 'dependencies': {'sepal': '../../lib/js/shared'}})
+        self.write('modules/app-launcher/package-lock.json', {'fixture': 'app-launcher'})
+        self.write(APP_LAUNCHER_SHARED_LOCK, '')
+        commit = self.commit()
+        for tag in ('build-101', LAUNCHER_PROD_TAG, 'build-411-test', LAUNCHER_TEST_TAG):
+            self.git.git('tag', '-f', tag, commit)
+        self.registry.digests.update({('openforis/app-launcher', '101'): LAUNCHER_PROD_DIGEST,
+            ('openforis/app-launcher', '411-test'): LAUNCHER_TEST_DIGEST})
+        return commit
+
+    def app_launcher_scanners(self, results):
+        output = self.root / 'build-logs/security'
+        output.mkdir(parents=True, exist_ok=True)
+        scratch = self.root / 'scanner-scratch'
+        scratch.mkdir()
+        fixture = ScannerFixture()
+        real = Scanners(self.state, output, scratch)
+        other_image = fixture.image
+
+        def image(reference, insecure, artifact):
+            digest = reference.rsplit('@', 1)[1]
+            if digest not in results:
+                return other_image(reference, insecure, artifact)
+            payload = results[digest]
+            if payload is None:
+                raise CleanupError('Trivy failed')
+            report = {'SchemaVersion': 2, 'ArtifactType': 'container_image', 'Metadata': {'ImageID': digest},
+                'Results': payload}
+            (output / (artifact + '.json')).write_text(json.dumps(report))
+            with patch.object(real, 'command'):
+                return real.image(reference, insecure, artifact)
+
+        fixture.image = image
+        return fixture
+
     def test_orders_releases_uses_historical_image_lists_and_deduplicates(self):
         scanners = ScannerFixture()
         status, report, summary, console = self.run_nightly(scanners)
@@ -186,10 +241,12 @@ class NightlySecurityTest(unittest.TestCase):
         self.assertEqual(set(new_locks), {LOCK, SHARED_LOCK})
         self.assertEqual(old_locks[SHARED_LOCK]['artifact'], new_locks[SHARED_LOCK]['artifact'])
         self.assertEqual(report['lockfile_scans'].keys(), {self.old, self.new})
-        self.assertIn('production-candidate | clears this image finding', summary)
-        self.assertIn('lockfile clearance not evaluated', summary)
-        self.assertEqual(summary.count(IMAGE['id']), 1)
-        self.assertIn('openforis/gui:54-test', summary)
+        with gzip.open(self.root / 'build-logs/security/findings.txt.gz', 'rt') as artifact:
+            details = artifact.read()
+        self.assertIn('production-candidate | clears this image finding', details)
+        self.assertIn('lockfile clearance not evaluated', details)
+        self.assertEqual(details.count(IMAGE['id']), 1)
+        self.assertIn('openforis/gui:54-test', details)
         self.assertIn('production-current', summary.splitlines()[0])
         self.assertIn('baseline', console)
 
@@ -207,7 +264,8 @@ class NightlySecurityTest(unittest.TestCase):
         self.assertIn('Expected image tag is missing', summary)
         self.assertIn('Registry timed out', summary)
         self.assertIn('npm did not return an audit report', summary)
-        self.assertIn('test-candidate | incomplete (clearance unknown)', summary)
+        with gzip.open(self.root / 'build-logs/security/findings.txt.gz', 'rt') as artifact:
+            self.assertIn('test-candidate | incomplete (clearance unknown)', artifact.read())
         self.assertEqual(json.loads((self.state / 'last-complete.json').read_text())['production-current'], original)
         self.registry.missing.clear()
         self.registry.lookup_failures.clear()
@@ -265,9 +323,117 @@ class NightlySecurityTest(unittest.TestCase):
         self.assertIn(f'{LOCK}: Missing lockfile at {commit}', summary)
         locks = report['lockfile_scans'][commit]['lockfiles']
         self.assertIn('error', locks[LOCK])
-        self.assertEqual(locks['modules/worker/package-lock.json']['findings'], [])
-        self.assertEqual(locks[SHARED_LOCK]['findings'], [])
+        self.assertEqual(locks['modules/worker/package-lock.json']['finding_count'], 0)
+        self.assertEqual(locks[SHARED_LOCK]['finding_count'], 0)
         self.assertIn(('worker', 'worker'), scanners.locks)
+
+    def test_empty_shared_lock_reports_the_exact_gap_and_uses_other_results(self):
+        self.write(SHARED_LOCK, '')
+        commit = self.commit()
+        status, report, summary, console = self.run_nightly(ScannerFixture())
+        error = f'{SHARED_LOCK}: Empty lockfile at {commit}'
+        self.assertEqual(status, 1)
+        self.assertEqual(report['incomplete_targets'], ['dev'])
+        self.assertIn(error, summary)
+        self.assertIn(error, console)
+        self.assertEqual(report['lockfile_scans'][commit]['lockfiles'][LOCK]['finding_count'], 0)
+
+    def test_blank_app_launcher_lock_uses_each_deployment_digest_and_exact_branch_commit(self):
+        commit = self.publish_app_launcher_fixture()
+        mixed = dict(SHARED_RESULT, Packages=SHARED_RESULT['Packages'] + OTHER_RESULT['Packages'],
+            Vulnerabilities=SHARED_RESULT['Vulnerabilities'] + OTHER_RESULT['Vulnerabilities'])
+        scanners = self.app_launcher_scanners({LAUNCHER_PROD_DIGEST: [mixed],
+            LAUNCHER_TEST_DIGEST: [SHARED_RESULT]})
+        status, report, summary, _ = self.run_nightly(scanners)
+        self.assertEqual(status, 0)
+        for target, digest in (('production-previous', LAUNCHER_PROD_DIGEST), ('test-current', LAUNCHER_TEST_DIGEST),
+                ('dev', LAUNCHER_PROD_DIGEST)):
+            with self.subTest(target=target):
+                evidence = report['targets'][target]['lockfile_fallbacks'][APP_LAUNCHER_SHARED_LOCK]
+                self.assertEqual(evidence['digest'], digest)
+                self.assertEqual(evidence['package_count'], 1)
+                self.assertIn(evidence['artifact'], summary)
+                self.assertTrue((self.root / 'build-logs/security' / evidence['artifact']).is_file())
+        self.assertTrue(report['lockfile_scans'][commit]['lockfiles'][APP_LAUNCHER_SHARED_LOCK]['requires_image_fallback'])
+        self.assertIn('App-launcher shared dependencies covered by image', summary)
+        self.assertIn('Findings in findings.txt.gz', summary)
+        self.assertIn(('app-launcher', 'app-launcher'), scanners.locks)
+        baseline = json.loads((self.state / 'last-complete.json').read_text())
+        self.assertEqual(baseline['dev']['findings'], [[['GHSA-shared', 'koa', '3.0.0'], 'HIGH']])
+        scan = report['image_scans'][LAUNCHER_PROD_DIGEST]['app_launcher_shared']
+        self.assertEqual(scan, {'package_count': 1, 'finding_count': 1})
+
+    def test_blank_lock_requires_successful_scan_with_shared_inventory_for_own_digest(self):
+        commit = self.publish_app_launcher_fixture()
+        results = {LAUNCHER_PROD_DIGEST: [SHARED_RESULT], LAUNCHER_TEST_DIGEST: [SHARED_RESULT]}
+        scanners = self.app_launcher_scanners(results)
+        self.assertEqual(self.run_nightly(scanners)[0], 0)
+        baseline = json.loads((self.state / 'last-complete.json').read_text())['production-previous']
+        for failure in (None, [OTHER_RESULT], [dict(SHARED_RESULT, Packages=[])]):
+            with self.subTest(failure=failure):
+                results[LAUNCHER_PROD_DIGEST] = failure
+                status, report, summary, _ = self.run_nightly(scanners)
+                self.assertEqual(status, 1)
+                target = report['targets']['production-previous']
+                self.assertNotIn('lockfile_fallbacks', target)
+                self.assertIn(f'{APP_LAUNCHER_SHARED_LOCK}: Empty lockfile', summary)
+                self.assertNotIn('error', report['lockfile_scans'][commit]['lockfiles']['modules/app-launcher/package-lock.json'])
+                self.assertEqual(report['targets']['dev']['lockfile_fallbacks'][APP_LAUNCHER_SHARED_LOCK]['digest'],
+                    LAUNCHER_TEST_DIGEST)
+                self.assertEqual(json.loads((self.state / 'last-complete.json').read_text())['production-previous'], baseline)
+
+    def test_branch_refuses_other_commits_then_audits_a_normal_app_launcher_lock(self):
+        self.publish_app_launcher_fixture()
+        self.write('modules/app-launcher/package.json', {'name': 'app-launcher', 'description': 'Unbuilt branch tip',
+            'dependencies': {'sepal': '../../lib/js/shared'}})
+        commit = self.commit()
+        scanners = self.app_launcher_scanners({LAUNCHER_PROD_DIGEST: [SHARED_RESULT], LAUNCHER_TEST_DIGEST: [SHARED_RESULT]})
+        status, report, _, _ = self.run_nightly(scanners)
+        self.assertEqual(status, 1)
+        self.assertEqual(report['incomplete_targets'], ['dev'])
+        self.assertEqual(report['targets']['dev']['commit'], commit)
+
+        self.write(APP_LAUNCHER_SHARED_LOCK, {'fixture': 'resolved-launcher'})
+        commit = self.commit()
+        status, report, _, _ = self.run_nightly(scanners)
+        self.assertEqual(status, 0)
+        self.assertIn(('resolved-launcher', 'sepal'), scanners.locks)
+        self.assertIn('artifact', report['lockfile_scans'][commit]['lockfiles'][APP_LAUNCHER_SHARED_LOCK])
+        self.assertNotIn('lockfile_fallbacks', report['targets']['dev'])
+
+    def test_image_evidence_covers_only_the_known_zero_byte_lock(self):
+        self.publish_app_launcher_fixture()
+        scanners = self.app_launcher_scanners({LAUNCHER_PROD_DIGEST: [SHARED_RESULT], LAUNCHER_TEST_DIGEST: [SHARED_RESULT]})
+        self.write(SHARED_LOCK, '')
+        self.write(APP_LAUNCHER_SHARED_LOCK, ' \n')
+        commit = self.commit()
+        for tag in ('build-101', LAUNCHER_PROD_TAG):
+            self.git.git('tag', '-f', tag, commit)
+        status, report, summary, _ = self.run_nightly(scanners)
+        self.assertEqual(status, 1)
+        self.assertIn('dev', report['incomplete_targets'])
+        self.assertNotIn('lockfile_fallbacks', report['targets']['dev'])
+        self.assertIn(f'{APP_LAUNCHER_SHARED_LOCK}: Empty lockfile at {commit}', summary)
+        self.assertIn(f'{SHARED_LOCK}: Empty lockfile at {commit}', summary)
+
+    def test_large_result_has_a_short_summary_and_index_with_full_details_archived(self):
+        scanners = ScannerFixture()
+        findings = [dict(IMAGE, id=f'CVE-fixture-{index:04d}') for index in range(500)]
+        scanners.image = lambda reference, *_: {'findings': findings if reference.endswith(OLD_DIGEST) else []}
+
+        status, report, summary, _ = self.run_nightly(scanners)
+
+        self.assertEqual(status, 0)
+        self.assertIn('500 critical', summary)
+        self.assertIn('CVE-fixture-0000', summary)
+        self.assertNotIn('CVE-fixture-0499', summary)
+        self.assertLess(len(summary.splitlines()), 50)
+        scan = report['image_scans'][OLD_DIGEST]
+        self.assertEqual(scan['finding_count'], 500)
+        self.assertNotIn('findings', scan)
+        self.assertEqual(scan['artifact'], 'scans/image-' + OLD_DIGEST[7:])
+        with gzip.open(self.root / 'build-logs/security/findings.txt.gz', 'rt') as artifact:
+            self.assertIn('CVE-fixture-0499', artifact.read())
 
     def test_audit_outage_exhausts_run_budget_and_preserves_partial_report(self):
         self.assertEqual(self.run_nightly(ScannerFixture())[0], 0)
@@ -326,7 +492,8 @@ class NightlySecurityTest(unittest.TestCase):
         self.assertEqual(report['targets']['production-previous']['build'], '9')
         self.assertEqual(report['new_critical_production'], [])
         self.assertIn('New critical production findings: none', console)
-        self.assertIn('  production-previous [build 9', summary)
+        with gzip.open(self.root / 'build-logs/security/findings.txt.gz', 'rt') as artifact:
+            self.assertIn('  production-previous [build 9', artifact.read())
 
     def test_git_failure_keeps_upstream_and_marks_missing_coverage(self):
         self.reader.git('config', 'remote.origin.url', str(self.root / 'missing'))
