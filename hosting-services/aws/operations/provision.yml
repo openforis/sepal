@@ -3,6 +3,8 @@
   connection: local
   gather_facts: false
   tags: [ops-ingress]
+  vars:
+    fao_cidr: 168.202.0.0/16
 
   tasks:
     - name: Create Operations security group
@@ -15,7 +17,7 @@
           - proto: tcp
             from_port: 22
             to_port: 22
-            cidr_ip: 168.202.0.0/16
+            cidr_ip: "{{ fao_cidr }}"
           - proto: tcp
             from_port: 80
             to_port: 80
@@ -36,13 +38,19 @@
             cidr_ip: 0.0.0.0/0
       register: operations_group
 
-    - name: Create the manually managed Jenkins access group
+    - name: Configure the Jenkins access group
       ec2_group:
         name: Operations-Jenkins
         description: Jenkins access to the Operations host
         region: "{{ lookup('env', 'AWS_REGION') }}"
         vpc_id: "{{ operations_group.vpc_id }}"
         purge_rules: false
+        rules:
+          - proto: tcp
+            from_port: 8443
+            to_port: 8443
+            cidr_ip: "{{ fao_cidr }}"
+            rule_desc: 'FAO'
       register: jenkins_group
 
     - name: Find the Operations instance

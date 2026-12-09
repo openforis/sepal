@@ -1,13 +1,12 @@
 # Ops builds, registry cleanup and security reports
 
-Manage Jenkins access in the `Operations-Jenkins` security group in AWS. Add inbound TCP 8443 rules for
-approved public IP addresses or office and VPN ranges. Update those rules in AWS when an address changes.
-Ansible creates and attaches the group and preserves its inbound rules. A new group starts with no inbound access.
+Ansible grants the FAO network (`168.202.0.0/16`) access to Jenkins on TCP 8443 through the `Operations-Jenkins`
+security group. Add and update rules for other approved IP addresses in AWS. Ansible preserves those rules.
 
 For the first rollout, run `hosting-services/aws/operations/provision.yml` with `--tags ops-ingress` using the
 usual Ops AWS region, credentials and `local_ip_address`. This removes public TCP 8443 from `Operations`
-and attaches `Operations-Jenkins` without restarting Jenkins. Add the approved rules to restore browser
-access. Registry HTTPS on port 443 continues to use registry credentials.
+and attaches `Operations-Jenkins` without restarting Jenkins. Registry HTTPS on port 443 continues to use
+registry credentials.
 
 `Sepal-cleanup` runs on Saturdays around 01:00 UTC and can be started manually. It runs the Python
 scripts baked into the Jenkins image, even when its `master` checkout predates them. `DRY_RUN` defaults
