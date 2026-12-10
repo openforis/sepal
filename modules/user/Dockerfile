@@ -43,9 +43,10 @@ CMD /usr/local/bin/start.sh
 FROM production AS test
 # The tests read the repository copies of the scripts the image installs
 ADD modules/${MODULE_NAME}/script ./script
+ADD modules/${MODULE_NAME}/test ./test
 USER root
 RUN npm ci
-USER node
-CMD ["npm", "test"]
+# The credential-writer tests exercise chroot and setuid; the Node suite runs as usual as node.
+CMD ["sh", "-c", "python3 -B -m unittest discover -s test -p 'test_*.py' && exec sudo -EH -u node -- npm test"]
 
 FROM production
