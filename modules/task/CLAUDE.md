@@ -31,7 +31,7 @@ To filter tests, put runner options before the test paths: from `modules/task` i
   progress report repeats it as `releasedSlot`, so a release that never arrived is made up for within 60 s.
   Steps do not wait for a release.
 - Cancel: SIGTERM aborts the `AbortSignal` given to the operation; the operation returns, and the result is
-  `CANCELED`.
+  `CANCELED`, unless the operation returns `{completed: true}`: its result was already in place.
 - Export starts are never retried (`retry: {maxRetries: 0}`).
 
 ## Structure

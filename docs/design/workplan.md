@@ -802,14 +802,6 @@ already freeze their dependency graph or resume durable steps.
   do not promise added spatial detail from an export-scale change alone. Define validation and compatibility
   before choosing an implementation.
 
-### Time-series download chunk ownership
-
-Reusing a workspace destination and indicator can include chunks from an earlier Time Series export in the stack.
-This applies across sensors and recipe edits. For example, switching from Sentinel-1 to ALOS-2 and exporting
-`orbit` to the same folder can retain dates from Sentinel-1. Assemble stacks and SITS files from the chunks
-produced by the current run. Account for failed, canceled and overlapping runs. Use a fresh destination when
-switching sensors until this is fixed.
-
 ### Time-series download NoData
 
 The workspace stacker uses the NoData marker declared in the GeoTIFF and falls back to 0 for older exports

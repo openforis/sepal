@@ -16,8 +16,9 @@ export const runTask = async ({task, operations, sepal, report, signal, localPro
     }
     report(EXECUTING)
     try {
-        await operation(task.params, {sepal, report, signal, localProcessing})
-        return signal.aborted ? CANCELED : COMPLETED
+        // An operation that has put its result in place completes, even if stopped since.
+        const {completed} = await operation(task.params, {sepal, report, signal, localProcessing}) ?? {}
+        return signal.aborted && !completed ? CANCELED : COMPLETED
     } catch (error) {
         if (signal.aborted) {
             return CANCELED

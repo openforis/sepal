@@ -10,6 +10,7 @@ import {terminal$} from '#sepal/terminal'
 import {chunkDateRanges} from '../dateRanges.js'
 import {forEachInParallel} from '../parallel.js'
 import {exportToWorkspace} from '../workspaceExport.js'
+import {TimeSeriesStaging} from './timeSeriesStaging.js'
 
 const log = getLogger('timeSeriesExport')
 
@@ -17,20 +18,36 @@ const CONCURRENT_CHUNKS = 3
 
 export const timeSeriesExport = async (params, {sepal, report, signal, sleep, localProcessing}) => {
     // Tasks saved before several indicators could be exported name a single indicator, and Run again replays them.
-    const {description, image: {workspacePath, recipe, indicator, indicators = [indicator], additionalOutputs}} = params
-    const downloadDir = workspacePath ? join(process.env.HOME, workspacePath) : join(process.env.HOME, 'downloads', description)
-    await mkdir(downloadDir, {recursive: true})
+    const {description, image: {workspacePath, indicator, indicators = [indicator]}} = params
+    const destination = workspacePath ? join(process.env.HOME, workspacePath) : join(process.env.HOME, 'downloads', description)
+    await mkdir(destination, {recursive: true})
     const {tileIds, freshIndicators = []} = await sepal.gee('task/timeseries/tiles', params)
+    await reserveFreshIndicators(destination, freshIndicators)
+    const staging = await TimeSeriesStaging.create(destination)
+    try {
+        await exportTiles({params, indicators, tileIds, freshIndicators, staging}, {sepal, report, signal, sleep, localProcessing})
+        const published = !signal.aborted && await staging.publish({indicators, tileCount: tileIds.length}, {signal, sleep})
+        return {completed: published}
+    } finally {
+        await staging.remove()
+    }
+}
+
+const reserveFreshIndicators = async (destination, freshIndicators) => {
     for (const indicator of freshIndicators) {
         try {
-            await mkdir(join(downloadDir, indicator))
+            await mkdir(join(destination, indicator))
         } catch (error) {
             if (error.code === 'EEXIST') {
-                throw new Error(`Regression download destination ${join(downloadDir, indicator)} already exists. Choose a fresh destination; existing downloads will not be combined or removed.`, {cause: error})
+                throw new Error(`Regression download destination ${join(destination, indicator)} already exists. Choose a fresh destination; existing downloads will not be combined or removed.`, {cause: error})
             }
             throw error
         }
     }
+}
+
+const exportTiles = async ({params, indicators, tileIds, freshIndicators, staging}, {sepal, report, signal, sleep, localProcessing}) => {
+    const {image: {recipe, additionalOutputs}} = params
     const totalTiles = tileIds.length
     for (const [tileIndex, tileId] of tileIds.entries()) {
         if (signal.aborted) {
@@ -45,7 +62,7 @@ export const timeSeriesExport = async (params, {sepal, report, signal, sleep, lo
             const tileProgress = () => report(progress({tileIndex, totalTiles, chunks, totalChunks: dateRanges.length}))
             tileProgress()
             // Each indicator's folder has the layout of a single-indicator export, so tools reading those still work.
-            const indicatorDir = join(downloadDir, indicator, `${tileIndex}`)
+            const indicatorDir = staging.path(indicator, `${tileIndex}`)
             await forEachInParallel(dateRanges, CONCURRENT_CHUNKS, signal, async ({startDate, endDate}, chunkSignal) => {
                 await exportToWorkspace({
                     start: () => sepal.startExport('task/export/timeseries/chunk', {...params, image: {...params.image, indicator}, tileId, tileIndex, startDate, endDate, regressionDestinationChecked: freshIndicators.includes(indicator)}),
@@ -58,7 +75,7 @@ export const timeSeriesExport = async (params, {sepal, report, signal, sleep, lo
             if (dateRanges.length && !signal.aborted) {
                 // One sits folder per tile: chip names repeat across tiles, and they name the sits files.
                 const sits = additionalOutputs?.includes('SITS')
-                    ? ['--band', indicator, '--sits-dir', join(downloadDir, 'sits', `${tileIndex}`)]
+                    ? ['--band', indicator, '--sits-dir', staging.path('sits', `${tileIndex}`)]
                     : []
                 const noData = radarMeasureNoData(recipe.model.sources?.dataSets, indicator)
                 await localProcessing.run(() => stack([

@@ -275,8 +275,29 @@ move, named for a sits `local_cube` with `parse_info = c("X1", "tile", "band", "
 because chip names repeat across tiles; load one tile folder as a cube.
 
 ALOS-2 `ratio_HH_HV` GeoTIFFs use `-2147483648` for NoData. Both the stack and SITS files honor that marker
-and preserve valid zero ratios. Use a fresh workspace destination when switching sensors: the stacker can
-pick up chunks from earlier runs in the same folder.
+and preserve valid zero ratios.
+
+A run downloads and stacks the whole export in a private `.time-series-staging-*` folder of the destination, laid
+out like the export, and publishes nothing until every tile is stacked. The stacker therefore reads only that run's
+chunks, even when an earlier or overlapping run uses the same chunk paths. A stacker that exits with an error or is
+killed fails the run. Publishing renames each folder of the run into place. That covers `<indicator>/<tile>` for
+every indicator and tile of the run, including tiles without imagery. It also covers every `sits/<tile>` folder, even
+without SITS output, since those read the replaced stacks. Earlier tiles beyond the run's tile count are replaced by
+nothing. A `sits/<tile>` folder being replaced takes along the indicator folders its files read, including
+indicators the run does not export, so the backup stays readable. The first file of each band that names a stack
+gives its folder, so a damaged file does not hide it. A file that cannot be read stops publication before any folder
+moves.
+
+One run publishes to a destination at a time, holding the `.time-series-publishing` folder as a lock. A run that
+finds the lock older than a minute fails, naming the folder to remove. A failed move, or a cancellation before the
+last folder is in place, moves every folder back. A run that has published completes even if canceled afterwards. A
+failed or canceled run removes its staging folder and leaves the destination as it was. A staging folder or lock that
+cannot be removed is logged with its path and does not change how the run ended; a lock left behind stops the next
+publication to that destination until the user removes it.
+
+Folders a run replaces are kept, in the same layout, in a `replaced-<time>-*` folder of the destination, and the
+task log names it. Their VRTs still read, and files users added to them are kept. They use disk until the user
+removes them. Indicators the run does not export, and that no replaced SITS folder reads, stay in place.
 
 The GUI registration states a time series is no image source (`imageSource: false`), which keeps it out of other
 recipes' source pickers; declaring the image does not make it an input. Reached through the API or a saved model anyway,
@@ -389,7 +410,13 @@ with their respective scales. Change Alerts continues to refuse ALOS-2 as a moni
   quoting, Unicode and applicable columns for each chart family.
   `ccdc/ccdcGraph.test.jsx`: readout placement, extrapolated values and their segment details, and masked days.
 - `modules/task/src/runner/operations/timeSeriesExport.test.js` and `lib/python/shared/test_stack_time_series.py`:
-  band-first download layout, chunk stacking, relative SITS VRTs and relocation.
+  band-first download layout, chunk stacking, relative SITS VRTs and relocation, staging, the backup of replaced
+  folders, fewer tiles, a failing stacker, failed, canceled, overlapping and locked publication, and a staging
+  folder or lock that cannot be removed once published, and a SITS file that cannot be read.
+  `timeSeriesExport.integration.test.js`: reruns to the same destination through the real stacker. One reuses and
+  drops date ranges and reads the stack, SITS files and backup before and after the export moves. The other exports
+  fewer indicators and reads the replaced SITS files in the backup, also with one of them damaged. CI's Task job
+  installs GDAL for them and runs when the stacker changes.
 - `modules/gee/test/ee/timeSeries/regressionPrecision.test.js`: collection values/types/masks, pre-encoding
   prediction features, public units through real file/asset export boundaries, and execution-evidence isolation.
 - [Live count probe](../../modules/gee/verify/README.md): optical/radar schema and valid first-band pixel counts;
