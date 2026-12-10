@@ -1,6 +1,8 @@
+import '@fontsource/ubuntu-mono/400.css'
 import '@xterm/xterm/css/xterm.css'
 
 import {FitAddon} from '@xterm/addon-fit'
+import {WebglAddon} from '@xterm/addon-webgl'
 import {Terminal as Xterm} from '@xterm/xterm'
 import React from 'react'
 import {distinctUntilChanged, filter, map, Subject, withLatestFrom} from 'rxjs'
@@ -23,6 +25,8 @@ import styles from './terminal.module.css'
 import {TerminalWebSocket} from './terminalWebsocket'
 
 const STATE_PATH = 'terminal'
+const FONT_FAMILY = '"Ubuntu Mono", monospace'
+const FONT_SIZE = 14
 
 export class Terminal extends React.Component {
     render() {
@@ -39,7 +43,7 @@ export class Terminal extends React.Component {
 
 class _TerminalSession extends React.Component {
     terminalContainer = React.createRef()
-    terminal = new Xterm()
+    terminal = new Xterm({fontFamily: FONT_FAMILY, fontSize: FONT_SIZE})
     fitAddon = new FitAddon()
     webSocket = null
     enabled$ = new Subject()
@@ -100,8 +104,16 @@ class _TerminalSession extends React.Component {
         )
     }
 
-    componentDidMount() {
-        this.startSession(uuid())
+    async componentDidMount() {
+        // xterm measures its selection grid when it opens, so wait for font layout as well as loading.
+        await Promise.allSettled([
+            document.fonts.load(`400 ${FONT_SIZE}px ${FONT_FAMILY}`),
+            document.fonts.load(`700 ${FONT_SIZE}px ${FONT_FAMILY}`)
+        ])
+        await document.fonts.ready
+        if (this.terminalContainer.current) {
+            this.startSession(uuid())
+        }
     }
 
     componentWillUnmount() {
@@ -128,13 +140,13 @@ class _TerminalSession extends React.Component {
         const {terminal, terminalContainer, webSocket, resize$} = this
         const {enableDetector: {onEnable, onDisable}} = this.props
         terminal.options.allowTransparency = true
-        terminal.options.fontSize = 13
         terminal.options.bellStyle = 'both'
         terminal.open(terminalContainer.current)
         // for some reason theme must be defined after open...
         this.themeSubscription = themeManager.theme$.subscribe(
             theme => terminal.options.theme = TERMINAL_THEMES[theme]
         )
+        this.useWebglRenderer()
         terminal.onResize(
             dimensions => resize$.next({sessionId, dimensions})
         )
@@ -157,6 +169,21 @@ class _TerminalSession extends React.Component {
         })
         terminal.onData(data => this.webSocket.send(data))
         webSocket.onMessage(message => terminal.write(message.data))
+    }
+
+    useWebglRenderer() {
+        // Drawing text in the same fixed cells used for mouse selection avoids DOM text drift.
+        let renderer
+        try {
+            renderer = new WebglAddon()
+            renderer.onContextLoss(() => {
+                renderer.dispose()
+                this.fit$.next()
+            })
+            this.terminal.loadAddon(renderer)
+        } catch {
+            renderer?.dispose()
+        }
     }
 }
 
