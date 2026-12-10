@@ -712,8 +712,8 @@ Stack the GUI creates holds; a model written elsewhere without it should open wi
 
 - **Calibration consistency.** Reproduce the reported difference between Time Series and Optical Mosaic with
   the same optical inputs and calibration settings. Establish the intended behavior before changing either.
-- **Empty periods.** An empty period can fail as `Image.reduce: Unable to reduce an image with 0 bands` before a
-  no-scenes diagnosis. Unknown requested bands still return `count`. Include both cases in operation coverage.
+- **Unknown requested bands.** The Time Series image still returns `count` for a band it does not build. No supported
+  workflow asks it for another band: the map layer offers `count` alone and Retrieve downloads indicators.
 
 ### Time Series cloud cover
 

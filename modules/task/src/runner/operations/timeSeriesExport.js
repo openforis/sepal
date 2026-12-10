@@ -3,6 +3,7 @@ import {join} from 'node:path'
 
 import {lastValueFrom, tap} from 'rxjs'
 
+import {ClientException} from '#sepal/exception'
 import {getLogger} from '#sepal/log'
 import {radarMeasureNoData} from '#sepal/recipe/radar/collectionMeasures'
 import {terminal$} from '#sepal/terminal'
@@ -25,7 +26,10 @@ export const timeSeriesExport = async (params, {sepal, report, signal, sleep, lo
     await reserveFreshIndicators(destination, freshIndicators)
     const staging = await TimeSeriesStaging.create(destination)
     try {
-        await exportTiles({params, indicators, tileIds, freshIndicators, staging}, {sepal, report, signal, sleep, localProcessing})
+        const planned = await exportTiles({params, indicators, tileIds, freshIndicators, staging}, {sepal, report, signal, sleep, localProcessing})
+        if (!planned && !signal.aborted) {
+            throw noImages()
+        }
         const published = !signal.aborted && await staging.publish({indicators, tileCount: tileIds.length}, {signal, sleep})
         return {completed: published}
     } finally {
@@ -46,17 +50,20 @@ const reserveFreshIndicators = async (destination, freshIndicators) => {
     }
 }
 
+// Whether any tile had a date range to export.
 const exportTiles = async ({params, indicators, tileIds, freshIndicators, staging}, {sepal, report, signal, sleep, localProcessing}) => {
     const {image: {recipe, additionalOutputs}} = params
     const totalTiles = tileIds.length
+    let planned = false
     for (const [tileIndex, tileId] of tileIds.entries()) {
         if (signal.aborted) {
-            return
+            return planned
         }
         const {dateRanges} = await sepal.gee('task/timeseries/chunks', {...params, tileId, dateRanges: chunkDateRanges(recipe.model.dates)})
+        planned ||= dateRanges.length > 0
         for (const indicator of indicators) {
             if (signal.aborted) {
-                return
+                return planned
             }
             let chunks = 0
             const tileProgress = () => report(progress({tileIndex, totalTiles, chunks, totalChunks: dateRanges.length}))
@@ -86,7 +93,16 @@ const exportTiles = async ({params, indicators, tileIds, freshIndicators, stagin
             }
         }
     }
+    return planned
 }
+
+// The message a recipe collection holding no scenes fails with.
+const noImages = () => new ClientException('No tile has a date range with imagery', {
+    userMessage: {
+        message: 'All images have been filtered out. Update the recipe to ensure at least one image is included.',
+        key: 'process.mosaic.error.noImages'
+    }
+})
 
 const stack = args =>
     lastValueFrom(

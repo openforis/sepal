@@ -68,7 +68,9 @@ mock.module('#sepal/ee/timeSeries/collection', {
         getCollection$: args => (state.getCollection = args, of(images))
     }
 })
-const imagery = ({startDate}) => rangesWithImagery.includes(startDate)
+// A range's scenes are clear unless their cloud cover is stated; a threshold leaves out cloudier ones.
+const imagery = ({startDate, cloudPercentageThreshold = 100}) =>
+    rangesWithImagery.includes(startDate) && (state.cloudCover[startDate] ?? 0) <= cloudPercentageThreshold
 mock.module('#sepal/ee/optical/collection', {
     exports: {
         hasImagery: imagery
@@ -175,7 +177,7 @@ const assertNothingExported = () => {
 beforeEach(() => {
     Object.assign(state, {
         catalogue: {}, aois: [], getInfoCalls: [], tilesLookedUp: [], tile: undefined, getCollection: undefined, export: undefined,
-        observed: [], unreadable: [], radarCoverage: undefined, chunkImage: 'time-series image'
+        observed: [], unreadable: [], radarCoverage: undefined, chunkImage: 'time-series image', cloudCover: {}
     })
     tileIds = ['tile-0', 'tile-1']
     rangesWithImagery = []
@@ -524,6 +526,16 @@ describe('timeSeriesChunks$', () => {
         assert.deepEqual(result, {dateRanges: [dateRanges[0], dateRanges[2]]})
         assert.equal(state.getInfoCalls.length, 1)
         assert.deepEqual(state.tilesLookedUp, ['tile-1'])
+    })
+
+    it('leaves out a range whose scenes are all cloudier than the recipe includes', async () => {
+        rangesWithImagery = ['2020-01-01', '2020-04-01']
+        state.cloudCover = {'2020-01-01': 60, '2020-04-01': 20}
+        const cloudy = {...image, recipe: {...recipe, model: {...recipe.model, sources: {...recipe.model.sources, cloudPercentageThreshold: 50}}}}
+
+        const result = await lastValueFrom(timeSeriesChunks$({description: 'ts', image: cloudy, tileId: 'tile-1', dateRanges}))
+
+        assert.deepEqual(result, {dateRanges: [dateRanges[1]]})
     })
 })
 

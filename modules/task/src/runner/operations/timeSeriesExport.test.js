@@ -286,7 +286,7 @@ test('refuses existing regression chunks before any export or stack and preserve
 })
 
 test('two regression downloads cannot reserve the same destination', async () => {
-    const sepal = fakeSepal({tileIds: [], ranges: {}, freshIndicators: ['regression']})
+    const sepal = fakeSepal({tileIds: ['a'], ranges: {a: [RANGE]}, freshIndicators: ['regression']})
 
     const results = await Promise.allSettled([timeSeriesExport(params, context(sepal)), timeSeriesExport(params, context(sepal))])
 
@@ -339,13 +339,30 @@ test('a run to a reused destination stacks only its own chunks, and keeps the fo
 
 test('a tile without imagery in a rerun leaves no earlier stack in its place', async () => {
     const dir = `${home}/downloads/series`
-    await run(params, {ranges: [RANGE], pixels: 'first'})
+    await run(params, {ranges: [RANGE], pixels: 'first', tileIds: ['a', 'b']})
 
-    await run(params, {ranges: [], pixels: 'second'})
+    await timeSeriesExport(params, {
+        ...contextFor({ranges: [RANGE], pixels: 'second', tileIds: ['a', 'b']}),
+        sepal: fakeSepal({tileIds: ['a', 'b'], ranges: {a: [RANGE], b: []}})
+    })
 
     const [backup] = (await readdir(dir)).filter(name => name.startsWith('replaced-'))
-    assert.deepEqual(await readdir(`${dir}/ndvi`), [])
-    assert.deepEqual(await stackOf(`${dir}/${backup}/ndvi/0`), {'chunk-2020-01-01_2020-02-01': 'first'})
+    assert.deepEqual(await readdir(`${dir}/ndvi`), ['0'])
+    assert.deepEqual(await stackOf(`${dir}/ndvi/0`), {'chunk-2020-01-01_2020-02-01': 'second'})
+    assert.deepEqual(await stackOf(`${dir}/${backup}/ndvi/1`), {'chunk-2020-01-01_2020-02-01': 'first'})
+})
+
+test('a run in which no tile has imagery fails with the no-images message and leaves the previous export', async () => {
+    const dir = `${home}/downloads/series`
+    await run(params, {ranges: [RANGE], pixels: 'first', tileIds: ['a', 'b']})
+
+    const result = await runTask({task: {operation: 'timeseries.download', params}, operations: {'timeseries.download': timeSeriesExport}, ...contextFor({ranges: [], pixels: 'second', tileIds: ['a', 'b']})})
+
+    assert.equal(result.state, 'FAILED')
+    assert.equal(result.statusDescription.messageKey, 'process.mosaic.error.noImages')
+    assert.deepEqual(await readdir(dir), ['ndvi'])
+    assert.deepEqual(await stackOf(`${dir}/ndvi/0`), {'chunk-2020-01-01_2020-02-01': 'first'})
+    assert.deepEqual(await stackOf(`${dir}/ndvi/1`), {'chunk-2020-01-01_2020-02-01': 'first'})
 })
 
 test('a rerun with fewer tiles moves the earlier tiles beyond them to the backup', async () => {
@@ -465,6 +482,23 @@ test('a failed run leaves the previous export as it was and no staging behind', 
         'chunk-2020-01-01_2020-02-01': 'first',
         'chunk-2020-02-01_2020-03-01': 'first'
     })
+})
+
+test('a run canceled before any tile with imagery is planned is canceled, not failed for want of imagery', async () => {
+    const cancel = new AbortController()
+    const sepal = fakeSepal({tileIds: ['a', 'b'], ranges: {a: [], b: [RANGE]}})
+    const plan = sepal.gee
+    sepal.gee = async (path, body) => {
+        const answer = await plan(path, body)
+        if (path === 'task/timeseries/chunks') {
+            cancel.abort()
+        }
+        return answer
+    }
+
+    const result = await timeSeriesExport(params, {...context(sepal), signal: cancel.signal})
+
+    assert.deepEqual(result, {completed: false})
 })
 
 test('a canceled run publishes nothing and leaves no staging behind', async () => {
