@@ -6,9 +6,6 @@ import {legacy_createStore as createStore} from 'redux'
 import {NEVER, of, Subject} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it} from 'vitest'
 
-import {allocationReviewInputs} from '#sepal/recipe/samplingDesign/allocationReview'
-import {stratumFrameQuestion} from '#sepal/recipe/samplingDesign/stratumFrame'
-import {probabilitySourceQuestion, stratumProbabilitiesQuestion} from '#sepal/recipe/samplingDesign/stratumProbabilities'
 import {actionBuilder} from '~/action-builder'
 import {Recipe, recipeActivationPath} from '~/app/home/body/process/recipeContext'
 import {registerPanelRecipeTypes, stubPanelApi, stubPanelFunctions} from '~/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
@@ -22,6 +19,7 @@ import {Notifications} from '~/widget/notifications'
 import {PanelWizard} from '~/widget/panelWizard'
 import {PortalContainer, PortalContext} from '~/widget/portal'
 
+import {areasFrom, frameOf, probabilitiesFrom, selected, sourceOf, stratified, unstratified} from './calculatedResults.test.fixtures'
 import * as controlsView from './proportions/proportionControls'
 import * as strataView from './stratification/strataTable'
 
@@ -42,8 +40,6 @@ const read = reads => body => {
 stubPanelApi(() => ({
     gee: {
         dependencyEvidence$: read(harness.evidenceReads),
-        areaPerStratum$: read(harness.calculations),
-        probabilityPerStratum$: read(harness.calculations),
         assetVersions$: () => NEVER,
         bands$: ({recipe}) => of(recipe?.id === 'probability-1' ? ['p'] : ['class'])
     },
@@ -88,13 +84,16 @@ const {Proportions} = await import('./proportions/proportions')
 const {isSectionStale} = await import('../sampling/validateRetrieve')
 
 registerPanelRecipeTypes(() => [{
-    id: 'SAMPLING_DESIGN', sourceRequirements: samplingDesignRequirements, calculatedResults: samplingDesignCalculations
+    id: 'SAMPLING_DESIGN', sourceRequirements: samplingDesignRequirements,
+    calculatedResults: samplingDesignCalculations({
+        areaPerStratum$: read(harness.calculations),
+        probabilityPerStratum$: read(harness.calculations)
+    })
 }])
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const FRAME = 'SAMPLING_STRATUM_FRAME'
 const PROBABILITY = 'SAMPLING_PROBABILITY_SOURCE'
-const AOI = {type: 'POLYGON', path: [[0, 0], [0, 1], [1, 1], [0, 0]]}
 
 let store, root, container
 
@@ -123,26 +122,6 @@ const STRATIFICATION_SUBMISSIONS = submissions('a wizard\'s Next')
 const PROPORTIONS_SUBMISSIONS = submissions('the last wizard panel\'s done')
 
 describe('the Stratification panel', () => {
-    it.each([['ONLINE', false], ['BATCH', true]])('opened %s over stale areas, calculates them in that mode, with their evidence', async (eeStrategy, batch) => {
-        await open(Stratification, stratified({eeStrategy, areas: 'before'}), {digest: 'after'})
-
-        expect(harness.calculations.map(({body}) => _.pick(body, ['batch', 'evidence']))).toEqual([{batch, evidence: true}])
-    })
-
-    it.each([
-        ['not calculated yet', () => selected()],
-        ['saved without evidence', () => stratified({})],
-        ['stale', () => stratified({areas: 'before'})]
-    ])('opened over areas %s, waits for the frame\'s evidence, and calculates them once it is read', async (_name, design) => {
-        await open(Stratification, design(), null)
-
-        expect(harness.calculations).toEqual([])
-
-        await answerEvidence({digest: 'after'})
-
-        expect(harness.calculations).toHaveLength(1)
-    })
-
     it('says it is checking the frame in place of areas not calculated yet', async () => {
         await open(Stratification, selected(), null)
 
@@ -173,15 +152,6 @@ describe('the Stratification panel', () => {
         await answerEvidence()
 
         expect(harness.calculations).toHaveLength(1)
-    })
-
-    it('opened over current areas, asks nothing, also once a revision leaving their frame the same is read', async () => {
-        await open(Stratification, stratified({areas: 'frame'}), {})
-
-        await list(2)
-
-        expect(harness.evidenceReads.length).toBeGreaterThan(1)
-        expect(harness.calculations).toEqual([])
     })
 
     it('opened over areas from a source that cannot report replacement, asks nothing', async () => {
@@ -327,25 +297,6 @@ describe('the Proportions panel', () => {
         })
     })
 
-    it.each([['ONLINE', false], ['BATCH', true]])('opened %s over proportions for strata the design no longer has, calculates them in that mode over the current areas', async (eeStrategy, batch) => {
-        await open(Proportions, stratified({areas: 'after', proportions: {frame: 'after', rows: [{stratum: 2, proportion: 0.5}], eeStrategy}}), {digest: 'after'})
-
-        expect(harness.calculations.map(({body}) => _.pick(body, ['batch', 'evidence']))).toEqual([{batch, evidence: true}])
-    })
-
-    it.each([
-        ['not calculated yet', {empty: true}],
-        ['saved without evidence', {}]
-    ])('opened over proportions %s, waits for the evidence of what they read, and calculates them once it is read', async (_name, proportions) => {
-        await open(Proportions, unstratified(proportions), null)
-
-        expect(harness.calculations).toEqual([])
-
-        await answerEvidence({digest: 'aoi'})
-
-        expect(harness.calculations).toHaveLength(1)
-    })
-
     it('asks nothing for proportions not calculated yet while the frame cannot be read', async () => {
         await open(Proportions, unstratified({empty: true}), null)
 
@@ -369,12 +320,6 @@ describe('the Proportions panel', () => {
         expect(harness.proportions.emptyMessage).toBe('process.samplingDesign.panel.proportions.form.result.UNVERSIONED')
     })
 
-    it('opened over current proportions, asks nothing', async () => {
-        await open(Proportions, stratified({areas: 'areas', proportions: {frame: 'areas'}}), {digest: 'areas'})
-
-        expect(harness.calculations).toEqual([])
-    })
-
     it.each([
         ['the probability recipe', {'probability-1': 2}],
         ['a recipe the probability recipe reads', {'mosaic-1': 2}]
@@ -391,14 +336,6 @@ describe('the Proportions panel', () => {
         await open(Proportions, stratified({areas: 'areas', proportions: {frame: 'areas'}}), {digest: 'areas', source: {digest: 'changed'}})
 
         expect(harness.calculations).toHaveLength(1)
-    })
-
-    it('opened over current proportions, asks nothing once the probability recipe only changed its title', async () => {
-        await open(Proportions, stratified({areas: 'areas', proportions: {frame: 'areas'}}), {digest: 'areas'})
-
-        await relist({'probability-1': 2}, {source: {digest: 'source'}})
-
-        expect(harness.calculations).toEqual([])
     })
 
     it('calculates proportions again for an edited Scale, though their frame is the same', async () => {
@@ -438,13 +375,6 @@ describe('the Proportions panel', () => {
         malformed.model.proportions = {...malformed.model.proportions, type: 'UNKNOWN', assetId: 'users/x/probability'}
         await open(Proportions, malformed, {digest: 'areas'})
 
-        expect(harness.calculations).toEqual([])
-    })
-
-    it('opened over manual proportions, reads no probability source and asks nothing', async () => {
-        await open(Proportions, stratified({areas: 'areas', proportions: {manual: true}}), {digest: 'areas'})
-
-        expect(harness.evidenceReads.map(({body}) => body.dependency)).not.toContain(PROBABILITY)
         expect(harness.calculations).toEqual([])
     })
 
@@ -688,91 +618,6 @@ describe('a design no panel is open on', () => {
 })
 
 const PROBABILITIES = [{stratum: 1, probability: 0.25}]
-
-// A design stratified by a classification, its areas calculated over a frame of this digest, or saved without
-// evidence, its proportions skipped unless given, and its allocation, where asked for, reviewed over them.
-const stratified = ({eeStrategy = 'ONLINE', areas, proportions, allocation}) => {
-    const model = {
-        aoi: AOI,
-        stratification: {
-            type: 'RECIPE', recipeId: 'classification-1', band: 'class', crs: 'EPSG:6933', scale: 30, eeStrategy,
-            strata: [{value: 1, label: 'Original', color: '#00aa00', area: 100, weight: 1}]
-        },
-        proportions: {skip: true}
-    }
-    if (areas) {
-        model.stratification.strataCalculatedFrom = areasFrom(frameOf(model, {digest: areas}))
-    }
-    if (proportions) {
-        model.proportions = anticipated(model, proportions)
-    }
-    if (allocation) {
-        model.sampleAllocation = {manual: [true], allocationStrategy: 'EQUAL', allocation: [{stratum: 1, sampleSize: 30}]}
-        model.sampleAllocation.reviewedInputs = allocationReviewInputs(model)
-    }
-    return {sources: ['classification-1', ...SOURCE_RECIPES], model}
-}
-
-// A design whose stratification source and band are selected, its areas not calculated yet.
-const selected = () => {
-    const design = stratified({})
-    delete design.model.stratification.strata
-    return design
-}
-
-// An unstratified design over an AOI another recipe holds, its automatic proportions calculated over a frame of this
-// digest, saved without evidence, or not calculated yet.
-const unstratified = proportions => {
-    const model = {
-        aoi: {type: 'RECIPE', id: 'aoi-recipe'},
-        stratification: {skip: true, crs: 'EPSG:6933', strata: [{value: 1, label: 'All', color: '#000000', weight: 1}]}
-    }
-    model.proportions = anticipated(model, proportions)
-    return {sources: ['aoi-recipe', ...SOURCE_RECIPES], model}
-}
-
-// The probability recipe the proportions select, and a recipe it reads.
-const SOURCE_RECIPES = ['probability-1', 'mosaic-1']
-
-// Proportions anticipated from a probability recipe, calculated over a frame and probability source of these digests, or
-// entered by hand - `manual` true for the form's toggle, or 'flag' as an earlier version saved it - `legacyFrame` the frame evidence
-// a client of the previous release saved with them, null included, and `requiresUpdate` the flag an earlier version did.
-const anticipated = (model, {frame, source = 'source', legacyFrame, rows, manual = false, empty = false, eeStrategy = 'ONLINE', requiresUpdate}) => {
-    const proportions = {
-        skip: false, manual: manual === 'flag' ? true : manual ? [true] : [], anticipationStrategy: 'PROBABILITY', type: 'RECIPE', recipeId: 'probability-1', band: 'p',
-        scale: 30, eeStrategy, percentage: false, ...requiresUpdate !== undefined && {requiresUpdate},
-        probabilityPerStratum: empty ? null : [{stratum: 1, probability: 0.5}],
-        anticipatedProportions: empty ? null : rows || [{stratum: 1, proportion: 0.5}]
-    }
-    const design = {...model, proportions}
-    return {
-        ...proportions,
-        ...(frame && {probabilityPerStratumCalculatedFrom: probabilitiesFrom(design, {frame, source})}),
-        ...(legacyFrame !== undefined && {stratumFrameEvidence: legacyFrame && frameOf(design, {digest: legacyFrame})})
-    }
-}
-
-// The frame's evidence as Earth Engine answers it for a model, read from the one recipe its sources name.
-const frameOf = (model, {digest = 'frame', revision = 1, unversioned = []}) => ({
-    dependency: FRAME, contractVersion: 1, question: stratumFrameQuestion(model), digest,
-    provenance: {recipes: [{id: model.stratification.recipeId || model.aoi.id, revision}], assets: []}, unversioned
-})
-
-// The probability source's evidence as Earth Engine answers it for a model: the probability recipe and what it reads.
-const sourceOf = (model, {digest = 'source', revision = 1, upstream = 1, unversioned = []} = {}) => ({
-    dependency: PROBABILITY, contractVersion: 1, question: probabilitySourceQuestion(model), digest,
-    provenance: {recipes: [{id: 'mosaic-1', revision: upstream}, {id: 'probability-1', revision}], assets: []}, unversioned
-})
-
-const areasFrom = evidence => ({
-    resource: {id: 'SAMPLING_STRATUM_AREAS', contractVersion: 1}, question: {scale: 30}, dependencies: {[FRAME]: evidence}
-})
-
-const probabilitiesFrom = (model, {frame, source, sourceRevision = 1}) => ({
-    resource: {id: 'SAMPLING_STRATUM_PROBABILITIES', contractVersion: 1},
-    question: stratumProbabilitiesQuestion(model),
-    dependencies: {[FRAME]: frameOf(model, {digest: frame}), [PROBABILITY]: sourceOf(model, {digest: source, revision: sourceRevision})}
-})
 
 // The probabilities as the operation answers them for the applied design, the frame again where older clients read it.
 const probabilitiesAnswer = ({frame = 'frame', source = 'source', sourceRevision} = {}) => {

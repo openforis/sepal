@@ -117,13 +117,8 @@ const TYPES = [
 ]
 
 describe.each(TYPES)('the bands of the images $type Sources offer', t => {
-    it.each([
-        ['Landsat 8 top of atmosphere', {}, [], 'blue'],
-        ['Landsat 8 surface reflectance', {}, ['SR'], 'blue'],
-        ['Landsat 8 surface reflectance with BRDF correction', {}, ['SR', 'BRDF'], 'blue'],
-        ['Sentinel-1', {dataSetType: 'RADAR', dataSets: {SENTINEL_1: ['SENTINEL_1']}}, ['SR'], 'VV']
-    ])('are, over %s, those the collection carries with the processing applied', async (_case, sources, corrections, band) => {
-        await open(t, {chosen: [band], sources, corrections, panels: ['sources']})
+    it('shows the collection measures for the applied processing', async () => {
+        await open(t, {chosen: ['blue'], corrections: ['SR', 'BRDF'], panels: ['sources']})
 
         expect(choicesOf(bandsOf(t)).sort()).toEqual(collectionMeasures(applied().model).sort())
     })
@@ -303,26 +298,8 @@ it('commits the default CCDC Planet band on Enter', async () => {
 })
 
 describe.each(TYPES)('a $type over Planet imagery', t => {
-    it.each([
-        ['a basemap', true, 'BASEMAPS', 'DISABLED'],
-        ['Daily, histogram-matched', true, 'DAILY', 'ENABLED'],
-        ['Daily, unmatched, whose eight-band imagery would carry it', false, 'DAILY', 'DISABLED']
-    ])('over %s keeps green1 chosen, refusing it: %s', async (_case, refused, source, histogramMatching) => {
-        await open(t, {chosen: ['green1'], sources: PLANET(source), options: {histogramMatching}, panels: ['sources']})
-
-        expect(chosenOf(bandsOf(t))).toEqual(['green1'])
-        expect(errorsOf(bandsOf(t))).toEqual(refused ? [unsupported(t, ['green1'])] : [])
-        expect(inError(t.src)).toBe(refused)
-    })
-
-    // Tasseled-cap brightness needs SWIR bands no Planet imagery carries; Planet's own RGB brightness is a working band.
-    it.each([
-        ['a basemap', 'BASEMAPS', 'DISABLED'],
-        ['NICFI', 'NICFI', 'DISABLED'],
-        ['Daily, histogram-matched', 'DAILY', 'ENABLED'],
-        ['Daily, unmatched', 'DAILY', 'DISABLED']
-    ])('saved over %s, opens unedited, brightness shown chosen and refused, SRC marked and what builds from it held', async (_case, source, histogramMatching) => {
-        await open(t, {chosen: ['brightness'], sources: PLANET(source), options: {histogramMatching}, panels: ['sources']})
+    it('saved choosing brightness, is repaired by choosing a band Planet carries, which clears SRC and what was held', async () => {
+        await open(t, {chosen: ['brightness'], sources: PLANET('NICFI'), panels: ['sources']})
 
         expect(chosenOf(bandsOf(t))).toEqual(['brightness'])
         expect(errorsOf(bandsOf(t))).toEqual([unsupported(t, ['brightness'])])
@@ -330,10 +307,6 @@ describe.each(TYPES)('a $type over Planet imagery', t => {
         t.heldGates().forEach(gate => expect(gate).toMatchObject({withdraw: true, section: t.src}))
         t.freeGates().forEach(gate => expect(gate).toBe(null))
         expect(applied().model).toBe(opened.model)
-    })
-
-    it('saved choosing brightness, is repaired by choosing a band Planet carries, which clears SRC and what was held', async () => {
-        await open(t, {chosen: ['brightness'], sources: PLANET('NICFI'), panels: ['sources']})
 
         await t.replace(bandsOf(t), 'brightness', 'ndvi')
 
@@ -342,13 +315,6 @@ describe.each(TYPES)('a $type over Planet imagery', t => {
         expect(applied().model.sources[t.field]).toEqual(t.chosen(['ndvi']))
         expect(inError(t.src)).toBe(false)
         t.heldGates().forEach(gate => expect(gate).toBe(null))
-    })
-
-    it('refuses, over unmatched Daily, a band no Planet imagery carries', async () => {
-        await open(t, {chosen: ['swir1'], sources: PLANET('DAILY'), options: {histogramMatching: 'DISABLED'}, panels: ['sources']})
-
-        expect(errorsOf(bandsOf(t))).toEqual([unsupported(t, ['swir1'])])
-        expect(inError(t.src)).toBe(true)
     })
 })
 

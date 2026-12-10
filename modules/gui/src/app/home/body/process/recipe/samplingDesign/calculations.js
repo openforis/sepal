@@ -11,7 +11,6 @@ import {
     probabilitySourceQuestion,
     STRATUM_PROBABILITIES
 } from '#sepal/recipe/samplingDesign/stratumProbabilities'
-import api from '~/apiRegistry'
 
 import {editedProportionsStatus, editedStrataStatus, STRATUM_PROBABILITIES as PROBABILITIES_OPERATION} from './freshnessRequirements'
 import {proportionsCoverStrata} from './sampling/designModel'
@@ -25,7 +24,7 @@ import {isValidGridScale} from './samplingGridValidation'
 export const STRATUM_AREAS_CALCULATION = 'stratumAreas'
 export const STRATUM_PROBABILITIES_CALCULATION = 'stratumProbabilities'
 
-export const samplingDesignCalculations = [
+export const samplingDesignCalculations = ({areaPerStratum$, probabilityPerStratum$}) => [
     {
         id: STRATUM_AREAS_CALCULATION,
         panel: 'stratification',
@@ -34,7 +33,7 @@ export const samplingDesignCalculations = [
         question: model => areaQuestion(model),
         answered: ({stratification}) => Boolean(stratification?.strata?.length),
         batch: ({stratification}) => stratification?.eeStrategy === 'BATCH',
-        request$: (question, {batch}) => api.gee.areaPerStratum$({...question, batch, evidence: true}),
+        request$: (question, {batch}) => areaPerStratum$({...question, batch, evidence: true}),
         status: editedStrataStatus
     },
     {
@@ -52,7 +51,7 @@ export const samplingDesignCalculations = [
         operation: PROBABILITIES_OPERATION,
         fits: ({calculatedFrom}, recipe) => !usesStratumAreas(recipe.model)
             || sameFrame(calculatedFrom.dependencies[STRATUM_FRAME], recipe.model.stratification.strataCalculatedFrom?.dependencies?.[STRATUM_FRAME]),
-        request$: (question, {batch}) => api.gee.probabilityPerStratum$({...question, batch, evidence: true}),
+        request$: (question, {batch}) => probabilityPerStratum$({...question, batch, evidence: true}),
         status: editedProportionsStatus
     }
 ]

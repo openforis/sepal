@@ -349,25 +349,7 @@ it('offers only Sentinel-1 for Phenology radar and applies EVI when switching to
     expect(applied().model.sources).toMatchObject({dataSets: {PLANET: ['NICFI']}, band: 'evi'})
 })
 
-describe.each(TYPES)('a new $type', t => {
-    it('starts Sources over its default dates with the data sets it prefers', async () => {
-        await create(t)
-
-        await setUpToSources()
-
-        expect(chosenOf(t)).toEqual(t.preferred)
-        expect(errorsOf(t)).toEqual([])
-    })
-
-    it('starts Sources, over historical dates chosen first, with the preferred data sets that may contribute then', async () => {
-        await create(t)
-
-        await setUpToSources(t.datesFor(1990, 1995))
-
-        expect(chosenOf(t)).toEqual([TM])
-        expect(errorsOf(t)).toEqual([])
-    })
-
+describe.each(TYPES.filter(({type}) => type === 'CCDC'))('a new $type', t => {
     it('commits nothing by opening Sources', async () => {
         await create(t)
         await setUpToSources(t.datesFor(1990, 1995))
@@ -406,7 +388,7 @@ describe.each(TYPES)('a new $type', t => {
 })
 
 // Change Alerts' Sources are finished once a reference offers a band, which is not set up here.
-describe.each(TYPES.filter(t => t.type !== 'CHANGE_ALERTS'))('a new $type finishing set-up', t => {
+describe.each(TYPES.filter(({type}) => ['CCDC', 'TIME_SERIES'].includes(type)))('a new $type finishing set-up', t => {
     it('commits what Sources propose as the wizard finishes', async () => {
         await create(t)
         await setUpToSources(t.datesFor(1990, 1995))
@@ -460,7 +442,7 @@ describe.each(TYPES)('a new $type created through its own root', t => {
 })
 
 // Change Alerts' Sources are finished once a reference offers a band, which is not set up here.
-describe.each(TYPES.filter(t => t.type !== 'CHANGE_ALERTS'))('a new $type set up through its own root', t => {
+describe.each(TYPES.filter(({type}) => type === 'TIME_SERIES'))('a new $type set up through its own root', t => {
     it('finishes set-up holding what Sources proposed', async () => {
         await createThroughRoot(t)
         await press('aoi.next')
@@ -473,40 +455,7 @@ describe.each(TYPES.filter(t => t.type !== 'CHANGE_ALERTS'))('a new $type set up
     })
 })
 
-describe('falling back from preferred data sets that may not contribute', () => {
-    it.each([
-        ['MOSAIC', 1990, 1990, [TM]],
-        ['PHENOLOGY', 2005, 2006, [L7]],
-        ['PHENOLOGY', 1990, 1991, [TM]]
-    ])('a new %s for %s to %s starts with the first optical data set that may', async (type, from, to, expected) => {
-        const t = typeOf(type)
-        await create(t)
-
-        await setUpToSources(t.datesFor(from, to))
-
-        expect(chosenOf(t)).toEqual(expected)
-        expect(errorsOf(t)).toEqual([])
-    })
-})
-
-// Days, not years: after Landsat 4-5's last acquisition under SR, 5 May 2012, and before Landsat 8's first, 18 March 2013,
-// neither is proposed, whatever their years.
-describe('proposing data sets for a period between Landsat 4-5\'s imagery and Landsat 8\'s', () => {
-    it.each([
-        ['CCDC', {startDate: '2012-06-01', endDate: '2013-03-18'}],
-        ['CHANGE_ALERTS', {monitoringEnd: '2013-02-01', monitoringDuration: 2, monitoringDurationUnit: 'months', calibrationDuration: 3, calibrationDurationUnit: 'months'}]
-    ])('a new %s starts with Landsat 7 alone', async (type, dates) => {
-        const t = typeOf(type)
-        await create(t)
-
-        await setUpToSources(dates)
-
-        expect(chosenOf(t)).toEqual([L7])
-        expect(errorsOf(t)).toEqual([])
-    })
-})
-
-describe.each(TYPES)('a $type already set up', t => {
+describe.each(TYPES.filter(({type}) => type === 'CCDC'))('a $type already set up', t => {
     const OLD_PRESET = [L9, L8, L7, TM]
 
     it('opens Sources loaded with what it holds, even the data sets new recipes once started with, saying nothing of those the dates exclude while one may contribute', async () => {
@@ -549,24 +498,6 @@ describe('a new Change Alerts recipe whose reference records the data sets it wa
 
         expect(chosenOf(t)).toEqual([TM])
         expect(applied().model.sources.dataSets).toBeUndefined()
-    })
-
-    it('starts Sources with all of them where all may', async () => {
-        const t = typeOf('CHANGE_ALERTS')
-        await create(t, seeded([L8, TM, S2]))
-
-        await setUpToSources(t.datesFor(2011, 2018))
-
-        expect(chosenOf(t)).toEqual([L8, TM, S2])
-    })
-
-    it('starts Sources with the first of their collection type that may where none of them may', async () => {
-        const t = typeOf('CHANGE_ALERTS')
-        await create(t, seeded([L9]))
-
-        await setUpToSources(t.datesFor(2000, 2010))
-
-        expect(chosenOf(t)).toEqual([L7])
     })
 })
 

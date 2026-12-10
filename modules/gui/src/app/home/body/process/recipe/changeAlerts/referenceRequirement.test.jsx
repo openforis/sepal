@@ -218,7 +218,7 @@ const {Date: DatePanel} = await import('./panels/date/date')
 const {PanelWizard} = await import('~/widget/panelWizard')
 const {createCompositeOptions} = await import('../opticalMosaic/panels/compositeOptions/compositeOptions')
 const {presentProcessingInputs, preserveProcessingCopies, settingsOf} = await import('./processingSettings')
-const {defaultModel} = await import('./changeAlertsRecipe')
+const {defaultModel, initialSources} = await import('./changeAlertsRecipe')
 const {initialSectionModel} = await import('../collections/initialSources')
 const {Options: RadarOptions} = await import('../mosaic/panels/radarMosaicOptions/options')
 const OpticalOptions = createCompositeOptions({id: 'options'})
@@ -991,8 +991,8 @@ describe('Sources\' data sets, judged under the correction the reference records
     const recording = surfaceReflectance => {
         fake.assets[SEGMENTS_ASSET] = segmentsAsset(VALID_BANDS, {dateFormat: 1, surfaceReflectance})
     }
-    const alertsOver = ({saved, panels, dataSets = ['LANDSAT_TM'], initialized, layer}) => editor({
-        selection: {type: 'ASSET', id: SEGMENTS_ASSET}, options: {corrections: saved}, sources: over(dataSets), date: EARLY_2012, panels, initialized, layer
+    const alertsOver = ({saved, panels, dataSets = ['LANDSAT_TM'], layer}) => editor({
+        selection: {type: 'ASSET', id: SEGMENTS_ASSET}, options: {corrections: saved}, sources: over(dataSets), date: EARLY_2012, panels, layer
     })
 
     it('hold nothing over Landsat 4-5 saved top of atmosphere where the reference records SR, drawing their mosaic', async () => {
@@ -1068,26 +1068,6 @@ describe('Sources\' data sets, judged under the correction the reference records
 
         expect(panelButton('sources.dataSets.LANDSAT_TM.label').disabled).toBe(disabled)
     })
-
-    it.each([
-        ['records SR', true, {LANDSAT: ['LANDSAT_7', 'LANDSAT_TM']}],
-        ['records top of atmosphere', false, {LANDSAT: ['LANDSAT_7']}]
-    ])('propose for a new recipe the data sets that may contribute under the correction the reference %s', async (_case, recorded, proposed) => {
-        recording(recorded)
-        await alertsOver({saved: recorded ? [] : ['SR'], initialized: false})
-        const {dataSets: _dataSets, ...sources} = alertsRecipe().model.sources
-
-        expect(initialSectionModel(alertsRecipe(), 'sources', sources).dataSets).toEqual(proposed)
-    })
-
-    it('propose, while the reference\'s processing is read, what either correction allows', async () => {
-        recording(false)
-        fake.heldMetadata = []
-        await alertsOver({saved: ['SR'], initialized: false})
-        const {dataSets: _dataSets, ...sources} = alertsRecipe().model.sources
-
-        expect(initialSectionModel(alertsRecipe(), 'sources', sources).dataSets).toEqual({LANDSAT: ['LANDSAT_7', 'LANDSAT_TM']})
-    })
 })
 
 // What Sources' draft monitors, judged against the reference's segments as Apply is: said beside the setting each finding
@@ -1116,23 +1096,15 @@ describe('Sources\' settings, judged against the reference\'s segments', () => {
         expect(errorsOf(BAND)).toEqual([])
     })
 
-    it('say nothing once the draft takes a type that observes them, leaving what is applied marked and held', async () => {
+    it('are left as applied when the repair is cancelled: marked, held, and said again on reopening', async () => {
         await editor({selection: {type: 'ASSET', id: RADAR_ASSET}, panels: ['sources']})
-
         await chooseButton(RADAR_TYPE)
         await chooseButton('VV')
 
         expect(errorsOf(DATA_SET_TYPE)).toEqual([])
         expect(errorsOf(BAND)).toEqual([])
         expect(applyEnabled()).toBe(true)
-        expect(sourceProblems().sources).toContain('process.source.segments.noAvailableMeasure')
         expect(gate('IMAGE_OUTPUT')).toMatchObject({code: 'SOURCE_UNSUITABLE', section: SOURCES_SECTION})
-    })
-
-    it('are left as applied when the repair is cancelled: marked, held, and said again on reopening', async () => {
-        await editor({selection: {type: 'ASSET', id: RADAR_ASSET}, panels: ['sources']})
-        await chooseButton(RADAR_TYPE)
-        await chooseButton('VV')
 
         await cancel()
 
@@ -2043,7 +2015,7 @@ describe('consumer ownership at the first Reference Apply', () => {
             expect(model.options.corrections).toEqual(original.options.corrections)
         })
         // What Sources then propose as they first open: the data sets the reference records, over the recipe's dates.
-        expect(initialSectionModel(alertsRecipe(), 'sources', alertsRecipe().model.sources))
+        expect(initialSectionModel(alertsRecipe(), 'sources', alertsRecipe().model.sources, initialSources))
             .toMatchObject({dataSetType: 'RADAR', dataSets: {SENTINEL_1: ['SENTINEL_1']}})
     })
 

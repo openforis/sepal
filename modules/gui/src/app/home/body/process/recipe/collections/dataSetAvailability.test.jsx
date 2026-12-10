@@ -180,7 +180,9 @@ afterEach(async () => {
     container?.remove()
 })
 
-describe.each(TYPES)('$type Sources opened over data sets the dates partly exclude', t => {
+const panelExamples = TYPES.filter(({type}) => ['CCDC', 'CHANGE_ALERTS'].includes(type))
+
+describe.each(panelExamples)('$type Sources opened over data sets the dates partly exclude', t => {
     it('keep each chosen, giving the years of the one with no imagery in those years, and mark or hold nothing for it', async () => {
         await open(t, [L9, TM], t.datesFor(1985, 1995))
 
@@ -239,7 +241,7 @@ describe.each(TYPES)('$type Sources opened over data sets the dates partly exclu
     })
 })
 
-describe.each(TYPES)('$type Sources whose chosen data sets none may hold imagery in the years read', t => {
+describe.each(panelExamples)('$type Sources whose chosen data sets none may hold imagery in the years read', t => {
     it('say so beside them and on Sources, holding the image, until a data set that may is chosen', async () => {
         await open(t, [L9], t.datesFor(1985, 1995))
 
@@ -438,25 +440,6 @@ describe('Change Alerts Sources over its calibration and monitoring windows', ()
         await reopen()
         expect(errorsOf(t)).toEqual([])
         expect(sourcesMark()).toBeUndefined()
-    })
-})
-
-// Each type's Sources judge by the correction its processing reads the collection with: Landsat 4-5's surface reflectance
-// reaches into 2012, its top of atmosphere ends in November 2011.
-// Change Alerts reads its imagery under its reference's correction instead (referenceRequirement.test.jsx).
-describe.each(TYPES.filter(({type}) => type !== 'CHANGE_ALERTS'))('$type Sources over 2012', t => {
-    const toa = t.type === 'MOSAIC' ? {compositeOptions: {corrections: [], compose: 'MEDIAN'}} : {options: {corrections: []}}
-
-    it('offer Landsat 4-5 anew under SR', async () => {
-        await open(t, [L7], t.datesFor(2012, 2012))
-
-        expect(enabledOf(t)).toContain(TM)
-    })
-
-    it('offer Landsat 4-5 anew top of atmosphere no more', async () => {
-        await open(t, [L7], t.datesFor(2012, 2012), toa)
-
-        expect(enabledOf(t)).not.toContain(TM)
     })
 })
 

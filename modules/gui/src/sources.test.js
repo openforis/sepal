@@ -10,6 +10,17 @@ stubMessages(key => (Array.isArray(key) ? key.join('.') : key))
 
 const {dataSetOptions, getAvailableBands, groupedBandOptions, switchCollectionSource, toSources, withChosenBands} = await import('./sources')
 
+it('retains a dataset the period excludes and makes it unavailable after removal until the dates cover it', () => {
+    const dataSet = 'LANDSAT_9'
+    const option = (year, chosen) => dataSetOptions({
+        type: 'OPTICAL', period: periodOfDates(`${year}-01-01`, `${year + 1}-01-01`), chosen
+    }).find(({value}) => value === dataSet)
+
+    expect(option(1990, [dataSet]).neverSelected).toBeFalsy()
+    expect(option(1990, []).neverSelected).toBe(true)
+    expect(option(2024, []).neverSelected).toBeFalsy()
+})
+
 describe('switching a collection source', () => {
     const defaults = {OPTICAL: 'ndfi', RADAR: {SENTINEL_1: 'VV', ALOS_2: 'HH'}, PLANET: 'ndvi'}
     const period = periodOfDates('2020-01-01', '2022-01-01')
