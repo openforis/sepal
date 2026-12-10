@@ -21,7 +21,7 @@ FROM base AS deploy-scripts
 COPY hosting-services hosting-services
 # For the compose files, which take the containers' memory limit from the deploy
 COPY modules modules
-CMD ["python3", "-m", "unittest", "discover", "-s", "hosting-services/aws/sepal/test", "-p", "*_test.py", "-v"]
+CMD ["sh", "-c", "python3 -m unittest discover -s hosting-services/aws/sepal/test -p '*_test.py' -v && bash modules/ops/test/image-pinning.test.sh"]
 
 FROM base AS shell
 COPY bin/deploy bin/deploy

@@ -1,5 +1,5 @@
 #!/bin/bash
-# The shell suite of ci/tests.yml. GitHub's shell job runs the same checks as separate steps.
+# The shell suite of ci/tests.yml.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # New code is held to warnings; update-app.sh only to errors, because it carries
