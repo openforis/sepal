@@ -126,9 +126,9 @@ describe('buildContainerBody — SANDBOX', () => {
         assert.ok(capturedBody.Env.includes(`USER_PUBLIC_KEY=${userPublicKey('alice')}`))
     })
 
-    test('Env contains the Google project of the reservation\'s user', async () => {
+    test('Env omits the Google project of the reservation\'s user', async () => {
         await runProvision()
-        assert.ok(capturedBody.Env.includes(`SEPAL_GOOGLE_PROJECT_ID=${GOOGLE_PROJECT_ID}`))
+        assert.ok(!capturedBody.Env.some(entry => entry.startsWith('SEPAL_GOOGLE_PROJECT_ID=')))
     })
 
     test('Env contains the session api key', async () => {

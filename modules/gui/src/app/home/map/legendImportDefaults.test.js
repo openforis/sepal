@@ -1,7 +1,6 @@
 import _ from 'lodash'
-import {firstValueFrom} from 'rxjs'
 
-import {parseCsvFile$} from '~/csv'
+import {parseCsvChunks} from '~/csvParser'
 
 import {getDefaults, getValidMappings} from './legendImportDefaults'
 
@@ -165,7 +164,9 @@ describe('an exported legend imported', () => {
     it('offers its value column, holding each value it stated', async () => {
         const csv = 'color,value,label\n#ff0000,1e1,"first"\n#00ff00,1.5,"second"\n#0000ff,1.7,"third"'
 
-        const {columns, rows} = await firstValueFrom(parseCsvFile$(new File([csv], 'legend.csv')))
+        const {columns, rows} = await new Promise((resolve, reject) => {
+            parseCsvChunks(new File([csv], 'legend.csv'), {chunk: resolve, error: reject})
+        })
 
         expect(getValidMappings(columns, rows).valueColumn).toEqual(['value'])
         expect(rows.map(({value}) => value)).toEqual([10, 1.5, 1.7])

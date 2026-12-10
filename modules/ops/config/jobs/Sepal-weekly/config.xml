@@ -1,7 +1,7 @@
 <?xml version='1.1' encoding='UTF-8'?>
 <project>
   <actions/>
-  <description>Weekly clean build of dev. Rebuilds every image layer on the latest base images, runs every test suite and reuses compatible cached R package binaries. Disabled until registry cleanup is accepted and the tests are fast and reliable enough. Enable it by changing the seeded job configuration and redeploying ops.</description>
+  <description>Weekly clean build and test of dev. Rebuilds images locally, runs every test suite and reuses compatible cached R package binaries. Saves the results and logs in Jenkins.</description>
   <keepDependencies>false</keepDependencies>
   <properties>
     <jenkins.model.BuildDiscarderProperty>
@@ -16,15 +16,6 @@
       <projectUrl>https://github.com/openforis/sepal/</projectUrl>
       <displayName></displayName>
     </com.coravy.hudson.plugins.github.GithubProjectProperty>
-    <hudson.model.ParametersDefinitionProperty>
-      <parameterDefinitions>
-        <hudson.model.BooleanParameterDefinition>
-          <name>SKIP_TESTS</name>
-          <description>Clean builds run every test suite. Check this only to push untested images; skipped builds leave the job's test record unchanged.</description>
-          <defaultValue>false</defaultValue>
-        </hudson.model.BooleanParameterDefinition>
-      </parameterDefinitions>
-    </hudson.model.ParametersDefinitionProperty>
   </properties>
   <scm class="hudson.plugins.git.GitSCM" plugin="git">
     <configVersion>2</configVersion>
@@ -48,7 +39,7 @@
     </extensions>
   </scm>
   <canRoam>true</canRoam>
-  <disabled>true</disabled>
+  <disabled>false</disabled>
   <blockBuildWhenDownstreamBuilding>false</blockBuildWhenDownstreamBuilding>
   <blockBuildWhenUpstreamBuilding>false</blockBuildWhenUpstreamBuilding>
   <triggers>
@@ -60,7 +51,7 @@ H 2 * * 6</spec>
   <concurrentBuild>false</concurrentBuild>
   <builders>
     <hudson.tasks.Shell>
-      <command>sepal-build "${BUILD_NUMBER}-weekly" --clean</command>
+      <command>sepal-build "${BUILD_NUMBER}-weekly" --clean --test-only</command>
       <configuredLocalRules/>
     </hudson.tasks.Shell>
   </builders>
@@ -74,21 +65,6 @@ H 2 * * 6</spec>
       <caseSensitive>true</caseSensitive>
       <followSymlinks>false</followSymlinks>
     </hudson.tasks.ArtifactArchiver>
-    <hudson.plugins.git.GitPublisher plugin="git">
-      <configVersion>2</configVersion>
-      <pushMerge>false</pushMerge>
-      <pushOnlyIfSuccess>true</pushOnlyIfSuccess>
-      <forcePush>false</forcePush>
-      <tagsToPush>
-        <hudson.plugins.git.GitPublisher_-TagToPush>
-          <targetRepoName>origin</targetRepoName>
-          <tagName>build-${BUILD_NUMBER}-weekly</tagName>
-          <tagMessage></tagMessage>
-          <createTag>true</createTag>
-          <updateTag>false</updateTag>
-        </hudson.plugins.git.GitPublisher_-TagToPush>
-      </tagsToPush>
-    </hudson.plugins.git.GitPublisher>
   </publishers>
   <buildWrappers>
     <hudson.plugins.ansicolor.AnsiColorBuildWrapper plugin="ansicolor">

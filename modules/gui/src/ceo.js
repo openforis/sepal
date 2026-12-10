@@ -1,9 +1,8 @@
-import Papa from 'papaparse'
-import {map, Subject, tap, zip} from 'rxjs'
-import {switchMap, toArray} from 'rxjs/operators'
+import {map, switchMap, tap} from 'rxjs'
 
 import {actionBuilder} from '~/action-builder'
 import api from '~/apiRegistry'
+import {parseCsv$} from '~/csv'
 
 export const ceoLogout = () =>
     actionBuilder('RESET_CEO_TOKEN')
@@ -50,44 +49,9 @@ export const loadInstitutionProjects$ = (token, institutionId) => {
     )
 }
 
-function parseCsvText(csvText) {
-
-    const row$ = new Subject()
-    const columns$ = new Subject()
-    let isFirstRow = true
-
-    Papa.parse(csvText, {
-        worker: true,
-        header: true,
-        dynamicTyping: true,
-        skipEmptyLines: 'greedy',
-        step: ({data, meta: {fields}}) => {
-            row$.next(data)
-            if (isFirstRow) {
-                columns$.next(fields)
-                columns$.complete()
-                isFirstRow = false
-            }
-        },
-        complete: () => {
-            row$.complete()
-        }
-    })
-
-    return {row$, columns$}
-}
-
 export const loadProjectData$ = (token, projectId, csvType) =>
     api.ceoGateway.getProjectData$({
         token: token,
         projectId: projectId,
         csvType: csvType
-    }).pipe(
-        map(csvText => parseCsvText(csvText)),
-        switchMap(({row$, columns$}) =>
-            zip(
-                row$.pipe(toArray()),
-                columns$
-            )
-        )
-    )
+    }).pipe(switchMap(parseCsv$))

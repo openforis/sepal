@@ -15,11 +15,7 @@ const log = getLogger('googleTokenExchange')
 // client.
 export class GoogleTokenRefused extends Error {}
 
-// Code running for a user outside the browser - in a sandbox, for one - holds a SEPAL API key, and exchanges it for
-// the owner's Google access token when its Google client needs one. The key is the only authority: the owner is the
-// one the module that issued it names, never the caller. The user module owns the grant and refreshes it when due; a
-// key revoked or an account locked while it did gets nothing. A token already handed out stays usable until it
-// expires or Google revokes it.
+// Worker identifies the owner of the sandbox key. User refreshes the owner's Google grant when due.
 export class GoogleTokenExchange {
     #apiKeyOwner
     #user
@@ -56,7 +52,7 @@ export class GoogleTokenExchange {
 
     async #eligibleOwner(apiKey) {
         const owner = await this.#apiKeyOwner(apiKey)
-        if (!owner) {
+        if (owner?.context?.workerType !== 'sandbox') {
             throw new GoogleTokenRefused('This SEPAL key is no longer valid; the session it belongs to may have ended.')
         }
         const user = await this.#user(owner.username)

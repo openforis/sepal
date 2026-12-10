@@ -178,14 +178,13 @@ const webSocketEndpoints = [
 
 const webSocketPath = '/api/ws'
 
-// User-module endpoints only the ssh-gateway may call, module-to-module: the /api/user endpoint
-// would otherwise forward them to anyone.
-// Served to other modules only.
+// Endpoints for module-to-module calls only.
 export const internalPaths = [
     '/api/user/auth',
     '/api/user/nss',
     '/api/user/google/refresh-access-token',
-    '/api/user/sandbox-user'
+    '/api/user/sandbox-user',
+    '/api/sessions/api-key-authenticate'
 ]
 
 export {endpoints, webSocketEndpoints, webSocketPath}

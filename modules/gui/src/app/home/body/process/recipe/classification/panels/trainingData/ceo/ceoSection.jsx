@@ -260,8 +260,8 @@ export class _CeoSection extends React.Component {
             loadProjectData$(token, projectId, csvType).pipe(
                 takeUntil(this.cancel$)
             ),
-            ([data, csvColumns]) => {
-                inputData.set(data)
+            ({rows, columns: csvColumns}) => {
+                inputData.set(rows)
                 columns.set(csvColumns)
             },
             ({status}) => status === 403

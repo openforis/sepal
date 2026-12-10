@@ -13,12 +13,14 @@ describe('GoogleService', () => {
     let repository
     let credentialsFile
     let published
+    let adcPublications
     let now
 
     beforeEach(() => {
         repository = aRepository()
         credentialsFile = {}
         published = []
+        adcPublications = []
         now = NOW
     })
 
@@ -48,6 +50,7 @@ describe('GoogleService', () => {
             assert.deepEqual(await storedTokens(), expected)
             assert.deepEqual(credentialsFile[USERNAME], expected)
             assert.partialDeepStrictEqual(published, [{googleTokens: expected}])
+            assert.deepEqual(adcPublications, [expected.projectId])
         })
 
         // Ten minutes is the boundary, and it counts as due.
@@ -70,6 +73,7 @@ describe('GoogleService', () => {
             assert.equal(await storedTokens(), null)
             assert.equal(credentialsFile[USERNAME], null)
             assert.partialDeepStrictEqual(published, [{googleTokens: null}])
+            assert.deepEqual(adcPublications, [null])
         })
 
         // Anything else is an outage, not a verdict on the token: the caller must see it.
@@ -198,6 +202,23 @@ describe('GoogleService', () => {
             assert.deepEqual(await storedTokens(), expected)
             assert.deepEqual(credentialsFile[USERNAME], expected)
             assert.partialDeepStrictEqual(published, [{googleTokens: expected}])
+            assert.deepEqual(adcPublications, ['a-project'])
+        })
+
+        test('saves the project when publication fails and rewrites ADC on token refresh', async () => {
+            await givenTokens(tokensExpiringIn(MINUTE))
+            await assert.rejects(service({
+                publishAdc: async () => { throw new Error('home unavailable') }
+            }).updateProject(USERNAME, {projectId: 'new-project'}), {statusCode: 503, message: 'Sandbox update delayed.'})
+            assert.equal((await storedTokens()).projectId, 'new-project')
+            assert.equal(published[0].googleTokens.projectId, 'new-project')
+            assert.equal(credentialsFile[USERNAME].projectId, 'new-project')
+
+            const refreshed = await service().refreshGoogleTokens(USERNAME)
+
+            assert.equal(refreshed.accessToken, REFRESHED.accessToken)
+            assert.deepEqual(credentialsFile[USERNAME], refreshed)
+            assert.deepEqual(adcPublications, ['new-project'])
         })
 
         test('leaves a disconnected account disconnected', async () => {
@@ -253,6 +274,7 @@ describe('GoogleService', () => {
             credentialsFile[username] = tokens
         },
         publishUserUpdated: user => published.push(user),
+        publishAdc: async user => adcPublications.push(user.googleTokens?.projectId ?? null),
         clock: () => now,
         ...over
     })

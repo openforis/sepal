@@ -8,12 +8,13 @@ usual Ops AWS region, credentials and `local_ip_address`. This removes public TC
 and attaches `Operations-Jenkins` without restarting Jenkins. Registry HTTPS on port 443 continues to use
 registry credentials.
 
-`Sepal-cleanup` runs on Saturdays around 01:00 UTC and can be started manually. It runs the Python
-scripts baked into the Jenkins image, even when its `master` checkout predates them. `DRY_RUN` defaults
-to true. Its plan and results are saved as `build-logs/registry-cleanup.log` in the build artifacts.
+`Sepal-cleanup` applies cleanup on Saturdays during the 01:00 UTC hour. Check `DRY_RUN` when
+starting a manual run to preview the plan. The job runs the Python scripts baked into the Jenkins
+image, even when its `master` checkout predates them. Its plan and results are saved as
+`build-logs/registry-cleanup.log` in the build artifacts.
 
 It protects the two latest **distinct** deployed builds of prod and test and the three latest builds
-of each build job, including hotfix and weekly jobs. Expected images come from each build's own commit
+of each publishing job, including hotfix and historical weekly builds. Expected images come from each build's own commit
 (the existing build script's push list, or `deps.json` when it declares `ci: push`). Wholly absent builds
 protect nothing; a partly present protected build blocks deletion. Both environments must have two
 complete deployed builds before deletion is allowed. Shared manifests and every child of a protected
@@ -55,7 +56,7 @@ and worker AMI builds release theirs without recording a deployment. Use `bin/de
 
 ## Unchanged module images
 
-Every build builds and pushes every image. Images carry no build number, commit or timestamp, so a module whose
+Publishing builds build and push every image. Images carry no build number, commit or timestamp, so a module whose
 sources are unchanged builds, from the cache, an image identical to the previous one. Deployments run each image by
 the digest of its build tag (`hosting-services/aws/sepal/images.py`), so they leave the containers of unchanged
 images running. At the end, a build lists the images identical to those of its job's previous build. Clean builds
@@ -122,16 +123,16 @@ its own disposable daemon: `bash ci/test/test-images.test.sh <jenkins-image>`.
 
 ## Rollout
 
-1. Review and deploy the ops image. Do not repeat the one-time registry reset.
-2. Before any apply, update **every** checkout used to launch deployments and AMI builds. Finish or
+1. Before enabling automatic cleanup, update **every** checkout used to launch deployments and AMI builds. Finish or
    stop invocations started with the old outer launcher, including ones still waiting for confirmation
    or images. The updated outer launcher can protect older pinned scripts. OS-upgrade preparation and
    switch invoke deployment directly; keep destructive cleanup disabled during those workflows.
-3. Run `Sepal-cleanup` with `DRY_RUN` checked. Check the retained builds and proposed deletions in its
-   artifact. Observe scheduled dry runs before enabling deletion.
-4. Only then clear `DRY_RUN` for a manual run. Missing deployment history or incomplete protected
-   images still forces a dry run. Check retained images still pull and check disk usage afterwards.
-   Scheduled runs stay dry until the job's seeded default is explicitly changed and ops redeployed.
+2. Verify retention with a dry run and one manual apply before enabling scheduled deletion. Check
+   the plan in the archived log, then verify retained images still pull and check disk usage after apply.
+3. Deploy the ops image with the seeded `DRY_RUN` default set to `false` to enable scheduled deletion.
+   Missing deployment history or incomplete protected images still forces a dry run.
+
+Do not repeat the one-time registry reset.
 
 To release a marker before expiry, verify the attempt has ended and the builds on the affected hosts
 are retained before removing its exact ref. Scheduled dry runs leave expired refs for the next apply.
@@ -146,10 +147,12 @@ the ops registry or a shared Git remote. Deployment launchers require Python 3.9
 
 ## Weekly clean build
 
-`Sepal-weekly` builds `dev` on Saturdays around 02:00 UTC with `sepal-build "${BUILD_NUMBER}-weekly" --clean`
-and tags `build-<number>-weekly` only when it succeeds. It goes through the same launcher, lock and registry
-recovery as other builds, so it waits for a running build or cleanup. It is seeded **disabled**, and Jenkins
-restores the seeded job configuration whenever it starts: enabling it in the UI does not last.
+`Sepal-weekly` is enabled in the seeded configuration and builds `dev` on Saturdays during the 02:00 UTC hour.
+It runs `sepal-build "${BUILD_NUMBER}-weekly" --clean --test-only` through the same launcher, lock and registry
+recovery as publishing builds. It builds production and test images locally, runs every suite, cleans up local
+test resources and unused images, and archives the logs on success and failure. It skips registry login and image
+pushes, and creates no Git tag. `--test-only` runs tests even if `SKIP_TESTS=true` is inherited. Manual `--clean`
+builds without `--test-only` still publish.
 
 A clean build (`build-and-push-images.sh <version> --clean`):
 
@@ -157,7 +160,7 @@ A clean build (`build-and-push-images.sh <version> --clean`):
   the local `openforis/sandbox-base`. Production and test targets build together so they share the same fresh
   layers; modules and their suites still run one at a time. Check images also build without cache.
   `--no-cache` bypasses the BuildKit cache without emptying it.
-- Runs every test suite and saves each pass. `SKIP_TESTS`, cleared for this job, still skips them.
+- Runs every test suite and saves each pass. Publishing builds can still opt out with `SKIP_TESTS=true`.
   Completed passes from a failed or cancelled build remain reusable.
 - Restarts r-proxy and r-proxy-redis and waits until both are healthy. A failure stops the build before it
   pushes anything. The R package cache and build queue persist, so the rebuilt sandbox installs available
@@ -167,13 +170,9 @@ The next build restarts r-proxy if a cancellation interrupted its restart. Share
 an owned `sepal-r-cache-reset` container left by a legacy build before starting another build. An unowned container
 with that name or a removal failure blocks recovery.
 
-To activate it, once registry cleanup is accepted and the tests are fast and reliable enough:
-
-1. Set `<disabled>false</disabled>` in `config/jobs/Sepal-weekly/config.xml`, and the expectation in
-   `test/jobs_test.py`. Keep `SKIP_TESTS` cleared.
-2. Review and deploy the ops image.
-3. Start the first build by hand, outside working hours, and check its duration, its test results, the
-   `build-<number>-weekly` tag and that r-proxy serves the sandbox build.
+Merge and push the `--test-only` implementation to `dev` before deploying the ops image that enables the job.
+Jenkins uses the build entry point from its `dev` checkout and reloads the seeded job configuration on startup.
+Use the first live run to check test results, duration and peak Docker disk usage.
 
 Checks: `python3 -m unittest discover -s modules/ops/test -p '*_test.py'` and, with a private disposable Docker
 daemon, `bash ci/test/test-images.test.sh <jenkins-image>`.

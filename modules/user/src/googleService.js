@@ -1,5 +1,6 @@
 import {getLogger} from '#sepal/log'
 
+import {GoogleAdcPublicationPending} from './googleAdc.js'
 import {InvalidTokenError} from './googleOAuth.js'
 
 const log = getLogger('googleService')
@@ -8,13 +9,15 @@ export class GoogleService {
     #repository
     #googleOAuth
     #saveCredentials
+    #publishAdc
     #publishUserUpdated
     #clock
 
-    constructor({repository, googleOAuth, saveCredentials, publishUserUpdated, clock}) {
+    constructor({repository, googleOAuth, saveCredentials, publishAdc, publishUserUpdated, clock}) {
         this.#repository = repository
         this.#googleOAuth = googleOAuth
         this.#saveCredentials = saveCredentials
+        this.#publishAdc = publishAdc
         this.#publishUserUpdated = publishUserUpdated
         this.#clock = clock
     }
@@ -59,7 +62,7 @@ export class GoogleService {
 
     async updateProject(username, {projectId, legacyProject}) {
         if (await this.#repository.updateGoogleProject(username, {projectId, legacyProject})) {
-            await this.#grantChanged(username)
+            await this.#grantChanged(username, {reportAdcFailure: true})
         }
     }
 
@@ -83,17 +86,23 @@ export class GoogleService {
         }
     }
 
-    // The credentials file is best-effort: the database is the source of truth, and the gee module
-    // reads tokens off the user as well as off the file, so a file that cannot be written must not
-    // fail the request.
-    async #grantChanged(username) {
+    // A successful token refresh rewrites both files from the saved account, including after a failed write.
+    async #grantChanged(username, {reportAdcFailure = false} = {}) {
         const user = await this.#repository.findByUsername(username)
         try {
-            await this.#saveCredentials(username, user.googleTokens)     // saveCredentials(null) deletes the file
+            await this.#saveCredentials(username, user.googleTokens)
         } catch (error) {
             log.warn(`Failed to write EE credentials file for '${username}': ${error.message}`)
         }
         this.#publishUserUpdated(user)
+        try {
+            await this.#publishAdc(user)
+        } catch (error) {
+            log.warn(`Failed to write sandbox Google credentials for '${username}': ${error.message}`)
+            if (reportAdcFailure) {
+                throw new GoogleAdcPublicationPending(error)
+            }
+        }
         return user
     }
 

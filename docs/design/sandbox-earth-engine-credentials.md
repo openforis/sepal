@@ -1,8 +1,8 @@
 # Sandbox Earth Engine credentials
 
-Status: phase 1 implemented on `feat/sandbox-earth-engine-credentials`, not yet released. The stock Python client flow
-passed a disposable probe in the sandbox image; live sandbox and app acceptance is pending. Phase 2 waits for releases
-of pysepal and ee-client.
+Phase 1 uses shared Application Default Credentials (ADC) and keeps the legacy credential file. Live cutover
+verification is required before enabling the new Worker and sandbox image. Phase 2 waits for releases of pysepal
+and ee-client.
 
 ## Goal
 
@@ -18,53 +18,62 @@ SEPAL keeps the Google OAuth refresh token, client ID and client secret in the u
 receives short-lived access tokens for the user's existing Google grant, which carries every scope SEPAL was granted:
 Earth Engine, Drive and project listing ([scopes](../../modules/user/src/googleOAuth.js)).
 
-The legacy flow, which this replaces, publishes an access token and project in `~/.config/earthengine/credentials` in
-the user's shared home, for SEPAL's fork of `earthengine-api`. It is retired in two phases: see [Rollout](#rollout).
+Phase 1 continues to publish the access token and project in `~/.config/earthengine/credentials` for existing clients.
+See [Rollout](#rollout) for phase 2.
 
 ## How it works
 
-1. The worker provisions the sandbox with its [session API key](../../modules/worker/CLAUDE.md#session-api-keys) and
-   the project selected when it starts. The user module's internal `/sandbox-user` serves the project with the
-   sandbox's SSH public key, never the tokens.
-2. Sandbox startup writes Application Default Credentials (ADC) to `/var/run/sepal/google-credentials.json`, readable
-   by the sandbox user only, in a root-owned directory outside the shared home, and adds `GOOGLE_APPLICATION_CREDENTIALS`
-   to `/etc/environment`. pam_env carries it into SSH logins and the Jupyter launcher's `sudo -i`, Jupyter kernels
-   inherit it from the server, and R gets it through `Renviron.site`. Startup contacts neither SEPAL nor Google.
-   [Sandbox startup](../../modules/sandbox/script/init_container.sh)
-3. Stock `ee.Initialize()` finds ADC. When the client needs an access token, google-auth posts the key to SEPAL's
-   Google token exchange, which answers with the owner's current access token. Earth Engine requests go directly from
-   the sandbox to Google.
+1. Worker requests the SSH key and shared ADC through the internal `/sandbox-user` provisioning handshake. User
+   confirms publication before Worker starts a sandbox. The same handshake bootstraps existing accounts on demand.
+2. Sandbox startup writes its session key to `/var/run/sepal-api-key` with mode 0600 and points
+   `GOOGLE_APPLICATION_CREDENTIALS` at `~/.config/sepal/google-credentials.json`. The existing account home mount
+   exposes atomic replacements to all of the account's sandboxes. SSH and Jupyter inherit the path through
+   `pam_env`; R reads it through `Renviron.site`.
+3. Stock Python clients use that ADC. When they need a token, they read the local key and exchange it through SEPAL's
+   Gateway. Earth Engine and Drive API requests then go directly from the sandbox to Google.
 
-### Credentials file
-
-| Field | Value |
+| ADC field | Value |
 | --- | --- |
-| `type` | `external_account_authorized_user` |
+| `type` | `external_account` |
+| `audience` | `urn:sepal:sandbox` |
+| `subject_token_type` | `urn:sepal:params:oauth:token-type:sandbox-session-key` |
 | `token_url` | `https://$SEPAL_HOST/api/google/token` |
-| `refresh_token` | The sandbox session API key |
-| `client_id`, `client_secret` | Placeholders google-auth requires to refresh; the exchange ignores them. The client ID starts with a dash (`-sepal`): without a project, Earth Engine takes the client ID's text before its first dash as the project number |
-| `quota_project_id` | The project selected when the sandbox started, when there is one |
+| `credential_source.file` | `/var/run/sepal-api-key` |
+| `quota_project_id` | The current Google project, when set |
 
-`external_account_authorized_user` honours `token_url`. The similarly named `authorized_user` format always refreshes
-with Google, and would send the SEPAL key there.
+### Publication and storage
+
+User saves Google account changes, then writes both credentials files from the saved account. Each successful
+access-token refresh also writes both files, so it can repair a missed update for a connected account. A failed ADC
+write is logged. Linking still redirects and disconnect still succeeds after the account change is saved. An
+explicit project change reports “Sandbox update delayed” and tells Gateway to reload the saved change.
+Clearing or disconnecting omits `quota_project_id`. Sandbox provisioning republishes from the database, including
+for disconnected accounts.
+
+The writer uses the UID, GID and home name from the account record. It rejects symlinked destination components,
+confines itself to the account home and drops to the account UID before accessing the destination. It writes a file
+with mode 0444 and replaces it atomically from the same directory. The account owner can intentionally replace the
+file through the writable directory. A root-controlled per-account lock and revision watermark on the User host's
+local SSH-home volume (`/home/.sepal-google-adc`) prevent late writes from replacing newer revisions. Writes run
+outside database transactions. Keep the volume with User when recreating the module. This assumes the current
+single User host. After a point-in-time database restore, reconcile the watermark with the restored database before
+enabling shared ADC.
 
 ### Google token exchange
 
-`POST /api/google/token` in the gateway takes the OAuth refresh-token grant google-auth sends, with a SEPAL API key as
-its refresh token. Any key the gateway's API-key authentication resolves is accepted: worker-session keys, and task
-keys. The owner is the one the issuing module names; browser cookies and caller-supplied usernames confer nothing, and
-the placeholder Basic credentials google-auth sends are ignored, so the route precedes the gateway's authentication.
-[Exchange](../../modules/gateway/src/googleTokenExchange.js) · [Route](../../modules/gateway/src/googleTokenRoute.js)
+`POST /api/google/token` serves the OAuth token-exchange grant for sandbox session keys. Gateway checks the audience
+and token types. Requested scopes cannot expand the existing Google grant. Worker determines the key owner independently
+of caller identity fields, headers, and cookies.
 
-- The owner must be `ACTIVE`. The user module refreshes the grant when it expires within ten minutes. After that the
-  key and the owner are checked again, so a session closed or an account locked during a refresh gets nothing, and
-  the token answered is the one the account holds then: a disconnect or reconnect during the refresh wins.
-- The answer holds only `access_token`, `token_type: Bearer` and `expires_in`, the token's actual remaining lifetime,
-  with `Cache-Control: no-store`. Neither the key nor the token is logged.
-- An unknown or revoked key, an inactive owner or a disconnected Google account is answered `400 invalid_grant` with an
-  explanation google-auth shows the user. A failing module is answered `503 temporarily_unavailable`; google-auth
-  retries, so the exchange makes a single attempt per request.
-- A token already handed out stays usable until it expires or Google revokes it.
+- Gateway requires an active owner and rechecks the key and owner after asking User to refresh. A close, lock or
+  disconnect during refresh can prevent issuance. A closed sandbox's key is revoked independently of other sessions.
+- The exchange returns the token's actual remaining lifetime and `issued_token_type`, with `Cache-Control: no-store`.
+  An unknown or revoked key or disconnected account returns `400 invalid_grant`.
+  Unavailable modules return `503 temporarily_unavailable`.
+- Internal User provisioning and refresh routes and Worker key lookup stay outside Gateway's public proxy. A token
+  already issued may remain usable until expiry or Google revocation.
+- AWS worker sandboxes use a separate Docker host from the internal services. The shared-daemon development
+  setup uses a trusted network for sandboxes and services. Use the AWS topology to verify sandbox network isolation.
 
 ### The Google grant
 
@@ -83,9 +92,10 @@ rejected. [Google grant](../../modules/user/src/googleService.js) · [Repository
 
 ### Project and personal credentials
 
-The default project is the one selected when the sandbox started; a user who changes it starts a new sandbox to apply
-it. With no project, `ee.Initialize()` fails with Earth Engine's "no project found" error. A sandbox works for
-everything else while Google is disconnected; a token request then explains how to connect.
+After a project switch, the next `ee.Initialize()` in the same sandbox reads the updated file. Code that already
+initialized Earth Engine can call `ee.Initialize()` again. With no project, `ee.Initialize()` fails with Earth Engine's
+"no project found" error. A sandbox works for everything else while Google is disconnected; a token request then explains
+how to connect.
 
 Stock Earth Engine prefers a personal `ee.Authenticate()` file in `~/.config/earthengine/credentials` (one with a
 refresh token) to ADC, and a project set through Earth Engine or gcloud over the one in the ADC file. The managed ADC
@@ -97,7 +107,7 @@ variable at it.
 
 | Client | Today | With managed credentials |
 | --- | --- | --- |
-| Terminal, Jupyter, R in a sandbox | SEPAL's fork reads the legacy file | Stock `earthengine-api` in the sandbox image reads ADC |
+| Python in a terminal, Jupyter, or R via Python | SEPAL's fork reads the legacy file | Stock `earthengine-api` in the sandbox image reads ADC |
 | App venvs (app-manager) | SEPAL installs the fork in each pip venv | New pip venvs default to stock `earthengine-api` and honor app pins or forks. Existing venvs keep their installed version until rebuilt |
 | pysepal 4.2.0 `init_ee()` | Reads the legacy file's project, then `ee.Initialize(project=…)`; does nothing without the file | Needs a release that falls through to `ee.Initialize()`, and drops its pin to the fork in `module_venv.py` |
 | ee-client 3.4.0, sandbox | `SepalFileProvider` reads the legacy file; fails closed without it | Needs a release that resolves ADC before the SEPAL file, taking the project from the credentials' `quota_project_id` |
@@ -118,22 +128,21 @@ ee-client reads the file's token. Phase 2 needs the releases above.
 
 ## Rollout
 
-**Phase 1: the new mechanism.** One deploy:
-- The user module stops handing out refresh tokens and orders refreshes.
-- The gateway serves the exchange. Starting sandboxes with managed credentials requires the new Gateway.
-- Sandboxes start with managed credentials and stock Earth Engine.
-- App-manager resolves stock `earthengine-api` with the requirements for new pip venvs. Apps can still specify
-  an exact version or a fork. Existing venvs keep their installed version until rebuilt.
-- The worker's sandbox lookup moves from `/sandbox-public-key` to `/sandbox-user`. A lookup during the User–Worker
-  upgrade window can return 404. Worker retries provisioning for pending sessions. Existing sandboxes keep their
-  installed SSH keys.
+**Phase 1.** Prepare the matching Worker AMI with the shared-ADC sandbox image before the AWS deployment. AMI
+preparation alone does not start sandboxes. The AWS deploy script requires the AMI up front, and Worker launches
+the image selected by `WORKER_AMI_VERSION`.
 
-The legacy file is still published and refreshed for pysepal and ee-client. A rebuilt pip app using stock Earth Engine
-can fail to initialize in an old sandbox that relies on the legacy file. Restart the sandbox to pick up managed
-credentials.
+1. Stage Gateway with token exchange and User with the publisher before enabling the new Worker or
+   launching sandboxes with the new AMI. If using the standard AWS module order, stage Gateway separately before
+   Worker is allowed to launch the new image. Sandboxes using the per-sandbox ADC can no longer exchange their
+   keys once Gateway is updated. Clients with cached Google tokens can continue until they need a fresh token.
+2. Pair the new Worker with its matching AMI. Run the cutover checks below before general rollout. Once the deploy
+   is complete, users can stop and start their sandboxes to get shared ADC and restore Google access.
+3. Keep the legacy file writer and refresh jobs enabled. Newly created pip venvs use stock Earth Engine by default;
+   existing venvs keep their installed release until rebuilt. Check that the legacy file still refreshes after staging.
 
-If a rollback removes the gateway exchange, restart managed sandboxes with the previous sandbox image. Shared pip
-venvs survive an image rollback. Rebuild any switched venvs that need the former Earth Engine default.
+For rollback to the per-sandbox ADC build, switch Gateway, User, and Worker with its matching AMI back as one rollout.
+Users of sandboxes launched with shared ADC can stop and start them after rollback to restore Google access.
 
 A known limitation lasts until phase 2. Writes of the legacy file are not ordered, so a delayed write can restore a
 file holding a grant that was disconnected or replaced meanwhile. Google revocation can fail, and connecting another
@@ -160,34 +169,33 @@ only at that user's next refresh.
 
 ## Verification
 
-Done:
+Automated coverage includes browser redirect and disconnect during an ADC write failure, repair on token refresh,
+Gateway cache reload after a project warning, revision ordering, and writer UID and symlink confinement. Gateway
+tests cover the token exchange, rejection of the retired grant, Worker key ownership, and revocation during refresh.
 
-- Unit and integration tests in the user, gateway, worker and app-manager modules. They cover:
-  - grant ordering: late success and late rejection against a disconnect, a reconnect and a competing refresh;
-  - the refresh token missing from responses, events and forwarded users, including from pre-upgrade cache entries,
-    over HTTP and WebSocket;
-  - the exchange's authorization and rechecks;
-  - the sandbox lookup with and without a selected Google project;
-- A probe in a throwaway container of the sandbox image, with stock `earthengine-api` 1.6.14, google-auth 2.63.1 and
-  stand-ins for the exchange and the Earth Engine API:
-  - The credentials file is unreadable to other users.
-  - A no-argument `ee.Initialize()` works in a Jupyter-style `sudo -iu` launch and in an SSH login, with the legacy
-    file present.
-  - The exchange gets the key as a form-encoded refresh-token grant.
-  - Earth Engine gets the Bearer token and the project from the file.
-  - One process kept computing across token refreshes.
-  - `invalid_grant` shows the exchange's explanation.
-  - With no project in the file, `ee.Initialize()` reports that no project was found.
+The local smoke test built the User image and ran its packaged publisher against a shared bind mount used by two
+disposable sandbox containers. It exercised the real Gateway route with offline Google and session fixtures. Stock
+Python Earth Engine 1.7.56, Python Drive, and R through reticulate 1.47.0 read the shared ADC. The probes covered a
+project change in the same Python process, clearing, an explicit project, distinct session keys, revocation of one
+key, and disconnect. The packaged pysepal 4.2.0 and ee-client 3.4.0 sandbox file provider read the legacy credentials
+before and after User refreshed the token. That refresh also repaired a failed ADC write.
 
-Before release, verify live on the test server:
+### Required live cutover checks
 
-- A terminal, Jupyter kernel, sandbox app and app-launcher app each run `ee.Initialize()` and a small real computation,
-  again after access-token expiry, plus a read-only Drive call. Rebuild a pip venv for an app that relies on the
-  default and confirm that its published kernel uses stock Earth Engine.
-- A sandbox with no linked account starts and explains the missing account when a token is requested. A closed session
-  and a locked or disconnected account get no further token. Disconnect and reconnect during a refresh.
-- A personal Earth Engine login and its project take precedence. A changed project applies in a fresh sandbox.
-- After the deploy, the user service and gateway both run the new version, and the gateway logged its completed cache
-  scan (`Normalized user cache`). Its startup continues if the scan fails, leaving refresh tokens in old entries, and
-  a user service from before the deploy still hands them out.
-- For phase 2, the same checks with the legacy file absent, and the removal on the deployed home mount.
+- Launch two real sandboxes for the same account, preferably on different workers. Verify that stock Python Earth Engine
+  and Python Drive in both pick up the same project change and subsequent clearing after reopening credentials.
+  Verify mode 0444 on the shared ADC and distinct
+  mode 0600 session keys without printing tokens or keys. Confirm the live home's permissions permit the User writer
+  and prevent cross-account access. Check that internal User and Worker endpoints are unreachable from the sandbox.
+- Close one sandbox and confirm its next exchange fails and the other sandbox can still exchange. Disconnect the
+  Google account and verify that neither key can obtain a fresh token. Check the legacy file is still published and
+  refreshed for pysepal and ee-client.
+- Run a real computation with stock Python Earth Engine and a read-only call with the Python Drive client through
+  Gateway. Use one representative sandbox R app that calls Python Earth Engine. Include a fresh read from an open
+  notebook after a project switch and verify an explicit `ee.Initialize(project=...)` still works. Native R auth,
+  Node Earth Engine and gcloud are outside the verified client scope.
+- Simulate a temporary publication failure on staging. Confirm User reports it, Gateway sees the saved change,
+  the next successful token refresh rewrites ADC, and provisioning waits for publication. Verify the exchange and
+  matching Worker/AMI pair across the staged rollout and rollback.
+
+Phase 2 repeats the client checks with the legacy file absent and verifies removal on the deployed home mount.

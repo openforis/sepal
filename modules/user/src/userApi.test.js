@@ -280,23 +280,33 @@ describe('GET /google/associate-account', () => {
 })
 
 describe('GET /sandbox-user', () => {
-    // What a sandbox is started with: the key it authorizes, and the Earth Engine project its credentials default to.
-    test('serves the SEPAL key and the user\'s Google project', async () => {
+    test('serves the SSH public key on an SSH-only worker lookup', async () => {
         const alice = withSandboxKey(anActiveUser({username: 'alice'}), {googleTokens: {accessToken: 'a', projectId: 'a-project'}})
         const ctx = {query: {username: alice.username}}
 
         await api.sandboxUser(ctx)
 
-        assert.deepEqual(ctx.body, {publicKey: SANDBOX_KEY, googleProjectId: 'a-project'})
+        assert.deepEqual(ctx.body, {publicKey: SANDBOX_KEY})
     })
 
-    test('serves no Google project, and no Google tokens, for a user without a connected account', async () => {
+    test('publishes the shared ADC before confirming readiness to the worker', async () => {
         const alice = withSandboxKey(anActiveUser({username: 'alice'}), {googleTokens: null})
-        const ctx = {query: {username: alice.username}}
+        const ctx = {query: {username: alice.username, sharedGoogleAdc: 'true'}}
+        const publishAdc = mock.fn(async () => {})
 
-        await api.sandboxUser(ctx)
+        await new UserApi({repository, publishAdc}).sandboxUser(ctx)
 
-        assert.deepEqual(ctx.body, {publicKey: SANDBOX_KEY, googleProjectId: null})
+        assert.deepEqual(publishAdc.mock.calls.map(({arguments: args}) => args), [[alice]])
+        assert.deepEqual(ctx.body, {publicKey: SANDBOX_KEY, sharedGoogleAdc: true})
+    })
+
+    test('withholds readiness if the shared ADC cannot be published', async () => {
+        const alice = withSandboxKey(anActiveUser({username: 'alice'}), {googleTokens: null})
+        const ctx = {query: {username: alice.username, sharedGoogleAdc: 'true'}}
+        const publishAdc = async () => { throw new Error('home unavailable') }
+
+        await assert.rejects(new UserApi({repository, publishAdc}).sandboxUser(ctx), {statusCode: 503})
+        assert.equal(ctx.body, undefined)
     })
 
     test('is not found for a user without a SEPAL key', async () => {

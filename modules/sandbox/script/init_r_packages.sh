@@ -328,6 +328,22 @@ R --no-echo -e "remotes::install_url(c($(rVector "${GITHUB_URLS[@]}")), repos='$
 echo "SEPAL_PROGRESS Installing R Torch runtime"
 R --no-echo -e "torch::install_torch(cuda_version = '12.8')"
 
+# [SECURITY] CVE-2021-23926. Remove when xlsxjars bundles a fixed XMLBeans.
+# Its POI 3.13 uses XMLBeans APIs removed in 4.0.
+xmlbeans_jar=$(Rscript -e 'cat(system.file("java", "xmlbeans-2.6.0.jar", package = "xlsxjars"))')
+if [[ -n "$xmlbeans_jar" ]]; then
+    echo "SEPAL_PROGRESS Updating XMLBeans in xlsxjars"
+    xmlbeans_download=$(mktemp "${xmlbeans_jar%/*}/.xmlbeans.XXXXXX")
+    trap 'rm -f -- "$xmlbeans_download"' EXIT
+    curl -fsSL --output "$xmlbeans_download" \
+        https://repo.maven.apache.org/maven2/org/apache/xmlbeans/xmlbeans/3.1.0/xmlbeans-3.1.0.jar
+    printf '%s  %s\n' a19ea1ec835a101165f7aa3c55427e81b5f2b187bfe7689a19277c51402620b0 "$xmlbeans_download" | sha256sum --check
+    chmod a+r "$xmlbeans_download"
+    mv -- "$xmlbeans_download" "${xmlbeans_jar%/*}/xmlbeans-3.1.0.jar"
+    rm -- "$xmlbeans_jar"
+    trap - EXIT
+fi
+
 # install.packages() and install_url() only warn when a package fails to install, and a binary package
 # installs even when its compiled code can't load. Each package loads in its own R process, to stay below
 # R's limit on loaded DLLs.

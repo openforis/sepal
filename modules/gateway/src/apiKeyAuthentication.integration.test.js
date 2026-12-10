@@ -413,7 +413,7 @@ async function startUpstream() {
     const googleOAuth = {refreshAccessToken: async () => { throw new InvalidTokenError() }}
     const googleService = new GoogleService({
         repository, googleOAuth, clock: () => new Date(),
-        saveCredentials: async () => {}, publishUserUpdated: () => {}
+        saveCredentials: async () => {}, publishAdc: async () => {}, publishUserUpdated: () => {}
     })
     const userApi = new UserApi({repository, googleOAuth, googleService})
     // A held lookup answers once released.
