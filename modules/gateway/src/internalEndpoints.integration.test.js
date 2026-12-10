@@ -3,7 +3,9 @@ import {createServer} from 'node:http'
 import {after, before, describe, mock, test} from 'node:test'
 
 import express from 'express'
-import {Subject} from 'rxjs'
+import {filter, firstValueFrom, Subject, timeout} from 'rxjs'
+
+import {USER_UPDATED} from '#sepal/event/definitions'
 
 import {MemoryRedis} from './testSupport/memoryRedis.js'
 
@@ -11,8 +13,9 @@ import {MemoryRedis} from './testSupport/memoryRedis.js'
 // through the real user middleware, authentication middleware and proxy, to a stand-in for the user
 // module that serves them, matching paths case-insensitively as its router does.
 
-const ALICE = {id: 1, username: 'alice', roles: [], status: 'ACTIVE'}
+const ALICE = {id: 1, username: 'alice', roles: [], status: 'ACTIVE', revision: 1}
 const PASSWORD = 'password'
+let account = ALICE
 
 const listen = app => new Promise(resolve => {
     const server = createServer(app)
@@ -23,7 +26,7 @@ const upstream = await startUpstream()
 
 mock.module('../config/modules.json', {
     exports: {
-        default: {user: upstream.address}
+        default: {user: upstream.address, worker: upstream.address}
     }
 })
 
@@ -40,13 +43,14 @@ const {GoogleAccessTokenMiddleware} = await import('./googleAccessTokenMiddlewar
 const {Proxy} = await import('./proxy.js')
 const {UserStore} = await import('./userStore.js')
 
-describe('the user module\'s internal endpoints', () => {
+describe('internal module endpoints', () => {
     test('are not found through the gateway, even by an authenticated user', async () => {
         assert.equal((await request('POST', '/api/user/auth/password')).status, 404)
         assert.equal((await request('GET', '/api/user/auth/authorized-keys')).status, 404)
         assert.equal((await request('GET', '/api/user/nss/snapshot')).status, 404)
         assert.equal((await request('POST', '/api/user/google/refresh-access-token')).status, 404)
         assert.equal((await request('GET', '/api/user/sandbox-user?username=alice')).status, 404)
+        assert.equal((await request('POST', '/api/sessions/api-key-authenticate')).status, 404)
     })
 
     test('are not found however the path is cased', async () => {
@@ -62,12 +66,27 @@ describe('the user module\'s other endpoints', () => {
         assert.equal(status, 200)
         assert.equal(body, 'echo')
     })
+
+    test('reloads a saved project after User reports delayed sandbox publication', async () => {
+        await firstValueFrom(gateway.userStore.setUser$(ALICE))
+        const updated = firstValueFrom(gateway.events.pipe(
+            filter(({type, data}) => type === USER_UPDATED && data.user.revision === 2),
+            timeout(2000)
+        ))
+
+        const [response] = await Promise.all([request('POST', '/api/user/google/project'), updated])
+
+        assert.equal(response.status, 503)
+        const cached = await firstValueFrom(gateway.userStore.getUser$(ALICE.username))
+        assert.equal(cached.googleTokens.projectId, 'saved-project')
+    })
 })
 
 let gatewayUrl
 
 const startGateway = async () => {
-    const userStore = UserStore(new MemoryRedis(), new Subject())
+    const events = new Subject()
+    const userStore = UserStore(new MemoryRedis(), events)
     const {authMiddleware} = AuthMiddleware(userStore, async () => {})
     const {googleAccessTokenMiddleware} = GoogleAccessTokenMiddleware(userStore)
     const app = express()
@@ -80,7 +99,7 @@ const startGateway = async () => {
     Proxy(userStore, authMiddleware, googleAccessTokenMiddleware).proxyEndpoints(app)
     const server = await listen(app)
     gatewayUrl = `http://127.0.0.1:${server.address().port}`
-    return {close: () => new Promise(resolve => server.close(resolve))}
+    return {userStore, events, close: () => new Promise(resolve => server.close(resolve))}
 }
 
 const request = async (method, path) => {
@@ -107,7 +126,13 @@ async function startUpstream() {
     app.get('/auth/authorized-keys', (_req, res) => res.send('ssh-ed25519 AAAA alice'))
     app.get('/nss/snapshot', (_req, res) => res.json([ALICE]))
     app.post('/google/refresh-access-token', (_req, res) => res.json({accessToken: 'access'}))
-    app.get('/sandbox-user', (_req, res) => res.json({publicKey: 'ssh-ed25519 AAAA sepal', googleProjectId: null}))
+    app.get('/sandbox-user', (_req, res) => res.json({publicKey: 'ssh-ed25519 AAAA sepal'}))
+    app.post('/sessions/api-key-authenticate', (_req, res) => res.json({username: ALICE.username, sessionId: 'session-1'}))
+    app.get('/current', (_req, res) => res.json(account))
+    app.post('/google/project', (_req, res) => {
+        account = {...ALICE, revision: 2, googleTokens: {projectId: 'saved-project'}}
+        res.set('sepal-user-updated', ALICE.username).status(503).json({defaultMessage: 'Sandbox update delayed.'})
+    })
     app.get('/echo', (_req, res) => res.send('echo'))
     const server = await listen(app)
     return {

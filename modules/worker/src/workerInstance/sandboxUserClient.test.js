@@ -10,16 +10,23 @@ describe('createSandboxUserClient.sandboxUser', () => {
         mock.restoreAll()
     })
 
-    test('GETs the user\'s key and Google project from the user module as an admin', async () => {
-        global.fetch = mock.fn(async () => jsonResponse(200, {publicKey: PUBLIC_KEY, googleProjectId: 'a-project'}))
+    test('GETs the user\'s key and the shared ADC confirmation as an admin', async () => {
+        const user = {publicKey: PUBLIC_KEY, sharedGoogleAdc: true}
+        global.fetch = mock.fn(async () => jsonResponse(200, user))
         const client = createSandboxUserClient({userUrl: 'http://user/', sepalUser: 'sepaladmin'})
 
         const sandboxUser = await client.sandboxUser('alice')
 
-        assert.deepEqual(sandboxUser, {publicKey: PUBLIC_KEY, googleProjectId: 'a-project'})
+        assert.deepEqual(sandboxUser, user)
         const [url, init] = global.fetch.mock.calls[0].arguments
-        assert.equal(url, 'http://user/sandbox-user?username=alice')
+        assert.equal(url, 'http://user/sandbox-user?username=alice&sharedGoogleAdc=true')
         assertMatches(JSON.parse(init.headers['sepal-user']), {username: 'sepaladmin', roles: ['application_admin']})
+    })
+
+    test('refuses to provision without an ADC confirmation from User', async () => {
+        global.fetch = mock.fn(async () => jsonResponse(200, {publicKey: PUBLIC_KEY}))
+
+        await assert.rejects(createSandboxUserClient({}).sandboxUser('alice'), /did not publish/)
     })
 
     test('throws when the user module has no key for the user', async () => {

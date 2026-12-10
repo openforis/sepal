@@ -4,14 +4,15 @@ import {after, before, beforeEach, describe, mock, test} from 'node:test'
 
 import express from 'express'
 
+import {
+    ACCESS_TOKEN_TYPE, GOOGLE_TOKEN_PATH, SANDBOX_SESSION_TOKEN_TYPE, SANDBOX_TOKEN_AUDIENCE, TOKEN_EXCHANGE_GRANT
+} from '#sepal/googleTokenExchange'
 import {configureNoLogging} from '#sepal/log'
 
-// The Google token exchange over real HTTP, posted as google-auth's external_account_authorized_user credentials post
-// it, through the real route and module clients, to stand-ins for the worker module, which knows `SESSION_KEY` as a
-// session of `ALICE`, task-manager, which knows `TASK_KEY` as one of her tasks, and the user module, which refreshes
-// her Google grant.
+// The token exchange uses the real HTTP route and module clients, with stand-ins for the key issuers and User.
 
 const SESSION_KEY = 'session-key'
+const OTHER_SESSION_KEY = 'second-session-key'
 const TASK_KEY = 'task_key'
 const ALICE = {username: 'alice', status: 'ACTIVE'}
 const LIFETIME_SECONDS = 3000
@@ -34,31 +35,35 @@ describe('the Google token exchange', () => {
     beforeEach(() => {
         upstream.googleTokens = googleTokens()
         upstream.refreshFails = false
+        upstream.duringRefresh = undefined
+        upstream.activeKeys = new Set([SESSION_KEY, OTHER_SESSION_KEY])
         upstream.refreshedFor = []
+        upstream.workerLookups = []
     })
 
     test('answers with the session owner\'s access token, never to be cached', async () => {
-        const response = await requestToken({refresh_token: SESSION_KEY})
+        const response = await requestToken(tokenExchange())
 
         assert.equal(response.status, 200)
         assert.equal(response.headers.get('cache-control'), 'no-store')
         assert.equal(response.body.access_token, 'access')
         assert.equal(response.body.token_type, 'Bearer')
         assert.ok(response.body.expires_in > LIFETIME_SECONDS - 60 && response.body.expires_in <= LIFETIME_SECONDS)
-        assert.deepEqual(Object.keys(response.body).sort(), ['access_token', 'expires_in', 'token_type'])
+        assert.equal(response.body.issued_token_type, ACCESS_TOKEN_TYPE)
         assert.deepEqual(upstream.refreshedFor, [ALICE.username])
+        assert.deepEqual(upstream.workerLookups, [SESSION_KEY, SESSION_KEY])
     })
 
-    test('answers a task key with its owner\'s access token too', async () => {
-        const response = await requestToken({refresh_token: TASK_KEY})
+    test('refuses a task key for the sandbox grant', async () => {
+        const response = await requestToken(tokenExchange({subject_token: TASK_KEY}))
 
-        assert.equal(response.status, 200)
-        assert.equal(response.body.access_token, 'access')
-        assert.deepEqual(upstream.refreshedFor, [ALICE.username])
+        assert.equal(response.status, 400)
+        assert.equal(response.body.error, 'invalid_grant')
+        assert.deepEqual(upstream.refreshedFor, [])
     })
 
     test('refuses a key no module knows, without refreshing anything', async () => {
-        const response = await requestToken({refresh_token: 'another-key'})
+        const response = await requestToken(tokenExchange({subject_token: 'another-key'}))
 
         assert.equal(response.status, 400)
         assert.equal(response.body.error, 'invalid_grant')
@@ -69,7 +74,7 @@ describe('the Google token exchange', () => {
     test('refuses with an explanation when no Google account is connected', async () => {
         upstream.googleTokens = null
 
-        const response = await requestToken({refresh_token: SESSION_KEY})
+        const response = await requestToken(tokenExchange())
 
         assert.equal(response.status, 400)
         assert.equal(response.body.error, 'invalid_grant')
@@ -79,7 +84,7 @@ describe('the Google token exchange', () => {
     test('reports a failing user module as temporary', async () => {
         upstream.refreshFails = true
 
-        const response = await requestToken({refresh_token: SESSION_KEY})
+        const response = await requestToken(tokenExchange())
 
         assert.equal(response.status, 503)
         assert.equal(response.body.error, 'temporarily_unavailable')
@@ -87,20 +92,63 @@ describe('the Google token exchange', () => {
 
     // The route reads no session and no forwarded identity: the key is its only authority.
     test('refuses a request without a key, whoever it claims to come from', async () => {
-        const response = await requestToken({refresh_token: ''}, {'sepal-user': JSON.stringify(ALICE)})
+        const response = await requestToken(tokenExchange({subject_token: ''}), {'sepal-user': JSON.stringify(ALICE)})
 
         assert.equal(response.status, 400)
         assert.equal(response.body.error, 'invalid_request')
         assert.deepEqual(upstream.refreshedFor, [])
     })
 
-    test('refuses any other grant', async () => {
-        const response = await requestToken({grant_type: 'client_credentials', refresh_token: SESSION_KEY})
+    test('rejects the retired refresh-token grant before looking up the key', async () => {
+        const response = await requestToken({grant_type: 'refresh_token', refresh_token: SESSION_KEY})
 
         assert.equal(response.status, 400)
         assert.equal(response.body.error, 'unsupported_grant_type')
+        assert.deepEqual(upstream.workerLookups, [])
         assert.deepEqual(upstream.refreshedFor, [])
     })
+
+    test('exchanges the sandbox key for its owner even with a different claimed username', async () => {
+        const response = await requestToken(tokenExchange({username: 'bob'}), {'sepal-user': '{"username":"bob"}'})
+        assert.equal(response.status, 200)
+        assert.equal(response.body.access_token, 'access')
+        assert.equal(response.body.issued_token_type, ACCESS_TOKEN_TYPE)
+        assert.ok(response.body.expires_in > LIFETIME_SECONDS - 60 && response.body.expires_in <= LIFETIME_SECONDS)
+        assert.deepEqual(upstream.refreshedFor, [ALICE.username])
+    })
+
+    for (const [field, value] of Object.entries({
+        audience: 'another-audience', subject_token_type: 'bad-type', requested_token_type: 'bad-type',
+    })) {
+        test(`rejects an unexpected ${field} before refreshing`, async () => {
+            const response = await requestToken(tokenExchange({[field]: value}))
+            assert.equal(response.status, 400)
+            assert.equal(response.body.error, 'invalid_request')
+            assert.deepEqual(upstream.refreshedFor, [])
+        })
+    }
+
+    test('rechecks the exchanged key after refresh, leaving another session usable', async () => {
+        upstream.duringRefresh = () => upstream.activeKeys.delete(SESSION_KEY)
+        const closed = await requestToken(tokenExchange())
+        assert.equal(closed.body.error, 'invalid_grant')
+
+        const open = await requestToken(tokenExchange({subject_token: OTHER_SESSION_KEY}))
+        assert.equal(open.body.access_token, 'access')
+
+        upstream.googleTokens = null
+        assert.equal((await requestToken(tokenExchange({subject_token: OTHER_SESSION_KEY}))).body.error, 'invalid_grant')
+        assert.equal((await requestToken(tokenExchange())).body.error, 'invalid_grant')
+    })
+})
+
+const tokenExchange = (overrides = {}) => ({
+    grant_type: TOKEN_EXCHANGE_GRANT,
+    subject_token: SESSION_KEY,
+    subject_token_type: SANDBOX_SESSION_TOKEN_TYPE,
+    requested_token_type: ACCESS_TOKEN_TYPE,
+    audience: SANDBOX_TOKEN_AUDIENCE,
+    ...overrides,
 })
 
 const googleTokens = () => ({
@@ -111,9 +159,9 @@ let gatewayUrl
 
 const startGateway = async () => {
     const app = express()
-    app.post('/token', googleTokenRoute(createGoogleTokenExchange()))
+    app.post(GOOGLE_TOKEN_PATH, googleTokenRoute(createGoogleTokenExchange()))
     const server = await listen(app)
-    gatewayUrl = `http://127.0.0.1:${server.address().port}/token`
+    gatewayUrl = `http://127.0.0.1:${server.address().port}${GOOGLE_TOKEN_PATH}`
     return {close: () => new Promise(resolve => server.close(resolve))}
 }
 
@@ -122,10 +170,9 @@ const requestToken = async (form, headers = {}) => {
         method: 'POST',
         headers: {
             'Content-Type': 'application/x-www-form-urlencoded',
-            'Authorization': `Basic ${Buffer.from('sepal:placeholder').toString('base64')}`,
             ...headers
         },
-        body: new URLSearchParams({grant_type: 'refresh_token', ...form}).toString()
+        body: new URLSearchParams(form).toString()
     })
     return {status: response.status, headers: response.headers, body: await response.json()}
 }
@@ -135,8 +182,9 @@ async function startUpstream() {
     app.use(express.json(), express.urlencoded({extended: false}))
     const stub = {}
     app.post('/sessions/api-key-authenticate', (req, res) => {
-        req.body.apiKey === SESSION_KEY
-            ? res.json({username: ALICE.username, sessionId: 'session-1', workerType: 'sandbox'})
+        stub.workerLookups.push(req.body.apiKey)
+        stub.activeKeys.has(req.body.apiKey)
+            ? res.json({username: ALICE.username, sessionId: req.body.apiKey === SESSION_KEY ? 'session-1' : 'session-2', workerType: 'sandbox'})
             : res.status(401).json({})
     })
     app.post('/tasks/api-key-authenticate', (req, res) => {
@@ -149,6 +197,7 @@ async function startUpstream() {
     })
     app.post('/google/refresh-access-token', (req, res) => {
         stub.refreshedFor.push(JSON.parse(req.headers['sepal-user']).username)
+        stub.duringRefresh?.()
         if (stub.refreshFails) {
             res.status(500).json({message: 'Google is down'})
         } else {

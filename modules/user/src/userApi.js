@@ -4,6 +4,7 @@ import {storedUsername} from '#sepal/username'
 import {hashPassword, needsRehash, verifyPassword} from './crypto.js'
 import {sendInvite, sendPasswordReset} from './email.js'
 import {publishUserLocked, publishUserUnlocked, publishUserUpdated} from './events.js'
+import {GoogleAdcPublicationPending} from './googleAdc.js'
 import {LoginThrottle} from './loginThrottle.js'
 import {renderGroup, renderPasswd, snapshotVersion} from './nss.js'
 import {recaptcha} from './recaptcha.js'
@@ -30,13 +31,17 @@ export class UserApi {
     #googleService
     #googleOAuth
     #ensureProvisioned
+    #publishAdc
     #loginThrottle
 
-    constructor({repository, googleService, googleOAuth, ensureProvisioned, loginThrottle = new LoginThrottle()}) {
+    constructor({
+        repository, googleService, googleOAuth, ensureProvisioned, publishAdc, loginThrottle = new LoginThrottle()
+    }) {
         this.#repository = repository
         this.#googleService = googleService
         this.#googleOAuth = googleOAuth
         this.#ensureProvisioned = ensureProvisioned
+        this.#publishAdc = publishAdc
         this.#loginThrottle = loginThrottle
     }
 
@@ -88,9 +93,7 @@ export class UserApi {
         ctx.body = userToMap(user)
     }
 
-    // What the worker starts a user's sandbox with: the public half of the keypair SEPAL generated for the user, which
-    // the sandbox authorizes for ssh, and the Google project its Earth Engine credentials default to, never the tokens.
-    // The key file itself is readable only by the user.
+    // Workers that request shared ADC need publication before launching the sandbox.
     async sandboxUser(ctx) {
         const username = ctx.query.username
         const user = isText(username) ? await this.#repository.findByUsername(username) : null
@@ -99,7 +102,15 @@ export class UserApi {
             ctx.body = {message: 'SSH public key not found'}
             return
         }
-        ctx.body = {publicKey: user.sshPublicKey, googleProjectId: user.googleTokens?.projectId ?? null}
+        const sharedGoogleAdc = ctx.query.sharedGoogleAdc === 'true'
+        if (sharedGoogleAdc) {
+            try {
+                await this.#publishAdc(user)
+            } catch (error) {
+                throw new GoogleAdcPublicationPending(error)
+            }
+        }
+        ctx.body = {publicKey: user.sshPublicKey, ...(sharedGoogleAdc ? {sharedGoogleAdc: true} : {})}
     }
 
     // Google tokens are left out of a listing.
@@ -439,10 +450,17 @@ export class UserApi {
     async updateGoogleProject(ctx) {
         const {username} = ctx.state.currentUser
         const legacyProject = ctx.query.legacyProject === 'true'
-        await this.#googleService.updateProject(username, {
-            projectId: legacyProject ? null : (ctx.query.projectId ?? null),
-            legacyProject
-        })
+        try {
+            await this.#googleService.updateProject(username, {
+                projectId: legacyProject ? null : (ctx.query.projectId ?? null),
+                legacyProject
+            })
+        } catch (error) {
+            if (error instanceof GoogleAdcPublicationPending) {
+                ctx.set('sepal-user-updated', username)
+            }
+            throw error
+        }
         ctx.set('sepal-user-updated', username)
         ctx.status = 204
     }

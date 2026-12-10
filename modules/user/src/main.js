@@ -7,13 +7,14 @@ import {requireRestrictedHome} from '#sepal/restrictedHome'
 import {createBootstrap} from './bootstrap.js'
 import {
     amqpUri, googleOauthCallbackBaseUrl, googleOauthClientId, googleOauthClientSecret, maxClientFailures,
-    maxUsernameFailures, port
+    maxUsernameFailures, port, sepalHost
 } from './config.js'
 import {saveCredentials} from './credentials.js'
 import {hashPassword} from './crypto.js'
 import {initializeDb} from './db.js'
 import {email$, sendSshKeyAdded} from './email.js'
 import {publishUserUpdated, userLocked$, userUpdated$} from './events.js'
+import {createGoogleAdcPublisher} from './googleAdc.js'
 import {GoogleOAuth} from './googleOAuth.js'
 import {GoogleService} from './googleService.js'
 import {LoginThrottle} from './loginThrottle.js'
@@ -33,6 +34,7 @@ const main = async () => {
     await requireRestrictedHome('/sepal/home')
     const db = await initializeDb()
     const repository = new UserRepository(db)
+    const publishAdc = createGoogleAdcPublisher(sepalHost)
     const clock = () => new Date()
     const googleOAuth = new GoogleOAuth({
         clientId: googleOauthClientId,
@@ -42,7 +44,7 @@ const main = async () => {
         clock
     })
     const googleService = new GoogleService({
-        repository, googleOAuth, saveCredentials, publishUserUpdated, clock
+        repository, googleOAuth, saveCredentials, publishAdc, publishUserUpdated, clock
     })
     const ensureProvisioned = createEnsureProvisioned({repository, provision})
     const bootstrap = createBootstrap({
@@ -52,7 +54,9 @@ const main = async () => {
         readSecret: name => process.env[name]
     })
     const loginThrottle = new LoginThrottle({maxUsernameFailures, maxClientFailures})
-    const userApi = new UserApi({repository, googleService, googleOAuth, ensureProvisioned, loginThrottle})
+    const userApi = new UserApi({
+        repository, googleService, googleOAuth, ensureProvisioned, publishAdc, loginThrottle
+    })
     const sshKeyApi = new SshKeyApi({
         userRepository: repository,
         sshKeyRepository: new SshKeyRepository(db),

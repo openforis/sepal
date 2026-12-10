@@ -1,9 +1,6 @@
 // SandboxUserClient — createSandboxUserClient(config) → { sandboxUser(username) }.
 //
-// sandboxUser GETs `${userUrl}/sandbox-user?username={username}` (default base `http://user`) and returns
-// `{publicKey, googleProjectId}`: the public half of the keypair the user module generated for the user, which the
-// sandbox authorizes for ssh, and the Google project its Earth Engine credentials default to, null when none is
-// selected. The worker cannot read the key file: it is readable by the user only.
+// The User module supplies the SSH public key and confirms the shared ADC has been published.
 //
 // Auth: the worker has no user context here, so it impersonates an admin via the gateway-style
 // `sepal-user` header — the user module's requireAdmin guard expects the application_admin role.
@@ -21,13 +18,20 @@ const createSandboxUserClient = config => {
     const sepalUser = JSON.stringify({username: adminUsername, roles: [ADMIN_ROLE], systemUser: true})
 
     const sandboxUser = async username => {
-        const url = `${baseUrl}/sandbox-user?username=${encodeURIComponent(username)}`
-        const response = await fetch(url, {headers: {'sepal-user': sepalUser}})
+        const url = `${baseUrl}/sandbox-user?username=${encodeURIComponent(username)}&sharedGoogleAdc=true`
+        const response = await fetch(url, {
+            headers: {'sepal-user': sepalUser},
+            signal: AbortSignal.timeout(5000),
+        })
         if (!response.ok) {
             const text = await response.text().catch(() => '')
             throw new Error(`Failed to get the sandbox user ${username}: ${response.status} ${text}`)
         }
-        return response.json()
+        const user = await response.json()
+        if (user.sharedGoogleAdc !== true) {
+            throw new Error(`The User module did not publish sandbox Google credentials for ${username}`)
+        }
+        return user
     }
 
     return {sandboxUser}

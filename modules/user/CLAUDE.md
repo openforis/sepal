@@ -26,7 +26,9 @@ The Google refresh token never leaves this module: responses, events and the ref
 started from only (`updateGoogleTokensIfUnchanged`, compared by refresh token, access token and expiry); when the grant
 changed meanwhile, the current one is used. A disconnect clears only the grant it revoked, so a reconnect made while
 Google revokes survives. A project update changes the project alone, of a connected account only.
-`/sandbox-user` serves the worker the SSH public key and selected project a sandbox starts with. See
+`/sandbox-user` serves the worker the SSH public key and ensures that shared Google ADC has been published for
+requests with `sharedGoogleAdc=true`. Google account changes and token refreshes publish ADC alongside the legacy
+credentials. A refresh can repair a missed publication. See
 [sandbox Earth Engine credentials](../../docs/design/sandbox-earth-engine-credentials.md).
 
 ## Account management

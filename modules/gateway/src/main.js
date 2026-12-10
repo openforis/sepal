@@ -156,8 +156,7 @@ const main = async () => {
     })
     
     app.post('/gui/started', guiStartedRoute(guiVersion))
-    // Authorized by the API key in its form alone: no browser session, and the Basic credentials google-auth sends are
-    // placeholders, so it precedes both.
+    // The sandbox session key in the token exchange form authorizes this request.
     app.post(GOOGLE_TOKEN_PATH, googleTokenRoute(createGoogleTokenExchange()))
 
     app.use(sessionParser)

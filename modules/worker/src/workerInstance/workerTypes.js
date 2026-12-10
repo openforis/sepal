@@ -40,7 +40,7 @@ const makeImage = ({name, exposedPorts = [], publishedPorts = {}, volumes = {}, 
 })
 
 // publishedPorts is {hostPort: containerPort}; the waitCommand covers sshd only.
-const createSandboxWorkerType = (instance, config, {apiKey, userPublicKey, googleProjectId}) => {
+const createSandboxWorkerType = (instance, config, {apiKey, userPublicKey}) => {
     const username = instance.reservation.username
     const userHome = `${config.sepalHostDataDir}/sepal/home/${username}`
 
@@ -68,8 +68,6 @@ const createSandboxWorkerType = (instance, config, {apiKey, userPublicKey, googl
                     USER_PUBLIC_KEY: userPublicKey ?? '',
                     SEPAL_API_KEY: apiKey ?? '',
                     SEPAL_HOST: config.sepalHost,
-                    // The project the sandbox's Earth Engine credentials default to, as selected when it started.
-                    SEPAL_GOOGLE_PROJECT_ID: googleProjectId ?? '',
                     CARTODB_BASEMAP_KEY: config.cartoDbBasemapKey ?? '',
                     NVIDIA_VISIBLE_DEVICES: 'all',
                     NVIDIA_DRIVER_CAPABILITIES: 'all',
@@ -83,9 +81,9 @@ const createSandboxWorkerType = (instance, config, {apiKey, userPublicKey, googl
 
 // createWorkerType — throws if workerTypeId is unknown. The session's credentials are needed only to
 // create its containers, not to find them.
-const createWorkerType = (workerTypeId, instance, config, {apiKey = null, userPublicKey = null, googleProjectId = null} = {}) => {
+const createWorkerType = (workerTypeId, instance, config, {apiKey = null, userPublicKey = null} = {}) => {
     if (workerTypeId === SANDBOX) {
-        return createSandboxWorkerType(instance, config, {apiKey, userPublicKey, googleProjectId})
+        return createSandboxWorkerType(instance, config, {apiKey, userPublicKey})
     }
     throw new Error(`No worker type with id: ${workerTypeId}`)
 }
