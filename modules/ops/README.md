@@ -8,9 +8,10 @@ usual Ops AWS region, credentials and `local_ip_address`. This removes public TC
 and attaches `Operations-Jenkins` without restarting Jenkins. Registry HTTPS on port 443 continues to use
 registry credentials.
 
-`Sepal-cleanup` runs on Saturdays around 01:00 UTC and can be started manually. It runs the Python
-scripts baked into the Jenkins image, even when its `master` checkout predates them. `DRY_RUN` defaults
-to true. Its plan and results are saved as `build-logs/registry-cleanup.log` in the build artifacts.
+`Sepal-cleanup` applies cleanup on Saturdays during the 01:00 UTC hour. Check `DRY_RUN` when
+starting a manual run to preview the plan. The job runs the Python scripts baked into the Jenkins
+image, even when its `master` checkout predates them. Its plan and results are saved as
+`build-logs/registry-cleanup.log` in the build artifacts.
 
 It protects the two latest **distinct** deployed builds of prod and test and the three latest builds
 of each publishing job, including hotfix and historical weekly builds. Expected images come from each build's own commit
@@ -122,16 +123,16 @@ its own disposable daemon: `bash ci/test/test-images.test.sh <jenkins-image>`.
 
 ## Rollout
 
-1. Review and deploy the ops image. Do not repeat the one-time registry reset.
-2. Before any apply, update **every** checkout used to launch deployments and AMI builds. Finish or
+1. Before enabling automatic cleanup, update **every** checkout used to launch deployments and AMI builds. Finish or
    stop invocations started with the old outer launcher, including ones still waiting for confirmation
    or images. The updated outer launcher can protect older pinned scripts. OS-upgrade preparation and
    switch invoke deployment directly; keep destructive cleanup disabled during those workflows.
-3. Run `Sepal-cleanup` with `DRY_RUN` checked. Check the retained builds and proposed deletions in its
-   artifact. Observe scheduled dry runs before enabling deletion.
-4. Only then clear `DRY_RUN` for a manual run. Missing deployment history or incomplete protected
-   images still forces a dry run. Check retained images still pull and check disk usage afterwards.
-   Scheduled runs stay dry until the job's seeded default is explicitly changed and ops redeployed.
+2. Verify retention with a dry run and one manual apply before enabling scheduled deletion. Check
+   the plan in the archived log, then verify retained images still pull and check disk usage after apply.
+3. Deploy the ops image with the seeded `DRY_RUN` default set to `false` to enable scheduled deletion.
+   Missing deployment history or incomplete protected images still forces a dry run.
+
+Do not repeat the one-time registry reset.
 
 To release a marker before expiry, verify the attempt has ended and the builds on the affected hosts
 are retained before removing its exact ref. Scheduled dry runs leave expired refs for the next apply.
