@@ -10,5 +10,9 @@ jenkins:
   mode: NORMAL
 
 unclassified:
+  githubpluginconfig:
+    hookSecretConfigs:
+      - credentialsId: "sepal-github-webhook"
+        signatureAlgorithm: "SHA256"
   location:
     url: https://${JENKINS_DOMAIN}:${JENKINS_PORT}/
