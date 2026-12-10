@@ -246,7 +246,11 @@ required to be its bands. Then an indicator the Classification computes must be 
 (`modules/gee/src/jobs/task/export/timeSeries.js`) check independently: the tile ids before the AOI is tiled, a tile's
 date ranges before any imagery check, and each chunk's export before its collection is built, a destination prepared or
 the export submitted. Planning judges every indicator the download names (`indicators`, or the single `indicator` a
-task from an earlier release names), and each chunk its own.
+task from an earlier release names), and each chunk its own. A date range is exported only when it holds a scene
+the collection includes by date, tile and, for optical sources, the scene cloud-cover threshold; other ranges are
+skipped, and a tile without any is left empty. A download in which no tile has a range to export fails with the
+`process.mosaic.error.noImages` message before publishing and preserves any previous output. A collection holding
+no scenes over its period also reports that message.
 
 Retrieve uses the [shared lifecycle and acceptance boundary](../design/recipes/gui-source-runtime.md#retrieve-integration)
 with type-owned indicator choices (`requestGate`). It watches `IMAGE_OUTPUT` for readiness and current listing,

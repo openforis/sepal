@@ -141,6 +141,7 @@ const hasImagery = (recipe, geometry, startDate, endDate) => {
             return hasOpticalImagery({
                 dataSets: extractDataSets(dataSets),
                 reflectance: corrections?.includes('SR') ? 'SR' : 'TOA',
+                cloudPercentageThreshold: sources.cloudPercentageThreshold,
                 geometry, startDate, endDate
             })
         default:
