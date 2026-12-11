@@ -281,9 +281,9 @@ Live schema/geometry probes and their limitations are indexed in
 - `lib/js/shared/test/recipe/output/type/bandMath*.test.js`: declaration and calculation-reference rules.
 - `modules/gee/test/jobs/ee/bandMath/`: catalogue and geometry; `jobs/ee/image/inputBandReads.test.js`
   covers physical CCDC input selection, and `jobs/task/export/imageAssetExport.test.js` covers export refusal.
-- `modules/gui/src/app/home/body/process/recipe/bandMath/`: source recovery, isolated draft repair, output
+- `modules/gui/test/app/home/body/process/recipe/bandMath/`: source recovery, isolated draft repair, output
   naming/identity, missing-selection chips, section marks, downstream gates and what commits derive.
-- `modules/gui/src/app/home/body/process/sourceRuntime/`: explanation acquisition and asset-evidence recovery.
+- `modules/gui/test/app/home/body/process/sourceRuntime/`: explanation acquisition and asset-evidence recovery.
 
 These suites use controlled external boundaries; browser tiles and live EE pixels need their own checks.
 

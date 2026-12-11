@@ -126,7 +126,7 @@ Known limitations and follow-ups are tracked in the [workplan](../design/workpla
 ## Verification
 
 - `lib/js/shared/test/recipe/output/type/remapping.test.js`: located constraint/source findings and downstream repair.
-- `modules/gui/src/app/home/body/process/recipe/remapping/`: constraint drafts, exact-source recovery,
+- `modules/gui/test/app/home/body/process/recipe/remapping/`: constraint drafts, exact-source recovery,
   field/row/section marks, layer withdrawal and panel activation.
 - `modules/gee/test/jobs/task/export/imageAssetExport.test.js`: direct/downstream export refusal and repair.
 - [Live probes](../../modules/gee/verify/README.md): `classificationOutputBands.mjs` checks output schema;

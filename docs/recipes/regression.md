@@ -73,10 +73,10 @@ Known limitations and follow-ups are tracked in the [workplan](../design/workpla
 ## Verification
 
 - `lib/js/shared/test/recipe/output/type/regression.test.js`: training presence, classifiers and downstream repair.
-- `modules/gui/src/app/home/body/process/recipe/regression/trainingDataReadiness.test.jsx`: TRN/layer/Retrieve
+- `modules/gui/test/app/home/body/process/recipe/regression/trainingDataReadiness.test.jsx`: TRN/layer/Retrieve
   agreement, empty data, draft Apply/Cancel and a table changed while its rows load.
 - `modules/gee/test/jobs/task/export/imageAssetExport.test.js`: direct/downstream refusal and export after repair.
-- `modules/gui/src/app/home/body/process/recipe/regression/gediCalibration.test.jsx`: the calibration editor's
+- `modules/gui/test/app/home/body/process/recipe/regression/gediCalibration.test.jsx`: the calibration editor's
   footprints and Apply, a draft edited or answered late, failures, Cancel, and a calibration storing no footprints.
 - `modules/gee/verify/regressionGediCalibration.mjs` (live): pairing, the fit against plain-JavaScript least squares,
   footprint values and the too-few-pairs failure.

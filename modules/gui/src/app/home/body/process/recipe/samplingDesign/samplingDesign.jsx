@@ -1,6 +1,7 @@
 import React from 'react'
 
 import {PROPORTIONS_IMAGE, STRATIFICATION} from '#sepal/recipe/type/samplingDesign'
+import api from '~/apiRegistry'
 import {recipe} from '~/app/home/body/process/recipeContext'
 import {withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import {Map} from '~/app/home/map/map'
@@ -86,7 +87,10 @@ export default () => ({
     },
     imageSource: false,
     sourceRequirements: samplingDesignRequirements,
-    calculatedResults: samplingDesignCalculations,
+    calculatedResults: samplingDesignCalculations({
+        areaPerStratum$: request => api.gee.areaPerStratum$(request),
+        probabilityPerStratum$: request => api.gee.probabilityPerStratum$(request)
+    }),
     derivedResults: samplingDesignDerivations,
     retrieveOperation: SAMPLES,
     getDateRange: () => undefined,

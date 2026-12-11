@@ -1,11 +1,9 @@
 import _ from 'lodash'
 
 import {STALE, UNKNOWN, UNVERSIONED} from '#sepal/recipe/calculation/freshness'
-import {select, subscribe} from '~/store'
 
 import {FAILED, OBSERVED, PENDING} from '../../sourceRuntime/calculationEvidence'
 import {SOURCE_BASIS_CHANGED} from '../../sourceRuntime/sourceRuntimeError'
-import {configurationGate} from '../requirements/sourceRequirements'
 
 // What holds a calculation back, said in this order: what only selecting another source repairs, what failed, what is
 // still being read.
@@ -45,10 +43,11 @@ const UNUSABLE = [UNVERSIONED, FAILED, PENDING]
 // while the edit still asks what it was asked: changing the question cancels what is running.
 export class CalculatedResult {
     #sourceRuntime
-    #recipeId
+    #recipe
     #declaration
     #valuesToModel
     #onChange
+    #schedule
     #onAnswer = null
     #model = null
     #question = null
@@ -63,16 +62,17 @@ export class CalculatedResult {
     #settling = null
     #stopped = false
 
-    constructor({sourceRuntime, recipeId, declaration, valuesToModel, onChange}) {
+    constructor({sourceRuntime, recipe, declaration, valuesToModel, onChange, schedule = afterUpdates}) {
         this.#sourceRuntime = sourceRuntime
-        this.#recipeId = recipeId
+        this.#recipe = recipe
         this.#declaration = {candidate: sectionCandidate(declaration.panel), evidenceOf: recordedEvidence, ...declaration}
         this.#valuesToModel = valuesToModel
         this.#onChange = onChange
+        this.#schedule = schedule
     }
 
     update(values) {
-        const recipe = this.#recipe()
+        const recipe = this.#recipe.read()
         const model = recipe ? this.#declaration.candidate(recipe, this.#valuesToModel(values)) : null
         if (_.isEqual(model, this.#model)) {
             return
@@ -146,7 +146,7 @@ export class CalculatedResult {
 
     stop() {
         this.#stopped = true
-        clearTimeout(this.#settling)
+        this.#settling?.()
         this.#stopRunning()
         this.#watchHeld(false)
         this.#evidence.forEach(subscription => subscription.unsubscribe())
@@ -156,10 +156,10 @@ export class CalculatedResult {
     // After what changed has settled: an edit lands over several renders, and evidence arrives for every watch at once.
     #settleSoon() {
         if (this.#settling === null && !this.#stopped) {
-            this.#settling = setTimeout(() => {
+            this.#settling = this.#schedule(() => {
                 this.#settling = null
                 this.#settle()
-            }, 0)
+            })
         }
     }
 
@@ -213,7 +213,7 @@ export class CalculatedResult {
 
     #ask(asking) {
         const {operation} = this.#declaration
-        const gate = operation ? configurationGate({recipe: this.#recipe(), operation}) : null
+        const gate = operation ? this.#recipe.gate(operation) : null
         this.#hold(gate)
         if (!gate) {
             this.#asked = asking
@@ -240,7 +240,7 @@ export class CalculatedResult {
                 if (this.#running !== running) {
                     return
                 }
-                const taken = !fits || fits(answer, this.#recipe())
+                const taken = !fits || fits(answer, this.#recipe.read())
                 if (taken) {
                     this.#answers = question
                     this.#onAnswer?.(answer)
@@ -268,8 +268,8 @@ export class CalculatedResult {
             this.#heldWatch?.()
             this.#heldWatch = null
         } else if (!this.#heldWatch) {
-            let published = this.#recipe()?.ui?.dependencyEvidence
-            this.#heldWatch = subscribe(['process.loadedRecipes', this.#recipeId, 'ui', 'dependencyEvidence'], evidence => {
+            let published = this.#recipe.read()?.ui?.dependencyEvidence
+            this.#heldWatch = this.#recipe.watchEvidence(evidence => {
                 if (evidence !== published) {
                     published = evidence
                     this.#settleSoon()
@@ -308,12 +308,13 @@ export class CalculatedResult {
     #batch() {
         return Boolean(this.#model && this.#declaration.batch(this.#model))
     }
-
-    #recipe() {
-        return select(['process.loadedRecipes', this.#recipeId])
-    }
 }
 
 const sectionCandidate = section => (recipe, model) => ({...recipe.model, [section]: model})
 
 const recordedEvidence = ({calculatedFrom}) => Object.values(calculatedFrom.dependencies)
+
+const afterUpdates = update => {
+    const timer = setTimeout(update, 0)
+    return () => clearTimeout(timer)
+}

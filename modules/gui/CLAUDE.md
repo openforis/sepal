@@ -9,7 +9,7 @@ npm start       # Vite dev server
 npm run build   # Production build (Vite)
 npm test        # Vitest: every file runs on shared workers
 npm test -- --isolate  # Run each file in isolation when diagnosing order failures
-npm run lint    # ESLint (src/)
+npm run lint    # ESLint (src/ and test/)
 ```
 
 From the SEPAL dev environment, prefer the repository CLI so tests run in the module
@@ -22,7 +22,9 @@ sepal npm-test gui -- --isolate --run <test-path>  # Diagnose a failure with fil
 sepal eslint gui                           # Run GUI ESLint
 ```
 
-Test files share a module cache. Restore any stores, subscriptions, timers and stubs the suite installs.
+Test files and fixtures live under `test/`, mirroring `src/`. Import production modules with `~/`
+and shared test fixtures with `~test/`. Test files share a module cache. Restore any stores,
+subscriptions, timers and stubs the suite installs.
 
 ## Key Architecture
 
