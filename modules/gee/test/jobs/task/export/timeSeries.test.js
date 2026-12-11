@@ -208,13 +208,7 @@ it('uses ALOS-2 coverage to plan the requested radar export ranges', async () =>
     assertMatches(state.radarCoverage, {sensor: 'ALOS_2', orbits: ['DESCENDING']})
 })
 
-it('exports missing ALOS-2 ratio pixels with the GeoTIFF NoData marker and the original export region', async () => {
-    const region = {originalGeometry: true}
-    const masked = {
-        unmask: ({value, sameFootprint}) => ({filled: value, sameFootprint}),
-        geometry: () => region
-    }
-    state.chunkImage = masked
+it('exports ALOS-2 ratio chunks with the wide NoData marker, whatever the runner asks for', async () => {
     const ratio = 'ratio_HH_HV'
     const radarImage = {
         ...image,
@@ -230,12 +224,7 @@ it('exports missing ALOS-2 ratio pixels with the GeoTIFF NoData marker and the o
         startDate: '2020-01-01', endDate: '2020-02-01'
     }, {sepalUser: {username: 'alice'}}))
 
-    assert.partialDeepStrictEqual(state.export.args, {
-        image: {filled: -2147483648, sameFootprint: false},
-        formatOptions: {noData: -2147483648},
-        fileFormat: 'GeoTIFF',
-        region
-    })
+    assert.partialDeepStrictEqual(state.export.args, {image: 'time-series image', noData: -2147483648})
 })
 
 // The download reads an indicator of the collection, not the time series' image, but what that image requires concerns
@@ -580,67 +569,59 @@ describe('startTimeSeriesChunkExport$', () => {
     ]
 
     for (const [collection, dataSets, indicator] of SIGNED_16_BIT) {
-        it(`exports missing ${collection} pixels with the signed 16-bit NoData marker the runner asks for and the original export region`, async () => {
-            const region = {originalGeometry: true}
-            state.chunkImage = maskedChunk(region)
-
+        it(`exports ${collection} chunks with the signed 16-bit NoData marker the runner asks for`, async () => {
             await lastValueFrom(startTimeSeriesChunkExport$({...request, image: imageOf(dataSets, indicator), int16NoData: true}, {sepalUser}))
 
-            assert.partialDeepStrictEqual(state.export.args, {
-                image: {filled: -32769, sameFootprint: false},
-                formatOptions: {noData: -32769},
-                fileFormat: 'GeoTIFF',
-                region
-            })
+            assert.partialDeepStrictEqual(state.export.args, {image: 'time-series image', noData: -32769})
         })
     }
 
     it('keeps the wide ALOS-2 ratio marker for a runner that asks for the signed 16-bit one', async () => {
-        state.chunkImage = maskedChunk({originalGeometry: true})
-
         await lastValueFrom(startTimeSeriesChunkExport$({...request, image: imageOf({ALOS_2: ['ALOS_2']}, 'ratio_HH_HV'), int16NoData: true}, {sepalUser}))
 
-        assert.partialDeepStrictEqual(state.export.args, {image: {filled: -2147483648}, formatOptions: {noData: -2147483648}})
+        assert.equal(state.export.args.noData, -2147483648)
     })
 
     it('exports missing optical pixels with the NoData marker for a runner that asks for optical ones alone', async () => {
-        state.chunkImage = maskedChunk({originalGeometry: true})
-
         await lastValueFrom(startTimeSeriesChunkExport$({...request, opticalNoData: true}, {sepalUser}))
 
-        assert.partialDeepStrictEqual(state.export.args, {image: {filled: -32769}, formatOptions: {noData: -32769}})
+        assert.equal(state.export.args.noData, -32769)
     })
 
     it('exports Sentinel-1 chunks without a NoData marker for a runner that asks for optical ones alone', async () => {
         await lastValueFrom(startTimeSeriesChunkExport$({...request, image: imageOf({SENTINEL_1: ['SENTINEL_1']}, 'VV'), opticalNoData: true}, {sepalUser}))
 
-        assert.equal(state.export.args.image, 'time-series image')
-        assert.equal(state.export.args.formatOptions, undefined)
+        assert.strictEqual(state.export.args.noData, null)
     })
 
     it('exports chunks without a NoData marker for a runner that asks for none', async () => {
         await lastValueFrom(startTimeSeriesChunkExport$(request, {sepalUser}))
 
-        assert.equal(state.export.args.image, 'time-series image')
-        assert.equal(state.export.args.formatOptions, undefined)
+        assert.strictEqual(state.export.args.noData, null)
     })
 
-    it('exports floating-point optical regression chunks without a NoData marker', async () => {
+    it('exports regression chunks without a NoData marker for a runner that asks for none of theirs', async () => {
         state.catalogue[CLASSIFICATION] = trainable()
 
         await lastValueFrom(startTimeSeriesChunkExport$({
             ...request, image: {...classifiedImage, indicator: 'regression'}, regressionDestinationChecked: true, opticalNoData: true, int16NoData: true
         }, {sepalUser}))
 
-        assert.equal(state.export.args.image, 'time-series image')
-        assert.equal(state.export.args.formatOptions, undefined)
+        assert.strictEqual(state.export.args.noData, null)
     })
-})
 
-// A chunk's image, answering the value its missing pixels were filled with.
-const maskedChunk = region => ({
-    unmask: ({value, sameFootprint}) => ({filled: value, sameFootprint}),
-    geometry: () => region
+    it('marks regression chunks from the Float32 they are stored as, for a runner that asks for it', async () => {
+        state.catalogue[CLASSIFICATION] = trainable()
+
+        await lastValueFrom(startTimeSeriesChunkExport$({
+            ...request, image: {...classifiedImage, indicator: 'regression'}, regressionDestinationChecked: true,
+            opticalNoData: true, int16NoData: true, regressionNoData: true
+        }, {sepalUser}))
+
+        assert.equal(state.export.args.image, 'time-series image')
+        assert.deepEqual(state.export.args.bandTypes, [{precision: 'float'}])
+        assert.equal('noData' in state.export.args, false)
+    })
 })
 
 const imageOf = (dataSets, indicator) => ({...image, indicator, recipe: {...recipe, model: {...recipe.model, sources: {dataSets}}}})

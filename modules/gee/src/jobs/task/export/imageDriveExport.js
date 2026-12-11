@@ -1,4 +1,4 @@
-import {forkJoin, switchMap} from 'rxjs'
+import {forkJoin, of, switchMap} from 'rxjs'
 
 import ImageFactory from '#sepal/ee/imageFactory'
 import {withOutputBands} from '#sepal/ee/outputBands'
@@ -17,17 +17,19 @@ export const startImageDriveExport$ = ({image: {recipe, bands, driveFolder: fold
             const factory = ImageFactory(recipe, request)
             return forkJoin({
                 image: factory.getImage$(),
-                geometry: factory.getGeometry$()
+                geometry: factory.getGeometry$(),
+                bandTypes: of(factory.getBandTypes?.())
             })
         }),
-        switchMap(({image, geometry}) =>
+        switchMap(({image, geometry, bandTypes}) =>
             startImageToDriveExport$({
                 ...retrieveOptions,
                 image,
                 folder,
                 description,
                 region: geometry.bounds(scale),
-                scale
+                scale,
+                bandTypes
             }, {sepalUser})
         )
     )

@@ -459,10 +459,24 @@ pixels. Regression precision can change fits/breakpoints without changing units.
 can Resume; old assets/downloads and their metadata keep their interpretation. Workspace downloads have their
 separate [fresh indicator destination guard](../../recipes/time-series.md#collection-encoding).
 
-Asset exports preserve per-band types. File exports use `castToLargest`: mixed Float32/integer images promote to
-double when the declared integer range exceeds Float32's exact-integer range (±2^24), preserving representative
-large counts and acquisition timestamps; small integers can share Float32 without losing their values. This does
-not change their units or reinterpret stored assets. A Float32 file states no nodata value: masked pixels are NaN.
+Asset exports preserve per-band types. GeoTIFF file exports, to Drive and to the workspace, are prepared by
+`modules/gee/src/jobs/task/export/geoTiff.js`: one type and one NoData marker per file, chosen from the band types
+the producer guarantees (`getBandTypes`), never read of Earth Engine, since reading them would build the image (and
+train a classifier) interactively before the export starts. A Classification guarantees its class and probability
+bands (cast to `uint8`) and its regression (Float32); its class probability is left to Earth Engine, and an export
+including it is unmarked. A Band Math guarantees the bands of calculations cast to a data type other than `auto`.
+Time Series regression chunks declare the Float32 their collection stores. The marker lies
+outside every declared range and is stored exactly in the chosen type: integer bands keep the smallest integer type
+with a free extreme (a `uint8` class band with class 0 becomes `uint16` with 65535), a bounded floating-point band
+takes the integer below its range, in Float32 where Float32 holds it exactly and double otherwise, and Float32 bands
+without a range widen exactly to double with `-1e39`, below every Float32. Bands are cast before missing pixels are
+filled with it over the image's own region, and the GeoTIFF declares it. Other outputs are exported as before,
+through `castToLargest` and unmarked, so their masked pixels stay NaN or 0: outputs whose producer declares no types,
+double bands without a declared range (any double may be a value, and Earth Engine takes the marker as a JSON
+number, so NaN cannot be stated), and integers beyond ±2^53. `castToLargest` promotes mixed
+Float32/integer images to double when the declared integer range exceeds Float32's exact-integer range (±2^24),
+preserving representative large counts and acquisition timestamps; small integers can share Float32 without losing
+their values. Neither changes units or reinterprets stored assets.
 Live Radar asset writes, Resume and refusal, and an Optical Drive file export, are checked by
 [regressionExportResume.mjs](../../../modules/gee/verify/regressionExportResume.mjs); live Optical asset writes are
 not yet established.

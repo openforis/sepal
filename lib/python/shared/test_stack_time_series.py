@@ -2,6 +2,8 @@ import importlib.util
 import os
 import shutil
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -133,6 +135,21 @@ class StackTimeSeriesTest(unittest.TestCase):
                 self.assertEqual(band.GetNoDataValue(), nodata)
                 self.assertEqual(struct.unpack('=4d', band.ReadRaster()), pixels)
                 self.assertEqual(band.GetMaskBand().ReadRaster(), bytes((255, 0, 255, 255)))
+
+    def test_masks_only_the_marker_of_regression_chunks_widened_to_double_given_on_the_command_line(self):
+        nodata = -1e39
+        pixels = (0.0, nodata, 0.125, -1875.5)
+        self.write_chunks(separators=(None, None), data_type=gdal.GDT_Float64, values=[pixels] * 4,
+                          nodata_values=[nodata, nodata])
+
+        subprocess.run([sys.executable, spec.origin, str(self.directory), '--require-floating-point',
+                        f'--expected-nodata={nodata}'], check=True, capture_output=True)
+
+        dataset = gdal.Open(str(self.directory / 'stack.vrt'))
+        band = dataset.GetRasterBand(4)
+        self.assertEqual(band.GetNoDataValue(), nodata)
+        self.assertEqual(struct.unpack('=4d', band.ReadRaster()), pixels)
+        self.assertEqual(band.GetMaskBand().ReadRaster(), bytes((255, 0, 255, 255)))
 
     def test_refuses_legacy_ratio_chunks_with_no_nodata_when_the_marker_is_required(self):
         nodata = -(2 ** 31)

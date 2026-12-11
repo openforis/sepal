@@ -40,6 +40,17 @@ test('starts the export, follows it, downloads it and cleans up', async () => {
     assert.equal(await readFile(join(downloadDir, 'old.tif'), 'utf8'), 'old')
 })
 
+for (const noData of [-32769, null]) {
+    test(`answers the NoData marker ${noData} its start reports the files carry`, async () => {
+        server = await FileServer.start(serving({'a.tif': 'aaa'}))
+        const sepal = fakeSepal({states: [{state: 'COMPLETED'}], contents: {'a.tif': 'aaa'}, noData})
+
+        const result = await exportTo({sepal})
+
+        assert.deepEqual(result, {downloaded: true, downloadedPaths: [join(downloadDir, 'a.tif')], noData})
+    })
+}
+
 test('downloads as a local processing step once the export has completed', async () => {
     server = await FileServer.start(serving({'a.tif': 'aaa'}))
     const sepal = fakeSepal({states: [{state: 'COMPLETED'}], contents: {'a.tif': 'aaa'}})
@@ -106,7 +117,8 @@ const PASS_THROUGH = {run: work => work()}
 const exportTo = ({sepal, signal = new AbortController().signal, sleep = async () => {}, fetchFn, localProcessing = PASS_THROUGH}) =>
     exportToWorkspace({start: sepal.start, downloadDir, sepal, report: () => {}, signal, sleep, fetchFn, localProcessing})
 
-const fakeSepal = ({states, contents = {}, cleanupFails = false}) => {
+// A start answers no NoData marker unless given one, as gee did before it reported them.
+const fakeSepal = ({states, contents = {}, cleanupFails = false, noData}) => {
     const calls = []
     const answers = {
         'task/operation/status': () => states.shift(),
@@ -125,7 +137,7 @@ const fakeSepal = ({states, contents = {}, cleanupFails = false}) => {
         calls,
         start: async () => {
             calls.push({path: 'start'})
-            return {eeTaskId: 'EE-1', destination}
+            return {eeTaskId: 'EE-1', destination, ...noData !== undefined && {noData}}
         },
         gee: async (path, body) => {
             calls.push({path, body})

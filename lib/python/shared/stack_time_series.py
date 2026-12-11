@@ -319,7 +319,7 @@ if __name__ == '__main__':
     parser.add_argument('--band', help='Indicator name; also writes sits-readable per-date VRTs')
     parser.add_argument('--sits-dir', help='Where to write the sits VRTs (default: <directory>/sits)')
     parser.add_argument('--require-floating-point', action='store_true', help='Refuse non-floating or inconsistent regression chunk types')
-    parser.add_argument('--expected-nodata', type=int, help='Require this NoData value in every source band')
+    parser.add_argument('--expected-nodata', type=float, help='Require this NoData value in every source band')
     args = parser.parse_args()
 
     for d in args.directories:

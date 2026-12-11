@@ -36,7 +36,7 @@ mock.module('#sepal/ee/imageFactory', {
 })
 mock.module('#gee/config', {exports: {sepalHost: 'sepal.test', googleProjectId: 'p', serviceAccountCredentials: {}}})
 mock.module('#gee/jobs/service/userStorageSerializer', {exports: {userStorageSerializer$: observable$ => observable$}})
-mock.module('#gee/jobs/task/export/castToLargest', {exports: {castToLargest: image => image}})
+mock.module('#gee/jobs/task/export/geoTiff', {exports: {prepareGeoTiff: ({image, region, fileFormat}) => ({image, region, fileFormat, noData: null})}})
 mock.module('#gee/jobs/ee/batch/drive', {
     exports: {drive: () => ({createFolder$: () => of({id: 'folder-id'})})}
 })

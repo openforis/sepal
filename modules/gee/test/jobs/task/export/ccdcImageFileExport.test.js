@@ -246,8 +246,8 @@ mock.module('#sepal/ee/imageFactory', {exports: {
         }
     }
 }})
-mock.module('#gee/jobs/task/export/castToLargest', {exports: {
-    castToLargest: image => image
+mock.module('#gee/jobs/task/export/geoTiff', {exports: {
+    prepareGeoTiff: ({image, region, fileFormat}) => ({image, region, fileFormat, noData: null})
 }})
 mock.module('#gee/jobs/task/storage/destination', {exports: {
     exportFolderName: text => text,

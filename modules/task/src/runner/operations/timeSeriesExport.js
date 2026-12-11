@@ -17,9 +17,9 @@ const log = getLogger('timeSeriesExport')
 
 const CONCURRENT_CHUNKS = 3
 
-// What each chunk asks gee to mark, and the stack then requires. A gee rolled back to the previous release still marks
-// optical chunks from opticalNoData; the indicators only int16NoData marks then fail at stacking.
-const NO_DATA_REQUEST = {opticalNoData: true, int16NoData: true}
+// What each chunk asks gee to mark. A gee rolled back to an earlier release still marks optical chunks from
+// opticalNoData, and signed 16-bit ones from int16NoData; the chunks it no longer marks then fail at stacking.
+const NO_DATA_REQUEST = {opticalNoData: true, int16NoData: true, regressionNoData: true}
 
 export const timeSeriesExport = async (params, {sepal, report, signal, sleep, localProcessing}) => {
     // Tasks saved before several indicators could be exported name a single indicator, and Run again replays them.
@@ -74,12 +74,14 @@ const exportTiles = async ({params, indicators, tileIds, freshIndicators, stagin
             tileProgress()
             // Each indicator's folder has the layout of a single-indicator export, so tools reading those still work.
             const indicatorDir = staging.path(indicator, `${tileIndex}`)
+            const reported = []
             await forEachInParallel(dateRanges, CONCURRENT_CHUNKS, signal, async ({startDate, endDate}, chunkSignal) => {
-                await exportToWorkspace({
+                const {noData} = await exportToWorkspace({
                     start: () => sepal.startExport('task/export/timeseries/chunk', {...params, image: {...params.image, indicator}, tileId, tileIndex, startDate, endDate, regressionDestinationChecked: freshIndicators.includes(indicator), ...NO_DATA_REQUEST}),
                     downloadDir: join(indicatorDir, `chunk-${startDate}_${endDate}`),
                     sepal, report: () => {}, signal: chunkSignal, sleep, localProcessing
                 })
+                reported.push(noData)
                 chunks++
                 tileProgress()
             })
@@ -88,16 +90,30 @@ const exportTiles = async ({params, indicators, tileIds, freshIndicators, stagin
                 const sits = additionalOutputs?.includes('SITS')
                     ? ['--band', indicator, '--sits-dir', staging.path('sits', `${tileIndex}`)]
                     : []
-                const noData = timeSeriesChunkNoData({dataSets: recipe.model.sources?.dataSets, indicator, ...NO_DATA_REQUEST})
+                const noData = stackNoData({reported, recipe, indicator, tileIndex})
                 await localProcessing.run(() => stack([
                     indicatorDir, ...sits,
                     ...(freshIndicators.includes(indicator) ? ['--require-floating-point'] : []),
-                    ...(noData === undefined ? [] : ['--expected-nodata', String(noData)])
+                    // Joined to its flag: Python before 3.14 takes a value such as -1e+39 for an option.
+                    ...(noData === null ? [] : [`--expected-nodata=${noData}`])
                 ]), signal)
             }
         }
     }
     return planned
+}
+
+// The marker every chunk of a stack reports its files carry; for a chunk gee reports none of, as earlier releases did,
+// the one this runner asks for (timeSeriesChunkNoData). Chunks written in different encodings, as when gee is
+// redeployed or rolled back during the run, are refused before anything is stacked.
+const stackNoData = ({reported, recipe, indicator, tileIndex}) => {
+    const requested = timeSeriesChunkNoData({dataSets: recipe.model.sources?.dataSets, indicator, ...NO_DATA_REQUEST}) ?? null
+    const markers = [...new Set(reported.map(noData => noData === undefined ? requested : noData))]
+    if (markers.length > 1) {
+        const described = markers.map(marker => marker ?? 'none').join(', ')
+        throw new Error(`The ${indicator} chunks of tile ${tileIndex + 1} were exported with different NoData markers (${described}). Start the download again.`)
+    }
+    return markers[0]
 }
 
 // The message a recipe collection holding no scenes fails with.

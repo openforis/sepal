@@ -21,7 +21,7 @@ mock.module('../workspaceExport.js', {
             await (chunk.observations
                 ? writeObservations(path, chunk.observations, 'noData' in chunk ? chunk.noData : exportedNoData(body))
                 : writeChunk(path, chunk.dates, chunk.value, exportedNoData(body)))
-            return {downloaded: true}
+            return {downloaded: true, ...('reported' in chunk && {noData: chunk.reported})}
         }
     }
 })
@@ -148,6 +148,41 @@ for (const [collection, dataSets, indicator] of [
     }
 }
 
+// gee marks a regression chunk from its band types (geoTiff.js): Float32 predictions widened to double, missing pixels
+// below every Float32, and reports that marker.
+const REGRESSION = -1e39
+const CLASSIFIED = {LANDSAT: ['LANDSAT_8']}
+
+test('regression exports keep valid zeros and fractional predictions, and mask the pixels each date misses, in every stack and SITS file', async () => {
+    const dir = join(home, 'downloads', 'series')
+    const observations = [
+        ['2020-01-10', [0, Math.fround(0.1), -1875.5, null, 40000.75, 7]],
+        ['2020-01-20', [null, 0, 0.125, -3.5, null, -0.25]]
+    ]
+    chunkDates = {[JANUARY]: {regression: {observations, noData: REGRESSION, reported: REGRESSION}}}
+
+    await timeSeriesExport(exportOf(CLASSIFIED, 'regression'), context(fakeSepal([JANUARY], ['regression'])))
+
+    assert.deepEqual(await pixelsOf(join(dir, 'regression', '0', 'tile-0000000000-0000000000', 'stack.vrt')), observations)
+    assert.deepEqual(await pixelsOf(join(dir, 'regression', '0', 'stack.vrt')), observations)
+    assert.deepEqual(await sitsOf(join(dir, 'sits', '0'), 'REGRESSION', pixelsOf), observations)
+})
+
+for (const [marker, noData] of [['no NoData marker', null], ['another NoData marker', -32769]]) {
+    test(`regression chunks written with ${marker}, not the one their export reported, stop publication`, async () => {
+        const dir = join(home, 'downloads', 'series')
+        chunkDates = {[JANUARY]: {regression: {observations: [['2020-01-10', [0, 0.5, 2, 3, null, 5]]], noData, reported: REGRESSION}}}
+
+        await assert.rejects(
+            timeSeriesExport(exportOf(CLASSIFIED, 'regression'), context(fakeSepal([JANUARY], ['regression']))),
+            /sepal-stack-time-series/
+        )
+
+        assert.deepEqual(await readdir(dir), ['regression'])
+        assert.deepEqual(await readdir(join(dir, 'regression')), [])
+    })
+}
+
 const params = {
     description: 'series',
     image: {
@@ -162,9 +197,9 @@ const exportOf = (dataSets, indicator) => ({
     image: {...params.image, recipe: {model: {...params.image.recipe.model, sources: {dataSets}}}, indicators: [indicator]}
 })
 
-const fakeSepal = ranges => ({
+const fakeSepal = (ranges, freshIndicators) => ({
     gee: async path => path === 'task/timeseries/tiles'
-        ? {tileIds: ['a']}
+        ? {tileIds: ['a'], ...freshIndicators && {freshIndicators}}
         : {dateRanges: ranges.map(range => ({startDate: range.slice(0, 10), endDate: range.slice(11)}))},
     startExport: async (_path, body) => ({body})
 })

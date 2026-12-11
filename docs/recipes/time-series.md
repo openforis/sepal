@@ -293,8 +293,13 @@ when asked. The previous release's runner asks with `opticalNoData` and gets opt
 one before asks for neither, so a run still downloading while gee is redeployed keeps one encoding throughout. The
 runner sends `opticalNoData` too, so optical exports keep working if gee is rolled back to the previous release;
 the indicators only `int16NoData` marks then fail at stacking.
-Regression is floating point and declares no marker, and TIFFs without one, including earlier downloads, still fall
-back to 0.
+Regression chunks get the marker GeoTIFF file exports choose for the Float32 the collection stores regression as
+(`modules/gee/src/jobs/task/export/geoTiff.js`), without building the chunk first: each date's median lies within
+Float32's range, widens to Float64 exactly, and missing pixels are `-1e39`, below every Float32. The runner asks for it with `regressionNoData`; gee answers each chunk export with
+the marker its files carry, and the stacker requires that one. Chunks of one stack answering different markers, as
+when gee is redeployed during a run, are refused before anything is stacked or published. An earlier gee answers
+none and an earlier runner does not ask, so their regression chunks stay unmarked. TIFFs without a marker,
+including earlier downloads, still fall back to 0.
 
 A run downloads and stacks the whole export in a private `.time-series-staging-*` folder of the destination, laid
 out like the export, and publishes nothing until every tile is stacked. The stacker therefore reads only that run's
@@ -372,9 +377,9 @@ regression chunk exports from runners that have not acknowledged destination res
 must be restarted with the updated runner and a fresh destination. Submitted numeric metadata is not compatibility
 evidence. Stacking these regression downloads checks every TIFF band/chip/chunk for one floating type
 (`--require-floating-point`); mixed types or integer chunks fail before VRTs are written. Existing files are never
-removed by these guards. When regression TIFFs have no NoData marker, their VRTs fall back to 0. That masks legitimate
-zeros and leaves the NaN Earth Engine writes for missing pixels unmasked. See
-[time-series download NoData](../design/workplan.md#time-series-download-nodata).
+removed by these guards. New regression downloads mark missing pixels with `-1e39` ([output](#output)).
+Regression TIFFs without a marker, from earlier downloads or from a run whose runner or gee predates the marker,
+still fall back to 0: that masks legitimate zeros and leaves the NaN Earth Engine writes for missing pixels unmasked.
 
 Known limitations and follow-ups are tracked in the [workplan](../design/workplan.md#time-series).
 

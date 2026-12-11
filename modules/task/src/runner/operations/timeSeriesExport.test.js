@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises'
 import {mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {afterEach, beforeEach, mock, test} from 'node:test'
+import {afterEach, beforeEach, describe, mock, test} from 'node:test'
 import {isDeepStrictEqual} from 'node:util'
 
 import {defer} from 'rxjs'
@@ -71,10 +71,10 @@ beforeEach(async () => {
     beforeRemove = () => {}
     beforeRead = () => {}
     exportImpl = async ({start, downloadDir, localProcessing: received}) => {
-        await start()
+        const started = await start()
         events.push({download: downloadDir, localProcessing: received})
         await writeChunk(downloadDir, 'pixels')
-        return {downloaded: true}
+        return {downloaded: true, ...'noData' in started && {noData: started.noData}}
     }
 })
 
@@ -90,7 +90,7 @@ const params = {
 const RANGE = {startDate: '2020-01-01', endDate: '2020-02-01'}
 const RANGE_2 = {startDate: '2020-02-01', endDate: '2020-03-01'}
 // Every indicator but regression and the ALOS-2 ratio is stored as signed 16-bit integers.
-const SIGNED_16_BIT = ['--expected-nodata', '-32769']
+const SIGNED_16_BIT = ['--expected-nodata=-32769']
 
 test('exports each tile\'s ranges with imagery into its own directory under the indicator, then stacks the tile', async () => {
     const dir = `${home}/downloads/series`
@@ -177,7 +177,7 @@ test('requires the wide NoData marker when stacking the ALOS-2 ratio and the sig
     assert.deepEqual(stacked(), [
         ['sepal-stack-time-series', [join(dir, 'orbit', '0'), '--band', 'orbit', '--sits-dir', join(dir, 'sits', '0'), ...SIGNED_16_BIT]],
         ['sepal-stack-time-series', [
-            join(dir, ratio, '0'), '--band', ratio, '--sits-dir', join(dir, 'sits', '0'), '--expected-nodata', '-2147483648'
+            join(dir, ratio, '0'), '--band', ratio, '--sits-dir', join(dir, 'sits', '0'), '--expected-nodata=-2147483648'
         ]]
     ])
 })
@@ -194,25 +194,51 @@ for (const [collection, dataSets, indicator] of [
 
         await timeSeriesExport({...params, image}, context(sepal))
 
-        assert.deepEqual(sepal.exported.map(({body: {opticalNoData, int16NoData}}) => ({opticalNoData, int16NoData})), [
-            {opticalNoData: true, int16NoData: true},
-            {opticalNoData: true, int16NoData: true}
+        assert.deepEqual(sepal.exported.map(({body: {opticalNoData, int16NoData, regressionNoData}}) => ({opticalNoData, int16NoData, regressionNoData})), [
+            {opticalNoData: true, int16NoData: true, regressionNoData: true},
+            {opticalNoData: true, int16NoData: true, regressionNoData: true}
         ])
         assert.deepEqual(stacked(), [['sepal-stack-time-series', [join(dir, indicator, '0'), ...SIGNED_16_BIT]]])
     })
 }
 
-test('stacks floating-point optical regression chunks without requiring a NoData marker', async () => {
+describe('regression chunks', () => {
     const regressionImage = {
         ...params.image,
         recipe: {model: {...params.image.recipe.model, sources: {dataSets: {SENTINEL_2: ['SENTINEL_2']}, classification: 'c'}}},
         indicators: ['regression']
     }
-    const sepal = fakeSepal({tileIds: ['a'], ranges: {a: [RANGE]}, freshIndicators: ['regression']})
 
-    await timeSeriesExport({...params, image: regressionImage}, context(sepal))
+    test('are stacked requiring the NoData marker gee reports they carry', async () => {
+        const sepal = fakeSepal({tileIds: ['a'], ranges: {a: [RANGE, RANGE_2]}, freshIndicators: ['regression'], reported: () => -1e39})
 
-    assert.deepEqual(stacked().map(([, args]) => args), [[join(home, 'downloads', 'series', 'regression', '0'), '--require-floating-point']])
+        await timeSeriesExport({...params, image: regressionImage}, context(sepal))
+
+        assert.deepEqual(stacked().map(([, args]) => args), [[join(home, 'downloads', 'series', 'regression', '0'), '--require-floating-point', '--expected-nodata=-1e+39']])
+    })
+
+    test('are stacked without a required NoData marker where gee reports none, as earlier releases', async () => {
+        const sepal = fakeSepal({tileIds: ['a'], ranges: {a: [RANGE]}, freshIndicators: ['regression']})
+
+        await timeSeriesExport({...params, image: regressionImage}, context(sepal))
+
+        assert.deepEqual(stacked().map(([, args]) => args), [[join(home, 'downloads', 'series', 'regression', '0'), '--require-floating-point']])
+    })
+
+    test('reported with different NoData markers, as when gee is rolled back during the run, are refused before stacking or publishing', async () => {
+        const reported = body => body.startDate === RANGE.startDate ? -1e39 : undefined
+        const sepal = fakeSepal({tileIds: ['a'], ranges: {a: [RANGE, RANGE_2]}, freshIndicators: ['regression'], reported})
+
+        await assert.rejects(
+            timeSeriesExport({...params, image: regressionImage}, context(sepal)),
+            /different NoData markers \((-1e\+39, none|none, -1e\+39)\)/
+        )
+
+        const dir = join(home, 'downloads', 'series')
+        assert.deepEqual(stacked(), [])
+        assert.deepEqual(await readdir(dir), ['regression'])
+        assert.deepEqual(await readdir(join(dir, 'regression')), [])
+    })
 })
 
 test('reports progress per tile and chunk with the existing messages', async () => {
@@ -622,7 +648,9 @@ test('moves the replaced folders back when a folder cannot be published', async 
     assert.deepEqual(await stackOf(`${dir}/ndvi/0`), {'chunk-2020-01-01_2020-02-01': 'first'})
 })
 
-const fakeSepal = ({tileIds, ranges, freshIndicators}) => {
+// A chunk's start reports the NoData marker reported(body) answers, none where that is undefined, as gee did before it
+// reported them.
+const fakeSepal = ({tileIds, ranges, freshIndicators, reported = () => undefined}) => {
     const exported = []
     return {
         exported,
@@ -637,7 +665,8 @@ const fakeSepal = ({tileIds, ranges, freshIndicators}) => {
         },
         startExport: async (path, body) => {
             exported.push({path, body})
-            return {eeTaskId: 'T', destination: {}}
+            const noData = reported(body)
+            return {eeTaskId: 'T', destination: {}, ...noData !== undefined && {noData}}
         }
     }
 }

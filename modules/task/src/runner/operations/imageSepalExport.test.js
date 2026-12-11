@@ -34,6 +34,10 @@ mock.module('#sepal/gdal', {
         setBandNames$: (path, names) => {
             gdalCalls.push({setBandNames: [path, names]})
             return of(null)
+        },
+
+        getNoData$: () => {
+            throw new Error('NoData read for an export that reported no marker')
         }
     }
 })

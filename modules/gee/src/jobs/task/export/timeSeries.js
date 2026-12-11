@@ -48,7 +48,7 @@ export const timeSeriesChunks$ = ({image, tileId, dateRanges}) => {
     )
 }
 
-export const startTimeSeriesChunkExport$ = ({description, image: {recipe, indicator, tileSize, filenamePrefix, scale, crs, crsTransform, shardSize, fileDimensions}, tileId, tileIndex, startDate, endDate, regressionDestinationChecked, opticalNoData, int16NoData}, {sepalUser}) =>
+export const startTimeSeriesChunkExport$ = ({description, image: {recipe, indicator, tileSize, filenamePrefix, scale, crs, crsTransform, shardSize, fileDimensions}, tileId, tileIndex, startDate, endDate, regressionDestinationChecked, opticalNoData, int16NoData, regressionNoData}, {sepalUser}) =>
     ready$(recipe, [indicator]).pipe(
         map(() => {
             if (regressionDownload({recipe, indicator}) && regressionDestinationChecked !== true) {
@@ -61,10 +61,9 @@ export const startTimeSeriesChunkExport$ = ({description, image: {recipe, indica
             const chunkDescription = `${filenamePrefix || description}_${tileIndex}_${startDate}_${endDate}`
             // Concurrent runs of one recipe must not share, or clean up, each other's folder.
             const folder = `${chunkDescription}_${moment().format('YYYY-MM-DD_HH:mm:ss.SSS')}`
-            const noData = timeSeriesChunkNoData({dataSets: recipe.model.sources?.dataSets, indicator, opticalNoData, int16NoData})
             return startImageToWorkspaceExport$({
-                image: noData === undefined ? timeSeries : timeSeries.unmask({value: noData, sameFootprint: false}),
-                ...noData !== undefined && {region: timeSeries.geometry(), fileFormat: 'GeoTIFF', formatOptions: {noData}},
+                image: timeSeries,
+                ...chunkNoData({dataSets: recipe.model.sources?.dataSets, indicator, opticalNoData, int16NoData, regressionNoData}),
                 folder, description: chunkDescription, scale, crs, crsTransform, shardSize, fileDimensions
             }, {sepalUser})
         })
@@ -78,6 +77,20 @@ const ready$ = (recipe, indicators) => {
         switchMap(() => requireProvidedOutputs$({recipe: built, requested: indicators}))
     )
 }
+
+// Each encoding only where the runner asks for it, so a run keeps one while gee is redeployed. The marker stated is the
+// one the stored indicator proves (timeSeriesChunkNoData); regression's is chosen (geoTiff.js) from the Float32 the
+// collection stores it as (#sepal/ee/timeSeries/collection), within whose range the median of each date lies. A chunk
+// the runner asks no marker of keeps its missing pixels unmarked.
+const chunkNoData = ({dataSets, indicator, opticalNoData, int16NoData, regressionNoData}) => {
+    const noData = timeSeriesChunkNoData({dataSets, indicator, opticalNoData, int16NoData})
+    if (noData !== undefined) {
+        return {noData}
+    }
+    return regressionNoData && indicator === 'regression' ? {bandTypes: [STORED_REGRESSION]} : {noData: null}
+}
+
+const STORED_REGRESSION = {precision: 'float'}
 
 const regressionDownload = image =>
     Boolean(image.recipe.model.sources.classification) && indicatorsOf(image).includes('regression')

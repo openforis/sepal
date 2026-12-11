@@ -8,6 +8,7 @@ import {lastValueFrom, of, throwError} from 'rxjs'
 // to are the real ones.
 
 const state = {}
+const MARKER = 65535
 
 // The Classification's input is observed holding what it selects (`state.inputBands`), to judge its training.
 mock.module('#sepal/ee/bandEvidence', {
@@ -28,6 +29,7 @@ mock.module('#sepal/ee/imageFactory', {
     exports: {
         default: recipe => ({
             getBands$: () => of(['ndvi', 'swir1']),
+            getBandTypes: () => state.bandTypes,
             getImage$: () => {
                 state.built.push(recipe.id)
                 return of({cast: () => 'cast-image', bandNames: () => ({size: () => 1})})
@@ -54,9 +56,12 @@ mock.module('#gee/jobs/service/userStorageSerializer', {
         }
     }
 })
-mock.module('#gee/jobs/task/export/castToLargest', {
+// The image is prepared for its file as geoTiff.js prepares it: marked where its producer declares its band types.
+mock.module('#gee/jobs/task/export/geoTiff', {
     exports: {
-        castToLargest: image => image
+        prepareGeoTiff: ({image, region, bandTypes}) => bandTypes
+            ? {image, region, fileFormat: 'GeoTIFF', formatOptions: {noData: MARKER}, noData: MARKER}
+            : {image, region, noData: null}
     }
 })
 mock.module('#gee/jobs/ee/batch/drive', {
@@ -103,6 +108,7 @@ beforeEach(() => {
     state.folders = []
     state.serialized = []
     state.started = []
+    state.bandTypes = undefined
 })
 
 // Held to what the recipe's image output requires (imageOutput.js): one that cannot run, or that runs one that cannot,
@@ -243,6 +249,20 @@ test('creates the Drive folder as the user, one creation at a time per user, the
         state.started[0],
         {folder: 'exports-1', fileNamePrefix: 'My mosaic', description: 'My mosaic'}
     )
+})
+
+test('an image whose producer declares its band types is tagged with a NoData marker', async () => {
+    state.bandTypes = [{precision: 'int', min: 0, max: 255}]
+
+    await lastValueFrom(inEEContext(context({type: 'user'}), startImageDriveExport$(params, {sepalUser: ALICE})))
+
+    assert.partialDeepStrictEqual(state.started[0], {fileFormat: 'GeoTIFF', formatOptions: {noData: MARKER}})
+})
+
+test('an image whose producer declares no band types is exported unmarked', async () => {
+    await lastValueFrom(inEEContext(context({type: 'user'}), startImageDriveExport$(params, {sepalUser: ALICE})))
+
+    assert.equal(state.started[0].formatOptions, undefined)
 })
 
 test('a folder named after a recipe title is made safe, the same for the Drive folder and the export', async () => {

@@ -796,18 +796,16 @@ already freeze their dependency graph or resume durable steps.
   do not promise added spatial detail from an export-scale change alone. Define validation and compatibility
   before choosing an implementation.
 
-### Time-series download NoData
+### GeoTIFF NoData for undeclared outputs
 
-The workspace stacker uses the NoData marker declared in the GeoTIFF and falls back to 0 for older exports
-without one. Every indicator but regression declares its own marker ([time series](../recipes/time-series.md)).
-Regression chunks are floating point and declare none, so they can still lose a legitimate zero. Earth Engine writes
-masked floating-point pixels as NaN with no NoData value, as seen in a live Float32 Drive export, so masked
-regression pixels can read as valid NaN values.
-
-Earth Engine takes the marker as a JSON number, so a floating stack needs a finite value outside its valid range
-rather than NaN, or an explicit mask. Downloads already written, and readers that treat 0 as missing, keep their
-interpretation unless they are migrated explicitly. Cover zero, NaN and masked pixels through `stack.vrt`, the
-per-date stacks and SITS.
+GeoTIFF file exports declare a NoData marker only where the producer guarantees its band types
+([output products](recipes/output-products.md)): a Classification without its class probability, Band Math bands cast
+to a data type, and Time Series regression chunks. Other recipe outputs (mosaics, whose median compositing leaves
+their types to Earth Engine, CCDC, change detection, Stack, Masking and the rest) are still exported unmarked: their
+masked pixels read as NaN or 0, and their valid zeros may be masked. Reading the types at submission builds the image
+interactively, so each producer has to state the types it casts to. Double bands without a declared range need more:
+Earth Engine takes the marker as a JSON number, so NaN cannot be stated, and a finite marker needs evidence that no
+value reaches it, or the mask exported as its own band.
 
 ### Task design questions
 

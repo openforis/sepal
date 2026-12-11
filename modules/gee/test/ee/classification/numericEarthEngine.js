@@ -63,7 +63,11 @@ export const image = source => {
         return failed(source)
     }
     if (Array.isArray(source)) {
-        return source.find(element => element?.[FAILED]) || new Image(concatenated(source))
+        if (source.find(element => element?.[FAILED])) {
+            return source.find(element => element?.[FAILED])
+        }
+        const {bands, types} = concatenated(source)
+        return new Image(bands, {types})
     }
     if (typeof source === 'number') {
         return new Image({constant: PIXELS.map(() => source)})
@@ -71,6 +75,7 @@ export const image = source => {
     return new Image(source)
 }
 image.pixelLonLat = () => new Image({longitude: [5, 6, 7, 8], latitude: [10, 20, 30, 50]})
+image.constant = value => image(valueOf(value))
 
 // An expression of the bands given, evaluated at each pixel; a masked operand masks the pixel.
 image.expr = (expression, bandMap) => {
@@ -125,6 +130,10 @@ const numeric = (operation, value) => {
 class Num {
     constructor(value) {
         this.value = value
+    }
+
+    double() {
+        return this
     }
 
     abs() {
@@ -414,8 +423,10 @@ class Image {
 
     // As Earth Engine documents it: overwritten in place, or renamed with a numerical suffix.
     addBands(image, _names, overwrite) {
-        const bands = overwrite ? {...this.bands, ...image.bands} : concatenated([this, image])
-        return new Image(bands, {footprint: this.footprint, properties: this.properties, types: {...this.types, ...image.types}})
+        const {bands, types} = overwrite
+            ? {bands: {...this.bands, ...image.bands}, types: {...this.types, ...image.types}}
+            : concatenated([this, image])
+        return new Image(bands, {footprint: this.footprint, properties: this.properties, types})
     }
 
     combinePairwise(expression, suffix) {
@@ -464,6 +475,17 @@ class Image {
         return this.#map((value, p) => values[p] ? value : null)
     }
 
+    // Filled beyond its footprint, the image is unbounded, as Earth Engine leaves it. The fill is a number, read as Earth
+    // Engine reads it, or a constant image. It is stored in each band's own type: whether Earth Engine widens a band to
+    // hold it is not established.
+    unmask({value, sameFootprint = true}) {
+        const fill = value instanceof Image ? Object.values(value.bands)[0] : PIXELS.map(() => numberLiteral(value))
+        const bands = Object.fromEntries(Object.entries(this.bands).map(([name, values]) =>
+            [name, values.map((x, p) => x === null ? storedIn(this.types[name], fill[p]) : x)]
+        ))
+        return new Image(bands, {footprint: sameFootprint ? this.footprint : 'unbounded', properties: this.properties, types: this.types})
+    }
+
     uint8() {
         return this.cast(Object.fromEntries(Object.keys(this.bands).map(name => [name, {precision: 'int', min: 0, max: 255}])))
     }
@@ -482,9 +504,7 @@ class Image {
 
     cast(types) {
         const bands = Object.fromEntries(Object.entries(this.bands).map(([name, values]) => {
-            const type = types[name]
-            const cast = x => x === null ? null : Array.isArray(x) ? x.map(cast) : type.precision === 'float' ? Math.fround(x)
-                : type.precision === 'int' ? Math.max(type.min, Math.min(type.max, Math.trunc(x))) : x
+            const cast = x => x === null ? null : Array.isArray(x) ? x.map(cast) : storedIn(types[name], x)
             return [name, values.map(cast)]
         }))
         return new Image(bands, {footprint: this.footprint, properties: this.properties, types})
@@ -574,6 +594,17 @@ class Image {
     }
 }
 
+// A whole number given as a number is read as a 64-bit integer, saturated at its limits, as a live probe showed
+// Earth Engine reading -1e39 given to unmask.
+const numberLiteral = x =>
+    Number.isInteger(x) ? Math.max(-(2 ** 63), Math.min(2 ** 63, x)) : x
+
+// A value as a band of the type holds it: Float32 rounded, an integer truncated and clamped to the type's range.
+const storedIn = (type, x) =>
+    type.precision === 'float' ? Math.fround(x)
+        : type.precision === 'int' ? Math.max(type.min, Math.min(type.max, Math.trunc(x)))
+            : x
+
 const COMBINATIONS = {
     'b1 - b2': (b1, b2) => b1 - b2,
     'b1 / b2': (b1, b2) => b2 === 0 ? 0 : b1 / b2,
@@ -612,9 +643,13 @@ class ImageCollection {
     }
 }
 
+// Each band keeps its type, under its name or, where that is taken, a suffixed one.
 const concatenated = images => images
-    .flatMap(({bands}) => Object.entries(bands))
-    .reduce((acc, [name, values]) => ({...acc, [uniqueName(name, Object.keys(acc))]: values}), {})
+    .flatMap(({bands, types}) => Object.entries(bands).map(([name, values]) => ({name, values, type: types[name]})))
+    .reduce(({bands, types}, {name, values, type}) => {
+        const unique = uniqueName(name, Object.keys(bands))
+        return {bands: {...bands, [unique]: values}, types: {...types, [unique]: type}}
+    }, {bands: {}, types: {}})
 
 const uniqueName = (band, taken, n = 0) => {
     const name = n ? `${band}_${n}` : band
@@ -722,12 +757,12 @@ mock.module('#sepal/ee/ee', {
                 repeat: (value, count) => new List(Array(valueOf(count)).fill(value)),
                 sequence: (start, end) => new List(Array.from({length: valueOf(end) - start + 1}, (_value, i) => start + i))
             }),
-            Number: value => {
+            Number: Object.assign(value => {
                 if (typeof value === 'boolean') {
                     throw new Error(`Invalid argument specified for ee.Number(): ${value}`)
                 }
                 return value instanceof Num ? value : new Num(value)
-            },
+            }, {parse: text => new Num(Number(String(text)))}),
             String: value => new Str(String(value)),
             getInfo$: value => of(value),
             PixelType: ({precision, minValue, maxValue}) => ({precision: String(precision), ...(minValue !== null && {min: valueOf(minValue)}), ...(maxValue !== null && {max: valueOf(maxValue)})}),

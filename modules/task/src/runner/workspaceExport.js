@@ -5,8 +5,9 @@ import {followEEExport} from './eeExport.js'
 
 const log = getLogger('workspace')
 
+// noData is the marker the start reports the files carry, null for none; absent where gee reports nothing.
 export const exportToWorkspace = async ({start, downloadDir, sepal, report, signal, sleep, fetchFn, localProcessing}) => {
-    const {eeTaskId, destination} = await start()
+    const {eeTaskId, destination, noData} = await start()
     try {
         await followEEExport({eeTaskId, sepal, report, signal, sleep})
         if (signal.aborted) {
@@ -16,7 +17,7 @@ export const exportToWorkspace = async ({start, downloadDir, sepal, report, sign
             () => downloadFiles({destination, dir: downloadDir, sepal, report, signal, sleep, fetchFn}),
             signal
         )
-        return signal.aborted ? {downloaded: false} : {downloaded: true, downloadedPaths}
+        return signal.aborted ? {downloaded: false} : {downloaded: true, downloadedPaths, ...noData !== undefined && {noData}}
     } finally {
         await cleanup(destination, sepal)
     }

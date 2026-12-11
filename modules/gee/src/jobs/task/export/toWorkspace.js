@@ -5,30 +5,31 @@ import ee from '#sepal/ee/ee'
 import {currentEEContext} from '#sepal/ee/eeContext'
 
 import {exportFolderName, prepareDestination$} from '../storage/destination.js'
-import {castToLargest} from './castToLargest.js'
+import {prepareGeoTiff} from './geoTiff.js'
 
-// Into the user's Drive, or their bucket when they have no Google account; the container downloads from there.
+// Into the user's Drive, or their bucket when they have no Google account; the container downloads from there. The
+// start answers the NoData marker the files carry (geoTiff.js), for the container to require of them.
 export const startImageToWorkspaceExport$ = ({
     image, folder: requestedFolder, description, region, dimensions, scale, crs, crsTransform, maxPixels = 1e13, shardSize,
-    fileDimensions, skipEmptyTiles, fileFormat, formatOptions
+    fileDimensions, skipEmptyTiles, fileFormat, noData, bandTypes
 }, {sepalUser}) => defer(() => {
     const auth = currentEEContext().auth
     // The destination and the Earth Engine export must name the same folder.
     const folder = exportFolderName(requestedFolder)
-    const castImage = castToLargest(image)
+    const file = prepareGeoTiff({image, region, noData, bandTypes, fileFormat})
     // The region is resolved first: a failure there must not leave an empty folder behind.
-    return formatRegion$(region || castImage.geometry()).pipe(
+    return formatRegion$(file.region).pipe(
         switchMap(region => prepareDestination$({folder}, {sepalUser, auth}).pipe(
             switchMap(({destination, exportTarget}) => {
                 const common = {
-                    image: castImage, description, dimensions, region, scale, crs, crsTransform: crsTransform || undefined,
-                    maxPixels, shardSize, fileDimensions, skipEmptyTiles, fileFormat, formatOptions
+                    image: file.image, description, dimensions, region, scale, crs, crsTransform: crsTransform || undefined,
+                    maxPixels, shardSize, fileDimensions, skipEmptyTiles, fileFormat: file.fileFormat, formatOptions: file.formatOptions
                 }
                 const serverConfig = exportTarget.type === 'drive'
                     ? ee.batch.Export.convertToServerParams({...common, folder, fileNamePrefix: description}, ee.data.ExportDestination.DRIVE, ee.data.ExportType.IMAGE)
                     : ee.batch.Export.convertToServerParams({...common, bucket: exportTarget.bucket, fileNamePrefix: `${exportTarget.fileNamePrefix}${description}`}, ee.data.ExportDestination.GCS, ee.data.ExportType.IMAGE)
                 return ee.startImageExport$(ee.batch.ExportTask.create(serverConfig), `export to SEPAL (${description})`).pipe(
-                    map(eeTaskId => ({eeTaskId, destination}))
+                    map(eeTaskId => ({eeTaskId, destination, noData: file.noData}))
                 )
             })
         ))
