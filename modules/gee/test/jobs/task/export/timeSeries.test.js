@@ -571,4 +571,39 @@ describe('startTimeSeriesChunkExport$', () => {
 
         assert.equal(state.export.args.description, 'prefix_3_2020-01-01_2020-04-01')
     })
+
+    it('exports missing optical pixels with the NoData marker the runner asks for and the original export region', async () => {
+        const region = {originalGeometry: true}
+        state.chunkImage = {
+            unmask: ({value, sameFootprint}) => ({filled: value, sameFootprint}),
+            geometry: () => region
+        }
+
+        await lastValueFrom(startTimeSeriesChunkExport$({...request, opticalNoData: true}, {sepalUser}))
+
+        assert.partialDeepStrictEqual(state.export.args, {
+            image: {filled: -32769, sameFootprint: false},
+            formatOptions: {noData: -32769},
+            fileFormat: 'GeoTIFF',
+            region
+        })
+    })
+
+    it('exports optical chunks without a NoData marker for a runner of an earlier release, which does not ask for one', async () => {
+        await lastValueFrom(startTimeSeriesChunkExport$(request, {sepalUser}))
+
+        assert.equal(state.export.args.image, 'time-series image')
+        assert.equal(state.export.args.formatOptions, undefined)
+    })
+
+    it('exports floating-point optical regression chunks without a NoData marker', async () => {
+        state.catalogue[CLASSIFICATION] = trainable()
+
+        await lastValueFrom(startTimeSeriesChunkExport$({
+            ...request, image: {...classifiedImage, indicator: 'regression'}, regressionDestinationChecked: true, opticalNoData: true
+        }, {sepalUser}))
+
+        assert.equal(state.export.args.image, 'time-series image')
+        assert.equal(state.export.args.formatOptions, undefined)
+    })
 })

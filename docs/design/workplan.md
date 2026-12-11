@@ -799,12 +799,14 @@ already freeze their dependency graph or resume durable steps.
 ### Time-series download NoData
 
 The workspace stacker uses the NoData marker declared in the GeoTIFF and falls back to 0 for older exports
-without one. ALOS-2 ratio exports declare their own marker. Other indicators can still lose a legitimate zero
-when their TIFFs declare no marker. Earth Engine writes masked Float32 pixels as NaN with no NoData value,
-as seen in a live Float32 Drive export, so those masked pixels can read as valid NaN values.
+without one. Optical indicators and the ALOS-2 ratio declare their own marker
+([time series](../recipes/time-series.md)). Optical regression, Planet and the other radar indicators declare none,
+so they can still lose a legitimate zero. Earth Engine writes their masked floating-point pixels as NaN with no
+NoData value, as seen in a live Float32 Drive export, so those masked pixels can read as valid NaN values.
 
-Decide the NoData policy per data type before changing it: a floating stack could declare NaN, while an integer
-stack needs a value outside its valid range or an explicit mask. Downloads already written, and readers that treat
+Decide the NoData policy per data type before changing it. Earth Engine takes the marker as a JSON number, so a
+floating stack needs a finite value outside its valid range rather than NaN, and an integer stack needs a value
+outside its valid range or an explicit mask. Downloads already written, and readers that treat
 0 as missing, keep their interpretation unless they are migrated explicitly. Cover zero, NaN and masked pixels for
 floating and integer chunks through `stack.vrt`, the per-date stacks and SITS.
 

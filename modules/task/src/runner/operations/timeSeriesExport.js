@@ -5,7 +5,7 @@ import {lastValueFrom, tap} from 'rxjs'
 
 import {ClientException} from '#sepal/exception'
 import {getLogger} from '#sepal/log'
-import {radarMeasureNoData} from '#sepal/recipe/radar/collectionMeasures'
+import {timeSeriesChunkNoData} from '#sepal/recipe/timeSeriesChunkNoData'
 import {terminal$} from '#sepal/terminal'
 
 import {chunkDateRanges} from '../dateRanges.js'
@@ -72,7 +72,7 @@ const exportTiles = async ({params, indicators, tileIds, freshIndicators, stagin
             const indicatorDir = staging.path(indicator, `${tileIndex}`)
             await forEachInParallel(dateRanges, CONCURRENT_CHUNKS, signal, async ({startDate, endDate}, chunkSignal) => {
                 await exportToWorkspace({
-                    start: () => sepal.startExport('task/export/timeseries/chunk', {...params, image: {...params.image, indicator}, tileId, tileIndex, startDate, endDate, regressionDestinationChecked: freshIndicators.includes(indicator)}),
+                    start: () => sepal.startExport('task/export/timeseries/chunk', {...params, image: {...params.image, indicator}, tileId, tileIndex, startDate, endDate, regressionDestinationChecked: freshIndicators.includes(indicator), opticalNoData: true}),
                     downloadDir: join(indicatorDir, `chunk-${startDate}_${endDate}`),
                     sepal, report: () => {}, signal: chunkSignal, sleep, localProcessing
                 })
@@ -84,7 +84,7 @@ const exportTiles = async ({params, indicators, tileIds, freshIndicators, stagin
                 const sits = additionalOutputs?.includes('SITS')
                     ? ['--band', indicator, '--sits-dir', staging.path('sits', `${tileIndex}`)]
                     : []
-                const noData = radarMeasureNoData(recipe.model.sources?.dataSets, indicator)
+                const noData = timeSeriesChunkNoData({dataSets: recipe.model.sources?.dataSets, indicator, opticalNoData: true})
                 await localProcessing.run(() => stack([
                     indicatorDir, ...sits,
                     ...(freshIndicators.includes(indicator) ? ['--require-floating-point'] : []),

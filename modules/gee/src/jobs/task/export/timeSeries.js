@@ -11,7 +11,7 @@ import tile from '#sepal/ee/tile'
 import {getCollection$} from '#sepal/ee/timeSeries/collection'
 import {ClientException} from '#sepal/exception'
 import {collectionType, OPTICAL, planetSource, RADAR, radarCollectionSensor} from '#sepal/recipe/collectionType'
-import {radarMeasureNoData} from '#sepal/recipe/radar/collectionMeasures'
+import {timeSeriesChunkNoData} from '#sepal/recipe/timeSeriesChunkNoData'
 import timeSeriesType from '#sepal/recipe/type/timeSeries'
 
 import {resolveImageOutput$} from './imageOutput.js'
@@ -48,7 +48,7 @@ export const timeSeriesChunks$ = ({image, tileId, dateRanges}) => {
     )
 }
 
-export const startTimeSeriesChunkExport$ = ({description, image: {recipe, indicator, tileSize, filenamePrefix, scale, crs, crsTransform, shardSize, fileDimensions}, tileId, tileIndex, startDate, endDate, regressionDestinationChecked}, {sepalUser}) =>
+export const startTimeSeriesChunkExport$ = ({description, image: {recipe, indicator, tileSize, filenamePrefix, scale, crs, crsTransform, shardSize, fileDimensions}, tileId, tileIndex, startDate, endDate, regressionDestinationChecked, opticalNoData}, {sepalUser}) =>
     ready$(recipe, [indicator]).pipe(
         map(() => {
             if (regressionDownload({recipe, indicator}) && regressionDestinationChecked !== true) {
@@ -61,7 +61,7 @@ export const startTimeSeriesChunkExport$ = ({description, image: {recipe, indica
             const chunkDescription = `${filenamePrefix || description}_${tileIndex}_${startDate}_${endDate}`
             // Concurrent runs of one recipe must not share, or clean up, each other's folder.
             const folder = `${chunkDescription}_${moment().format('YYYY-MM-DD_HH:mm:ss.SSS')}`
-            const noData = radarMeasureNoData(recipe.model.sources?.dataSets, indicator)
+            const noData = timeSeriesChunkNoData({dataSets: recipe.model.sources?.dataSets, indicator, opticalNoData})
             return startImageToWorkspaceExport$({
                 image: noData === undefined ? timeSeries : timeSeries.unmask({value: noData, sameFootprint: false}),
                 ...noData !== undefined && {region: timeSeries.geometry(), fileFormat: 'GeoTIFF', formatOptions: {noData}},

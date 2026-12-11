@@ -180,6 +180,30 @@ test('requires the GeoTIFF NoData marker when stacking the ALOS-2 ratio', async 
     ])
 })
 
+test('asks each chunk for the optical NoData marker and requires it when stacking an optical indicator', async () => {
+    const opticalImage = {...params.image, recipe: {model: {...params.image.recipe.model, sources: {dataSets: {SENTINEL_2: ['SENTINEL_2']}}}}}
+    const sepal = fakeSepal({tileIds: ['a'], ranges: {a: [RANGE, RANGE_2]}})
+    const dir = join(home, 'downloads', 'series')
+
+    await timeSeriesExport({...params, image: opticalImage}, context(sepal))
+
+    assert.deepEqual(sepal.exported.map(({body}) => body.opticalNoData), [true, true])
+    assert.deepEqual(stacked(), [['sepal-stack-time-series', [join(dir, 'ndvi', '0'), '--expected-nodata', '-32769']]])
+})
+
+test('stacks floating-point optical regression chunks without requiring a NoData marker', async () => {
+    const regressionImage = {
+        ...params.image,
+        recipe: {model: {...params.image.recipe.model, sources: {dataSets: {SENTINEL_2: ['SENTINEL_2']}, classification: 'c'}}},
+        indicators: ['regression']
+    }
+    const sepal = fakeSepal({tileIds: ['a'], ranges: {a: [RANGE]}, freshIndicators: ['regression']})
+
+    await timeSeriesExport({...params, image: regressionImage}, context(sepal))
+
+    assert.deepEqual(stacked().map(([, args]) => args), [[join(home, 'downloads', 'series', 'regression', '0'), '--require-floating-point']])
+})
+
 test('reports progress per tile and chunk with the existing messages', async () => {
     const sepal = fakeSepal({tileIds: ['a', 'b'], ranges: {a: [RANGE], b: [RANGE, RANGE_2]}})
     const reports = []

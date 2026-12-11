@@ -16,14 +16,18 @@ mock.module('../workspaceExport.js', {
     exports: {
         exportToWorkspace: async ({start, downloadDir}) => {
             const {body} = await start()
-            const {dates, value} = chunkDates[`${body.startDate}_${body.endDate}`][body.image.indicator]
-            await writeChunk(join(downloadDir, `series_${body.tileIndex}_${body.startDate}_${body.endDate}.tif`), dates, value)
+            const chunk = chunkDates[`${body.startDate}_${body.endDate}`][body.image.indicator]
+            const path = join(downloadDir, `series_${body.tileIndex}_${body.startDate}_${body.endDate}.tif`)
+            await (chunk.observations
+                ? writeObservations(path, chunk.observations, 'noData' in chunk ? chunk.noData : exportedNoData(body))
+                : writeChunk(path, chunk.dates, chunk.value))
             return {downloaded: true}
         }
     }
 })
 
 const {timeSeriesExport} = await import('./timeSeriesExport.js')
+const {timeSeriesChunkNoData} = await import('#sepal/recipe/timeSeriesChunkNoData')
 
 // In dev-env the stacker is run from the repository; the task image installs it on the PATH.
 const repositoryStacker = fileURLToPath(new URL('../../../../../lib/python/shared/stack_time_series.py', import.meta.url))
@@ -111,6 +115,32 @@ test('a damaged SITS file does not keep the other files of its band from reading
     assert.deepEqual(await bandsOf(join(dir, backup, 'sits', '0', 'SEPAL_0000000000-0000000000_EVI_2020-01-20.vrt')), [['2020-01-20', 302]])
 })
 
+test('an optical export keeps valid zeros, signed 16-bit endpoints and fractional medians, and masks the pixels each date misses, in every stack and SITS file', async () => {
+    const dir = join(home, 'downloads', 'series')
+    const observations = [
+        ['2020-01-10', [0, -32768, 32767, 1.5, null, 7]],
+        ['2020-01-20', [null, -0.5, 0, 32767, 12, -32768]]
+    ]
+    chunkDates = {[JANUARY]: {ndvi: {observations}}}
+
+    await timeSeriesExport(opticalParams, context(fakeSepal([JANUARY])))
+
+    assert.deepEqual(await pixelsOf(join(dir, 'ndvi', '0', 'tile-0000000000-0000000000', 'stack.vrt')), observations)
+    assert.deepEqual(await pixelsOf(join(dir, 'ndvi', '0', 'stack.vrt')), observations)
+    assert.deepEqual(await sitsOf(join(dir, 'sits', '0'), 'NDVI', pixelsOf), observations)
+})
+
+for (const [marker, noData] of [['no NoData marker', null], ['another NoData marker', -2147483648]]) {
+    test(`an optical chunk exported with ${marker} stops publication`, async () => {
+        const dir = join(home, 'downloads', 'series')
+        chunkDates = {[JANUARY]: {ndvi: {observations: [['2020-01-10', [0, 1, 2, 3, null, 5]]], noData}}}
+
+        await assert.rejects(timeSeriesExport(opticalParams, context(fakeSepal([JANUARY]))), /sepal-stack-time-series/)
+
+        assert.deepEqual(await readdir(dir), [])
+    })
+}
+
 const params = {
     description: 'series',
     image: {
@@ -119,6 +149,8 @@ const params = {
         additionalOutputs: ['SITS']
     }
 }
+
+const opticalParams = {...params, image: {...params.image, recipe: {model: {...params.image.recipe.model, sources: {dataSets: {SENTINEL_2: ['SENTINEL_2']}}}}}}
 
 const fakeSepal = ranges => ({
     gee: async path => path === 'task/timeseries/tiles'
@@ -129,14 +161,55 @@ const fakeSepal = ranges => ({
 
 const context = sepal => ({sepal, report: () => {}, signal: new AbortController().signal, localProcessing: {run: work => work()}})
 
-const sitsOf = async (sitsDir, band = 'NDVI') => {
+const sitsOf = async (sitsDir, band = 'NDVI', read = bandsOf) => {
     const files = (await readdir(sitsDir)).filter(file => file.includes(`_${band}_`)).sort()
     return Promise.all(files.map(async file => {
         assert.match(file, /^SEPAL_0000000000-0000000000_[A-Z]+_\d{4}-\d{2}-\d{2}\.vrt$/)
-        const [band] = await bandsOf(join(sitsDir, file))
+        const [band] = await read(join(sitsDir, file))
         return band
     }))
 }
+
+// Earth Engine writes a chunk's missing pixels as the NoData marker gee asks for, or as NaN with no marker.
+const exportedNoData = ({image: {recipe, indicator}, opticalNoData}) =>
+    timeSeriesChunkNoData({dataSets: recipe.model.sources?.dataSets, indicator, opticalNoData}) ?? null
+
+// A 3 x 2 Float64 chunk, one band per date; a null pixel is missing.
+const writeObservations = async (path, observations, noData) => {
+    await mkdir(join(path, '..'), {recursive: true})
+    await python(`
+from osgeo import gdal, osr
+import math, struct
+gdal.UseExceptions()
+srs = osr.SpatialReference()
+srs.ImportFromEPSG(4326)
+noData = args['noData']
+missing = math.nan if noData is None else noData
+ds = gdal.GetDriverByName('GTiff').Create(args['path'], 3, 2, len(args['observations']), gdal.GDT_Float64)
+ds.SetProjection(srs.ExportToWkt())
+ds.SetGeoTransform((0, 1, 0, 2, 0, -1))
+for i, (date, pixels) in enumerate(args['observations']):
+    band = ds.GetRasterBand(i + 1)
+    band.SetDescription(date)
+    if noData is not None:
+        band.SetNoDataValue(noData)
+    band.WriteRaster(0, 0, 3, 2, struct.pack('=6d', *(missing if p is None else p for p in pixels)))
+ds = None
+`, {path, observations, noData})
+}
+
+// Each band's pixels as GDAL reads them: null where masked, 'NaN' where NaN reads as valid.
+const pixelsOf = async path => JSON.parse(await python(`
+from osgeo import gdal
+import json, math, struct
+gdal.UseExceptions()
+ds = gdal.Open(args['path'])
+def pixels(band):
+    values = struct.unpack('=6d', band.ReadRaster(buf_type=gdal.GDT_Float64))
+    mask = band.GetMaskBand().ReadRaster()
+    return [None if not valid else 'NaN' if math.isnan(value) else value for value, valid in zip(values, mask)]
+print(json.dumps([[band.GetDescription(), pixels(band)] for band in (ds.GetRasterBand(i) for i in range(1, ds.RasterCount + 1))]))
+`, {path}))
 
 // Band n of a chunk written with value v holds v + n - 1.
 const writeChunk = async (path, dates, value) => {
