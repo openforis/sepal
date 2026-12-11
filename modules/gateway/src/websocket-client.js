@@ -25,6 +25,9 @@ const Clients = () => {
         log.debug(`${clientTag(username, clientId)} added to clients, now ${Object.keys(clients).length}`)
     }
 
+    const countForUser = username =>
+        Object.values(clients).filter(({username: currentUsername}) => currentUsername === username).length
+
     const remove = clientId => {
         try {
             const {username, ws} = get(clientId)
@@ -138,7 +141,7 @@ const Clients = () => {
         return usernames.forEach(username => callback(username))
     }
 
-    return {add, has, get, remove, addSubscription, removeSubscription, getSubscriptions, send, broadcast, forEach, forEachUser, sendByUsername, sendEventToUser, sendEventToClient, sendEventToSession, broadcastEvent}
+    return {add, has, countForUser, get, remove, addSubscription, removeSubscription, getSubscriptions, send, broadcast, forEach, forEachUser, sendByUsername, sendEventToUser, sendEventToClient, sendEventToSession, broadcastEvent}
 }
 
 export {Clients}
