@@ -38,13 +38,14 @@ Session (Redis-backed) -> User injection -> Auth -> Google token refresh -> Prox
   with error logging owned by SEPAL's callback. Sandbox WebSocket resolution/start failures are logged even after
   the client closes; nothing is written to a closed socket.
 
-### WebSocket Architecture (6 files)
+### WebSocket Architecture (7 files)
 Three-layer WebSocket system:
 1. **Uplink** (`websocket-uplink.js`): Gateway connects TO each module. Heartbeat every 1s. Auto-reconnects.
 2. **Downlink** (`websocket-downlink.js`): Browser clients connect TO gateway. Heartbeat every 10s. Tracks USER_UP/DOWN events.
 3. **Events** (`websocket-events.js`): Routes events between clients and modules (MODULE_UP/DOWN, USER_UP/DOWN, SUBSCRIPTION_UP/DOWN, GOOGLE_ACCESS_TOKEN_*).
 
 Client registry in `websocket-client.js` (in-memory, keyed by clientId). Server registry in `websocket-server.js` (keyed by module name).
+`websocket-user-queue.js` looks up the user and delivers each user's events and messages to modules in order. An item whose lookup fails is skipped; one whose lookup takes over 30 s stops holding back later items and goes out of order once looked up.
 
 **gui version** (`guiVersion.js`, `guiVersionRoute.js`): the gui is not an uplink module, so it gets no user data. The
 gateway reads `http://gui/version.json` once it listens, retrying while the gui cannot answer, and again on each
