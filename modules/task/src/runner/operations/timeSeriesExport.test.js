@@ -89,6 +89,8 @@ const params = {
 }
 const RANGE = {startDate: '2020-01-01', endDate: '2020-02-01'}
 const RANGE_2 = {startDate: '2020-02-01', endDate: '2020-03-01'}
+// Every indicator but regression and the ALOS-2 ratio is stored as signed 16-bit integers.
+const SIGNED_16_BIT = ['--expected-nodata', '-32769']
 
 test('exports each tile\'s ranges with imagery into its own directory under the indicator, then stacks the tile', async () => {
     const dir = `${home}/downloads/series`
@@ -105,8 +107,8 @@ test('exports each tile\'s ranges with imagery into its own directory under the 
         ]
     )
     assert.deepEqual(stacked(), [
-        ['sepal-stack-time-series', [`${dir}/ndvi/0`]],
-        ['sepal-stack-time-series', [`${dir}/ndvi/1`]]
+        ['sepal-stack-time-series', [`${dir}/ndvi/0`, ...SIGNED_16_BIT]],
+        ['sepal-stack-time-series', [`${dir}/ndvi/1`, ...SIGNED_16_BIT]]
     ])
     const stackZero = events.findIndex(({stack}) => stack?.[1][0].endsWith('/ndvi/0'))
     const firstOfTileOne = events.findIndex(({download}) => download?.includes('/1/'))
@@ -128,8 +130,8 @@ test('exports and stacks each indicator of a tile in its own directory, asking f
     )
     assert.deepEqual(sepal.exported.map(({body}) => body.image.indicator), ['ndvi', 'evi'])
     assert.deepEqual(stacked(), [
-        ['sepal-stack-time-series', [`${dir}/ndvi/0`]],
-        ['sepal-stack-time-series', [`${dir}/evi/0`]]
+        ['sepal-stack-time-series', [`${dir}/ndvi/0`, ...SIGNED_16_BIT]],
+        ['sepal-stack-time-series', [`${dir}/evi/0`, ...SIGNED_16_BIT]]
     ])
 })
 
@@ -140,7 +142,7 @@ test('a task saved with a single indicator runs again for that indicator', async
     await timeSeriesExport({...params, image: {recipe: params.image.recipe, indicator: 'evi'}}, context(sepal))
 
     assert.deepEqual(sepal.exported.map(({body}) => body.image.indicator), ['evi'])
-    assert.deepEqual(stacked().map(([, args]) => args), [[`${dir}/evi/0`]])
+    assert.deepEqual(stacked().map(([, args]) => args), [[`${dir}/evi/0`, ...SIGNED_16_BIT]])
 })
 
 test('the SITS files output writes the indicators of each tile to a sits directory of that tile', async () => {
@@ -150,14 +152,14 @@ test('the SITS files output writes the indicators of each tile to a sits directo
     await timeSeriesExport({...params, image: {...params.image, indicators: ['ndvi', 'evi'], additionalOutputs: ['SITS']}}, context(sepal))
 
     assert.deepEqual(stacked(), [
-        ['sepal-stack-time-series', [`${dir}/ndvi/0`, '--band', 'ndvi', '--sits-dir', `${dir}/sits/0`]],
-        ['sepal-stack-time-series', [`${dir}/evi/0`, '--band', 'evi', '--sits-dir', `${dir}/sits/0`]],
-        ['sepal-stack-time-series', [`${dir}/ndvi/1`, '--band', 'ndvi', '--sits-dir', `${dir}/sits/1`]],
-        ['sepal-stack-time-series', [`${dir}/evi/1`, '--band', 'evi', '--sits-dir', `${dir}/sits/1`]]
+        ['sepal-stack-time-series', [`${dir}/ndvi/0`, '--band', 'ndvi', '--sits-dir', `${dir}/sits/0`, ...SIGNED_16_BIT]],
+        ['sepal-stack-time-series', [`${dir}/evi/0`, '--band', 'evi', '--sits-dir', `${dir}/sits/0`, ...SIGNED_16_BIT]],
+        ['sepal-stack-time-series', [`${dir}/ndvi/1`, '--band', 'ndvi', '--sits-dir', `${dir}/sits/1`, ...SIGNED_16_BIT]],
+        ['sepal-stack-time-series', [`${dir}/evi/1`, '--band', 'evi', '--sits-dir', `${dir}/sits/1`, ...SIGNED_16_BIT]]
     ])
 })
 
-test('requires the GeoTIFF NoData marker when stacking the ALOS-2 ratio', async () => {
+test('requires the wide NoData marker when stacking the ALOS-2 ratio and the signed 16-bit one for its other indicators', async () => {
     const ratio = 'ratio_HH_HV'
     const radarImage = {
         ...params.image,
@@ -173,23 +175,32 @@ test('requires the GeoTIFF NoData marker when stacking the ALOS-2 ratio', async 
     await timeSeriesExport({...params, image: radarImage}, context(sepal))
 
     assert.deepEqual(stacked(), [
-        ['sepal-stack-time-series', [join(dir, 'orbit', '0'), '--band', 'orbit', '--sits-dir', join(dir, 'sits', '0')]],
+        ['sepal-stack-time-series', [join(dir, 'orbit', '0'), '--band', 'orbit', '--sits-dir', join(dir, 'sits', '0'), ...SIGNED_16_BIT]],
         ['sepal-stack-time-series', [
             join(dir, ratio, '0'), '--band', ratio, '--sits-dir', join(dir, 'sits', '0'), '--expected-nodata', '-2147483648'
         ]]
     ])
 })
 
-test('asks each chunk for the optical NoData marker and requires it when stacking an optical indicator', async () => {
-    const opticalImage = {...params.image, recipe: {model: {...params.image.recipe.model, sources: {dataSets: {SENTINEL_2: ['SENTINEL_2']}}}}}
-    const sepal = fakeSepal({tileIds: ['a'], ranges: {a: [RANGE, RANGE_2]}})
-    const dir = join(home, 'downloads', 'series')
+for (const [collection, dataSets, indicator] of [
+    ['an optical', {SENTINEL_2: ['SENTINEL_2']}, 'ndvi'],
+    ['a Sentinel-1', {SENTINEL_1: ['SENTINEL_1']}, 'VH'],
+    ['a Planet', {PLANET: ['NICFI']}, 'ndvi']
+]) {
+    test(`asks each chunk for the signed 16-bit NoData marker and requires it when stacking ${collection} indicator`, async () => {
+        const image = {...params.image, recipe: {model: {...params.image.recipe.model, sources: {dataSets}}}, indicators: [indicator]}
+        const sepal = fakeSepal({tileIds: ['a'], ranges: {a: [RANGE, RANGE_2]}})
+        const dir = join(home, 'downloads', 'series')
 
-    await timeSeriesExport({...params, image: opticalImage}, context(sepal))
+        await timeSeriesExport({...params, image}, context(sepal))
 
-    assert.deepEqual(sepal.exported.map(({body}) => body.opticalNoData), [true, true])
-    assert.deepEqual(stacked(), [['sepal-stack-time-series', [join(dir, 'ndvi', '0'), '--expected-nodata', '-32769']]])
-})
+        assert.deepEqual(sepal.exported.map(({body: {opticalNoData, int16NoData}}) => ({opticalNoData, int16NoData})), [
+            {opticalNoData: true, int16NoData: true},
+            {opticalNoData: true, int16NoData: true}
+        ])
+        assert.deepEqual(stacked(), [['sepal-stack-time-series', [join(dir, indicator, '0'), ...SIGNED_16_BIT]]])
+    })
+}
 
 test('stacks floating-point optical regression chunks without requiring a NoData marker', async () => {
     const regressionImage = {
@@ -227,7 +238,7 @@ test('a tile without imagery is skipped, and nothing is stacked for it', async (
     assert.deepEqual(sepal.exported.map(({body}) => body.tileId), ['b'])
     assert.deepEqual(
         stacked().map(([, args]) => args),
-        [[`${home}/downloads/series/ndvi/1`]]
+        [[`${home}/downloads/series/ndvi/1`, ...SIGNED_16_BIT]]
     )
 })
 
@@ -246,7 +257,7 @@ test('stacks each tile as a local processing step, and hands the chunks the same
             .map(({stack, ...event}) => stack ? {stack: [stack[0], stack[1].map(published)]} : event),
         [
             {localProcessing: 'begins'},
-            {stack: ['sepal-stack-time-series', [`${home}/downloads/series/ndvi/0`]]},
+            {stack: ['sepal-stack-time-series', [`${home}/downloads/series/ndvi/0`, ...SIGNED_16_BIT]]},
             {localProcessing: 'ends'}
         ]
     )
@@ -258,7 +269,7 @@ test('the tile directory reaches the stacker as one argument, not through a shel
     await timeSeriesExport({...params, description: 'my series; touch x'}, context(sepal))
 
     const [stackEvent] = events.filter(({stack}) => stack)
-    assert.deepEqual(stacked(), [['sepal-stack-time-series', [`${home}/downloads/my series; touch x/ndvi/0`]]])
+    assert.deepEqual(stacked(), [['sepal-stack-time-series', [`${home}/downloads/my series; touch x/ndvi/0`, ...SIGNED_16_BIT]]])
     assert.deepEqual(stackEvent.options, {shell: false})
 })
 
@@ -290,7 +301,7 @@ test('reserves a fresh regression indicator directory and requests floating chun
 
     assert.deepEqual(sepal.exported.map(({body}) => body.regressionDestinationChecked), [false, true])
     assert.deepEqual(stacked().map(([, args]) => args), [
-        [`${home}/downloads/series/ndvi/0`],
+        [`${home}/downloads/series/ndvi/0`, ...SIGNED_16_BIT],
         [`${home}/downloads/series/regression/0`, '--require-floating-point']
     ])
     assert.equal(await readFile(`${home}/downloads/series/ndvi/existing`, 'utf8'), 'native data')

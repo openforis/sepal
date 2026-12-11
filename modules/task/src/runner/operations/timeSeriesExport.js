@@ -17,6 +17,10 @@ const log = getLogger('timeSeriesExport')
 
 const CONCURRENT_CHUNKS = 3
 
+// What each chunk asks gee to mark, and the stack then requires. A gee rolled back to the previous release still marks
+// optical chunks from opticalNoData; the indicators only int16NoData marks then fail at stacking.
+const NO_DATA_REQUEST = {opticalNoData: true, int16NoData: true}
+
 export const timeSeriesExport = async (params, {sepal, report, signal, sleep, localProcessing}) => {
     // Tasks saved before several indicators could be exported name a single indicator, and Run again replays them.
     const {description, image: {workspacePath, indicator, indicators = [indicator]}} = params
@@ -72,7 +76,7 @@ const exportTiles = async ({params, indicators, tileIds, freshIndicators, stagin
             const indicatorDir = staging.path(indicator, `${tileIndex}`)
             await forEachInParallel(dateRanges, CONCURRENT_CHUNKS, signal, async ({startDate, endDate}, chunkSignal) => {
                 await exportToWorkspace({
-                    start: () => sepal.startExport('task/export/timeseries/chunk', {...params, image: {...params.image, indicator}, tileId, tileIndex, startDate, endDate, regressionDestinationChecked: freshIndicators.includes(indicator), opticalNoData: true}),
+                    start: () => sepal.startExport('task/export/timeseries/chunk', {...params, image: {...params.image, indicator}, tileId, tileIndex, startDate, endDate, regressionDestinationChecked: freshIndicators.includes(indicator), ...NO_DATA_REQUEST}),
                     downloadDir: join(indicatorDir, `chunk-${startDate}_${endDate}`),
                     sepal, report: () => {}, signal: chunkSignal, sleep, localProcessing
                 })
@@ -84,7 +88,7 @@ const exportTiles = async ({params, indicators, tileIds, freshIndicators, stagin
                 const sits = additionalOutputs?.includes('SITS')
                     ? ['--band', indicator, '--sits-dir', staging.path('sits', `${tileIndex}`)]
                     : []
-                const noData = timeSeriesChunkNoData({dataSets: recipe.model.sources?.dataSets, indicator, opticalNoData: true})
+                const noData = timeSeriesChunkNoData({dataSets: recipe.model.sources?.dataSets, indicator, ...NO_DATA_REQUEST})
                 await localProcessing.run(() => stack([
                     indicatorDir, ...sits,
                     ...(freshIndicators.includes(indicator) ? ['--require-floating-point'] : []),

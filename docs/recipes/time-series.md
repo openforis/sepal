@@ -282,15 +282,19 @@ additional output is chosen: thin VRTs over each indicator's `stack.vrt`, throug
 move, named for a sits `local_cube` with `parse_info = c("X1", "tile", "band", "date")`. It has a folder per tile
 because chip names repeat across tiles; load one tile folder as a cube.
 
-Optical indicators, stored as signed 16-bit integers, use `-32769` for NoData, and the ALOS-2 `ratio_HH_HV` uses
-`-2147483648` (`lib/js/shared/src/recipe/timeSeriesChunkNoData.js`). gee fills a chunk's missing pixels with the
-marker over the chunk's own region and declares it in the GeoTIFF. The stacker requires it in every band of every
-chunk (`--expected-nodata`), so a chunk without it stops publication. The chip stacks, `stack.vrt` and the SITS files
-carry the marker: valid zeros stay valid, fractional medians are kept, and each date masks only its own missing
-pixels. The runner asks for the optical marker with each chunk request (`opticalNoData`), and gee marks optical
-chunks only when asked: a run of an earlier release, still downloading while gee is redeployed, keeps unmarked
-chunks throughout. Optical regression, Planet and the other radar indicators declare no marker, and TIFFs without
-one, including earlier downloads, still fall back to 0.
+Indicators stored as signed 16-bit integers use `-32769` for NoData: every optical, Sentinel-1 and Planet indicator
+and every ALOS-2 indicator but the wide `ratio_HH_HV`, which uses `-2147483648`
+(`lib/js/shared/src/recipe/timeSeriesChunkNoData.js`). gee fills a chunk's missing pixels with the marker over the
+chunk's own region and declares it in the GeoTIFF. The stacker requires it in every band of every chunk
+(`--expected-nodata`), so a chunk without it stops publication. The chip stacks, `stack.vrt` and the SITS files carry
+the marker: valid zeros stay valid, fractional medians are kept, and each date masks only its own missing pixels.
+The runner asks for the signed 16-bit marker with each chunk request (`int16NoData`), and gee marks those chunks only
+when asked. The previous release's runner asks with `opticalNoData` and gets optical chunks marked alone, and the
+one before asks for neither, so a run still downloading while gee is redeployed keeps one encoding throughout. The
+runner sends `opticalNoData` too, so optical exports keep working if gee is rolled back to the previous release;
+the indicators only `int16NoData` marks then fail at stacking.
+Regression is floating point and declares no marker, and TIFFs without one, including earlier downloads, still fall
+back to 0.
 
 A run downloads and stacks the whole export in a private `.time-series-staging-*` folder of the destination, laid
 out like the export, and publishes nothing until every tile is stacked. The stacker therefore reads only that run's
