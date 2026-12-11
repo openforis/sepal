@@ -52,10 +52,14 @@ export default defineConfig({
     },
     plugins: [resolveSharedDeps, react()],
     test: {
+        dir: 'test',
+        alias: {
+            '~test': fileURLToPath(new URL('./test', import.meta.url))
+        },
         // Test files share a module cache and must restore any state they change.
         isolate: false,
         globals: true,
         environment: 'happy-dom',
-        setupFiles: ['./src/test.setup.js']
+        setupFiles: ['./test/setup.js']
     },
 })

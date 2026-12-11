@@ -160,6 +160,6 @@ candidates judge the recipe its submission would save, its `additionalUpdates` i
 
 The rule, each type's period and its held operations are tested in `lib/js/shared/test/recipe/dataSetAvailability.test.js`;
 the seven Sources panels, through their real forms and store, in
-`modules/gui/src/app/home/body/process/recipe/collections/dataSetAvailability.test.jsx`; initial data sets through the real wizard,
+`modules/gui/test/app/home/body/process/recipe/collections/dataSetAvailability.test.jsx`; initial data sets through the real wizard,
 default models and each type's own root and toolbar in `initialSources.test.jsx`; and PyEO's proposals in
 `pyeoAlerts/panels/sources/sourcesProposal.test.jsx`.

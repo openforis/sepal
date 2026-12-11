@@ -23,6 +23,7 @@ ADD lib/js/shared/src ${SHARED}/src
 
 # Test stage: the tests and the linter
 FROM source AS test
+ADD modules/${MODULE_NAME}/test ./test
 ADD modules/${MODULE_NAME}/eslint.config.js ./eslint.config.js
 # Use Vitest's CPU-based default except on two-CPU hosts, where the GUI already uses both CPUs.
 ENV CI=true

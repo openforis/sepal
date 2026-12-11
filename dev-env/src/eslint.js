@@ -14,6 +14,7 @@ const runEslint = async (module, modulePath, {fix}) => {
             command: Path.join(SEPAL_SRC, 'node_modules/eslint/bin/eslint.js'),
             args: [
                 'src',
+                ...(module === 'gui' ? ['test'] : []),
                 fix ? '--fix' : ''
             ].filter(Boolean),
             cwd: modulePath,

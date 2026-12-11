@@ -103,7 +103,7 @@ The Sources panel binds the same rules (`landTrendr/sourcesRequirements.js`):
   anything is built, and exported once the Sources can be built.
 - `modules/gee/test/ee/timeSeries/landTrendr.test.js`: the change map applies the optical or radar magnitude
   threshold, including the zero default for radar drafts with only an optical threshold.
-- `modules/gui/src/app/home/body/process/recipe/landTrendr/sourcesRequirements.test.jsx`, through the root, toolbar and
+- `modules/gui/test/app/home/body/process/recipe/landTrendr/sourcesRequirements.test.jsx`, through the root, toolbar and
   Sources panel:
   - untouched opening of valid, incompatible, date-excluded, index-less, blank-index and empty, null or absent
     data-set configurations;

@@ -149,9 +149,9 @@ Known limitations and follow-ups are tracked in the [workplan](../design/workpla
 - `modules/gee/test/jobs/task/export/imageAssetExport.test.js`: renamed encoding and export refusal.
 - `lib/js/shared/test/recipe/stackBandNames.test.js`: the naming rule across adding, removing, renaming, replacing a
   source and saved names.
-- `modules/gui/src/app/home/body/process/recipe/stack/`: output policies, section marks, and band names written at each
+- `modules/gui/test/app/home/body/process/recipe/stack/`: output policies, section marks, and band names written at each
   commit and edited in Band names.
-- `modules/gui/src/app/home/body/process/panels/inputImagery/`: shared input drafts, missing bands and legends;
+- `modules/gui/test/app/home/body/process/panels/inputImagery/`: shared input drafts, missing bands and legends;
   `panels/inputImageSources.test.jsx` covers kind selection and duplicate-source refusal.
 
 The read-only [Stack probe](../../modules/gee/verify/README.md) checks real schema, selection order,
