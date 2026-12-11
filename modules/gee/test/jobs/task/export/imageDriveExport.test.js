@@ -278,6 +278,28 @@ test('a folder named after a recipe title is made safe, the same for the Drive f
     assert.partialDeepStrictEqual(state.started[0], {folder: 'Mosaic 2020_21 _x__2026-10-06'})
 })
 
+test('names the files by the filename prefix the request gives, keeping the folder and the task description', async () => {
+    const prefixed = {image: {...params.image, filenamePrefix: 'field-plots'}}
+
+    await lastValueFrom(inEEContext(context({type: 'user'}), startImageDriveExport$(prefixed, {sepalUser: ALICE})))
+
+    assert.deepEqual(state.folders, [{username: 'alice', path: 'SEPAL/exports/exports-1'}])
+    assert.partialDeepStrictEqual(
+        state.started[0],
+        {folder: 'exports-1', fileNamePrefix: 'field-plots', description: 'My mosaic'}
+    )
+})
+
+for (const blank of ['', '  ']) {
+    test(`names the files after the recipe for a blank filename prefix (${JSON.stringify(blank)}), as without one`, async () => {
+        const prefixed = {image: {...params.image, filenamePrefix: blank}}
+
+        await lastValueFrom(inEEContext(context({type: 'user'}), startImageDriveExport$(prefixed, {sepalUser: ALICE})))
+
+        assert.equal(state.started[0].fileNamePrefix, 'My mosaic')
+    })
+}
+
 test('starts nothing for a user without a Google account', async () => {
     const result = await lastValueFrom(inEEContext(context({type: 'serviceAccount'}), startImageDriveExport$(params, {sepalUser: {username: 'alice'}})))
 
