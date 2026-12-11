@@ -91,6 +91,7 @@ const TM = 'LANDSAT_TM'
 const S2 = 'SENTINEL_2'
 const BREAKPOINT_BANDS = 'process.ccdc.panel.sources.form.breakpointBands.label'
 const PHENOLOGY_BAND = 'process.phenology.panel.sources.form.band.label'
+const CLOUD_COVER_LABEL = 'process.changeAlerts.panel.sources.form.cloudPercentageThreshold.label'
 
 // Each type, the Sources panel it sets up, its default model, and the dates its Dates panel commits for the years `from`
 // to `to`.
@@ -440,18 +441,44 @@ describe.each(TYPES)('a new $type created through its own root', t => {
     })
 })
 
-// Change Alerts' Sources are finished once a reference offers a band, which is not set up here.
 describe.each(TYPES.filter(({type}) => type === 'TIME_SERIES'))('a new $type set up through its own root', t => {
     it('finishes set-up holding what Sources proposed', async () => {
         await createThroughRoot(t)
         await press('aoi.next')
         await press('button.next')
 
+        expect(field(CLOUD_COVER_LABEL)?.textContent).toContain('"value":75')
         await press('button.done')
 
         expect(appliedDataSets()).toEqual(t.created)
+        expect(applied().model.sources.cloudPercentageThreshold).toBe(75)
         expect(applied().ui.initialized).toBe(true)
     })
+})
+
+it.each([
+    ['without a threshold', undefined, 100],
+    ['with a zero threshold', 0, 0]
+])('uses the existing Time Series cloud-cover limit for a recipe %s', async (_label, saved, expected) => {
+    const timeSeries = typeOf('TIME_SERIES')
+    const recipe = savedRecipe(timeSeries, [L8], timeSeries.datesFor(2018, 2024))
+    if (saved === undefined) {
+        delete recipe.model.sources.cloudPercentageThreshold
+    } else {
+        recipe.model.sources.cloudPercentageThreshold = saved
+    }
+
+    await openSources(timeSeries, recipe)
+
+    expect(field(CLOUD_COVER_LABEL)?.textContent).toContain(JSON.stringify({value: expected}))
+    expect(applied().model.sources.cloudPercentageThreshold).toBe(saved)
+    expect(button('button.apply')).toBeUndefined()
+
+    await press('process.ccdc.panel.sources.form.dataSetTypes.RADAR')
+
+    expect(field(CLOUD_COVER_LABEL)).toBeNull()
+    await press('button.apply')
+    expect(applied().model.sources.cloudPercentageThreshold).toBe(expected)
 })
 
 describe.each(TYPES.filter(({type}) => type === 'CCDC'))('a $type already set up', t => {

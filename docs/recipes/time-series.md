@@ -13,6 +13,10 @@ processed. Radar Sources selects one sensor. Sentinel-1 offers `VV`, `VH`, and `
 ALOS-2 imagery is already terrain-flattened, so the Sentinel-1 geometric and border corrections are unavailable.
 The ALOS-2 ratio uses a 32-bit integer so the existing 1,000× encoding preserves values outside the 16-bit range.
 
+Optical Sources offers **Max cloud cover %**. Scenes above the threshold are excluded from the count map, pixel
+chart and workspace export. New recipes default to 75%. Existing recipes keep their saved threshold, and a
+recipe without one displays 100% and includes scenes regardless of scene cloud cover.
+
 The AOI, when taken from a recipe or an asset, and the Classification are its dependencies.
 
 Its data sets, like CCDC's and Phenology's, are judged against the days its dates read, under the correction its options

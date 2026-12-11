@@ -715,12 +715,6 @@ Stack the GUI creates holds; a model written elsewhere without it should open wi
 - **Unknown requested bands.** The Time Series image still returns `count` for a band it does not build. No supported
   workflow asks it for another band: the map layer offers `count` alone and Retrieve downloads indicators.
 
-### Time Series cloud cover
-
-- **Scene cloud cover.** Time Series offers no control for `sources.cloudPercentageThreshold`, the percentage of cloud
-  an optical scene may have to be included; a recipe that states none includes every scene. Expose it: new recipes save 75%
-  explicitly, a recipe that states none keeps including every scene and shows 100%, and a saved value is kept.
-
 ### Sampling Design deferred scope
 
 - **Letting recipes declare their own source grid.** A recipe source defaults to `EPSG:4326` at 30 m because a

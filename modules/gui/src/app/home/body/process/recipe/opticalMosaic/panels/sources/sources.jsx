@@ -3,6 +3,7 @@ import PropTypes from 'prop-types'
 import React from 'react'
 
 import {dataSetPeriod} from '#sepal/recipe/type/opticalMosaic'
+import {CloudCoverSlider} from '~/app/home/body/process/recipe/collections/cloudCoverSlider'
 import {RecipeActions} from '~/app/home/body/process/recipe/opticalMosaic/opticalMosaicRecipe'
 import {RecipeFormPanel, recipeFormPanel} from '~/app/home/body/process/recipeFormPanel'
 import {compose} from '~/compose'
@@ -34,6 +35,7 @@ class _Sources extends React.Component {
     }
 
     render() {
+        const {inputs: {cloudPercentageThreshold}} = this.props
         return (
             <RecipeFormPanel
                 className={styles.panel}
@@ -50,7 +52,7 @@ class _Sources extends React.Component {
                 <Panel.Content>
                     <Layout>
                         {this.renderDataSets()}
-                        {this.renderCloudPercentageThreshold()}
+                        <CloudCoverSlider input={cloudPercentageThreshold}/>
                     </Layout>
                 </Panel.Content>
                 <Form.PanelButtons/>
@@ -67,24 +69,6 @@ class _Sources extends React.Component {
                 options={dataSetOptions({type: 'OPTICAL', period: dataSetPeriod({dates, compositeOptions: {corrections}}), chosen: dataSets.value})}
                 multiple
                 errorMessage={form.getErrorMessage(dataSets)}
-            />
-        )
-    }
-    
-    renderCloudPercentageThreshold() {
-        const {inputs: {cloudPercentageThreshold}} = this.props
-        return (
-            <Form.Slider
-                label={msg('process.changeAlerts.panel.sources.form.cloudPercentageThreshold.label')}
-                tooltip={msg('process.changeAlerts.panel.sources.form.cloudPercentageThreshold.tooltip')}
-                input={cloudPercentageThreshold}
-                minValue={0}
-                maxValue={100}
-                ticks={[0, 10, 25, 50, 75, 90, 100]}
-                range='low'
-                info={value =>
-                    msg('process.changeAlerts.panel.sources.form.cloudPercentageThreshold.value', {value})
-                }
             />
         )
     }
