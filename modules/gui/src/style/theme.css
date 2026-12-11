@@ -465,7 +465,7 @@ html[data-theme=light] {
     --landing-text-color: hsl(40, 12%, 10%);
     --landing-secondary-text-color: hsl(40, 6%, 26%);
     --landing-card-color: hsla(39, 40%, 95%, .74);
-    --landing-veil-color: hsla(40, 22%, 95%, .58);
+    --landing-veil-color: transparent;
 
     /* toolbars */
     --recipe-toolbar-default-s: 28%;
