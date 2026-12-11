@@ -5,14 +5,17 @@ import {initializeDownlink} from './websocket-downlink.js'
 import {initializeEvents} from './websocket-events.js'
 import {Servers} from './websocket-server.js'
 import {initializeUplink} from './websocket-uplink.js'
+import {UserQueue} from './websocket-user-queue.js'
 
 const initializeWebSocketServer = ({wss, userStore, event$, guiVersion}) => {
     const servers = Servers()
     const clients = Clients()
 
     initializeUplink({servers, clients, event$})
-    initializeDownlink({servers, clients, wss, userStore, event$, guiVersion})
-    initializeEvents({servers, clients, userStore, event$})
+    const userQueue = new UserQueue({userStore, event$, servers})
+
+    initializeDownlink({servers, clients, wss, userQueue, guiVersion})
+    initializeEvents({servers, clients, userQueue, event$})
 }
 
 export {initializeWebSocketServer}
