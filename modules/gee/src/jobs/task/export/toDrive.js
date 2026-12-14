@@ -9,8 +9,8 @@ import {prepareGeoTiff} from './geoTiff.js'
 // Earth Engine writes into a folder of that name anywhere in the user's Drive; SEPAL creates it in its own tree
 // first so the export lands there.
 export const startImageToDriveExport$ = ({
-    image, folder: requestedFolder, description, dimensions, region, scale, crs, crsTransform, maxPixels = 1e13, shardSize,
-    fileDimensions, skipEmptyTiles, fileFormat, bandTypes
+    image, folder: requestedFolder, description, filenamePrefix, dimensions, region, scale, crs, crsTransform, maxPixels = 1e13,
+    shardSize, fileDimensions, skipEmptyTiles, fileFormat, bandTypes
 }, {sepalUser}) => defer(() => {
     if (isServiceAccount()) {
         return of({eeTaskId: null})
@@ -22,9 +22,9 @@ export const startImageToDriveExport$ = ({
         switchMap(exportRegion => {
             const serverConfig = ee.batch.Export.convertToServerParams(
                 {
-                    image: file.image, description, folder, fileNamePrefix: description, dimensions, region: exportRegion,
-                    scale, crs, crsTransform: crsTransform || undefined, maxPixels, shardSize, fileDimensions, skipEmptyTiles,
-                    fileFormat: file.fileFormat, formatOptions: file.formatOptions
+                    image: file.image, description, folder, fileNamePrefix: filenamePrefix?.trim() || description, dimensions,
+                    region: exportRegion, scale, crs, crsTransform: crsTransform || undefined, maxPixels, shardSize, fileDimensions,
+                    skipEmptyTiles, fileFormat: file.fileFormat, formatOptions: file.formatOptions
                 },
                 ee.data.ExportDestination.DRIVE,
                 ee.data.ExportType.IMAGE

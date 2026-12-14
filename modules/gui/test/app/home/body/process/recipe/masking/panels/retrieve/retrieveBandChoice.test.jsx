@@ -20,6 +20,7 @@ import {Retrieve as RegressionRetrieve} from '~/app/home/body/process/recipe/reg
 import {retrieveAvailability} from '~/app/home/body/process/recipe/requirements/operationAvailability'
 import * as assetDestination from '~/app/home/body/process/recipe/retrieve/assetDestination'
 import {assessRetrieveSelection, readRetrieveOutput} from '~/app/home/body/process/recipe/retrieve/retrieveOutput'
+import * as workspaceDestination from '~/app/home/body/process/recipe/retrieve/workspaceDestination'
 import {SourceEvidenceSync} from '~/app/home/body/process/recipe/sources/sourceEvidenceSync'
 import * as folderActions from '~/app/home/body/process/recipeList/folderActions'
 import {SourceRuntimeProvider, withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
@@ -36,8 +37,8 @@ import {useRetrieveDelivery} from '../../../retrieve/retrieveDelivery.test.fixtu
 
 // Retrieving through Masking the way a user does: the bands the panel's own output resolution describes are
 // shown by the real band control, clicked, and applied through the real Retrieve panel, form, activation and
-// submission. Earth Engine, recipe reads and the task service are the substitutes; the asset destination
-// widget, which checks Earth Engine, is not rendered.
+// submission. Earth Engine, recipe reads and the task service are the substitutes; the asset and Workspace
+// destination widgets, which check Earth Engine and the user's files, are not rendered.
 
 const geeReads = []
 // What Earth Engine answers for a band request, where the scenario needs one observed.
@@ -88,6 +89,18 @@ stubPanelFunctions(assetDestination, {
         // Its check settles whenever the panel asks it again, as a settled check does.
         useEffect(() => onValidityCheckChange(false))
         return null
+    }
+})
+// The Workspace destination widget shows its label, names an empty folder and reports that its check has settled.
+stubPanelFunctions(workspaceDestination, {
+    WorkspaceDestination: ({label, workspacePathInput, onValidityCheckChange}) => {
+        useEffect(() => {
+            workspacePathInput.set('downloads/export')
+        }, [])
+        useEffect(() => {
+            onValidityCheckChange?.(false)
+        })
+        return label
     }
 })
 stubPanelFunctions(tooltip, {Tooltip: ({children}) => children})
@@ -1133,6 +1146,75 @@ describe('a description of a source before it changed', () => {
     })
 })
 
+// Workspace and Drive name the exported files by the filename prefix; the Drive folder stays named after the recipe.
+describe('naming the exported files', () => {
+    it.each(['SEPAL', 'DRIVE'])('offers a filename prefix for %s, the recipe\'s name until changed', async destination => {
+        await open()
+
+        await click(`process.retrieve.form.destination.${destination}`)
+
+        expect(filenamePrefix()?.value).toBe(MASKING.title)
+    })
+
+    it('sends a prefix entered for Drive to the export and its task details, leaving the folder named after the recipe', async () => {
+        await open()
+        await click('nbr')
+
+        await click('process.retrieve.form.destination.DRIVE')
+        await enterFilenamePrefix('field-plots')
+        await click('process.retrieve.apply')
+
+        const {image, taskInfo} = delivery.tasks[0].params
+        expect(image.filenamePrefix).toBe('field-plots')
+        expect(taskInfo).toMatchObject({destination: 'DRIVE', filenamePrefix: 'field-plots'})
+        expect(image.driveFolder).toBe(taskInfo.outputPath)
+        expect(image.driveFolder).toMatch(new RegExp(`^${MASKING.title}_\\d{4}-\\d{2}-\\d{2}_\\d{2}:\\d{2}:\\d{2}\\.\\d{3}$`))
+    })
+
+    describe('from a CCDC Slice', () => {
+        const slice = {
+            id: 'slice-1', type: 'CCDC_SLICE', title: 'A slice',
+            model: {
+                source: {type: 'RECIPE_REF', id: CCDC.id},
+                date: {dateType: 'SINGLE', date: '2020-01-01'},
+                options: {gapStrategy: 'MASK', harmonics: 3}
+            },
+            ui: {retrieve: {destination: 'DRIVE', baseBands: ['ndvi'], bandTypes: ['value'], segmentBands: []}}
+        }
+        const openSlice = () => {
+            observed.answer = ({recipe}) => ccdcOutputBands(ccdcMeasures({model: recipe.model}))
+            return open({recipes: [slice, CCDC], id: slice.id, Panel: SliceRetrieve, observation: null})
+        }
+
+        it('offers a filename prefix for Drive, the slice\'s name until changed', async () => {
+            await openSlice()
+
+            expect(filenamePrefix()?.value).toBe(slice.title)
+        })
+
+        it('sends a prefix entered for Drive to the export', async () => {
+            await openSlice()
+
+            await enterFilenamePrefix('slice-plots')
+            await click('process.ccdcSlice.panel.retrieve.apply')
+
+            expect(delivery.tasks[0].params.image.filenamePrefix).toBe('slice-plots')
+        })
+
+        it('keeps a prefix entered for Drive through a switch to Workspace, whose export it does not name', async () => {
+            await openSlice()
+            await enterFilenamePrefix('slice-plots')
+
+            await click('process.retrieve.form.destination.SEPAL')
+            await click('process.ccdcSlice.panel.retrieve.apply')
+
+            expect(delivery.tasks[0].operation).toBe('image.SEPAL')
+            expect(delivery.tasks[0].params.image).not.toHaveProperty('filenamePrefix')
+            expect(store.getState().process.loadedRecipes[slice.id].ui.retrieve.filenamePrefix).toBe('slice-plots')
+        })
+    })
+})
+
 const CCDC = {
     id: 'ccdc-1',
     type: 'CCDC',
@@ -1447,6 +1529,14 @@ const click = label => act(async () => {
     const button = buttons().find(button => button.textContent === label)
     expect(button, `no button labelled ${label}`).toBeDefined()
     button.click()
+})
+
+const filenamePrefix = () => document.querySelector('[data-label="process.retrieve.form.filenamePrefix.label"] input')
+
+const enterFilenamePrefix = text => act(async () => {
+    const input = filenamePrefix()
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, text)
+    input.dispatchEvent(new Event('input', {bubbles: true}))
 })
 
 const offers = label => buttons().some(button => button.textContent === label)

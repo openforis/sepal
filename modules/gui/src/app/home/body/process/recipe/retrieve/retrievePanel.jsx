@@ -76,7 +76,7 @@ const fields = {
         .number()
         .notBlank(),
     filenamePrefix: new Form.Field()
-        .skip((v, {destination}) => destination !== 'SEPAL'),
+        .skip((v, {destination}) => !['SEPAL', 'DRIVE'].includes(destination)),
     additionalOutputs: new Form.Field(),
     crs: new Form.Field()
         .notBlank(),
@@ -207,7 +207,7 @@ class _MosaicRetrievePanel extends React.Component {
                 {toEE && toSepal && this.renderDestination()}
                 {sitsOutput ? this.renderAdditionalOutputs() : null}
                 {destination.value === 'SEPAL' ? this.renderWorkspaceDestination() : null}
-                {destination.value === 'SEPAL' ? this.renderFilenamePrefix() : null}
+                {['SEPAL', 'DRIVE'].includes(destination.value) ? this.renderFilenamePrefix() : null}
                 {destination.value === 'GEE' ? this.renderAssetType() : null}
                 {destination.value === 'GEE' ? this.renderAssetDestination() : null}
                 {destination.value === 'GEE' ? this.renderSharing() : null}

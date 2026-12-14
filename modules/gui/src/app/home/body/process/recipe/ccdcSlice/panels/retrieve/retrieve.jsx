@@ -70,6 +70,8 @@ const fields = {
         .skip((v, {destination}) => destination !== 'GEE')
         .number()
         .notBlank(),
+    filenamePrefix: new Form.Field()
+        .skip((v, {destination}) => destination !== 'DRIVE'),
     crs: new Form.Field()
         .notBlank(),
     crsTransform: new Form.Field()
@@ -92,7 +94,8 @@ const mapStateToProps = state => ({
 })
 
 const mapRecipeToProps = recipe => ({
-    folderId: recipe.folderId
+    folderId: recipe.folderId,
+    recipeName: recipe.title || recipe.placeholder
 })
 
 class _Retrieve extends React.Component {
@@ -151,6 +154,7 @@ class _Retrieve extends React.Component {
                 {this.renderScale()}
                 {this.renderDestination()}
                 {destination.value === 'SEPAL' ? this.renderWorkspaceDestination() : null}
+                {destination.value === 'DRIVE' ? this.renderFilenamePrefix() : null}
                 {destination.value === 'GEE' ? this.renderAssetType() : null}
                 {destination.value === 'GEE' ? this.renderAssetDestination() : null}
                 {destination.value === 'GEE' ? this.renderSharing() : null}
@@ -268,6 +272,18 @@ class _Retrieve extends React.Component {
                 tooltip={msg('process.retrieve.form.workspacePath.tooltip')}
                 workspacePathInput={workspacePath}
                 onValidityCheckChange={this.onDestinationValidityCheckChange}
+            />
+        )
+    }
+
+    renderFilenamePrefix() {
+        const {inputs: {filenamePrefix}} = this.props
+        return (
+            <Form.Input
+                label={msg('process.retrieve.form.filenamePrefix.label')}
+                placeholder={msg('process.retrieve.form.filenamePrefix.placeholder')}
+                tooltip={msg('process.retrieve.form.filenamePrefix.tooltip')}
+                input={filenamePrefix}
             />
         )
     }
@@ -549,8 +565,8 @@ class _Retrieve extends React.Component {
         )
     }
     componentDidMount() {
-        const {defaultAssetType, defaultCrs, defaultScale, defaultShardSize, defaultFileDimensionsMultiple, defaultTileSize,
-            inputs: {assetType, sharing, crs, crsTransform, scale, shardSize, fileDimensionsMultiple, tileSize}} = this.props
+        const {defaultAssetType, defaultCrs, defaultScale, defaultShardSize, defaultFileDimensionsMultiple, defaultTileSize, recipeName,
+            inputs: {assetType, sharing, crs, crsTransform, scale, shardSize, fileDimensionsMultiple, tileSize, filenamePrefix}} = this.props
         const more = (crs.value && crs.value !== defaultCrs)
         || (crsTransform.value)
         || (shardSize.value && shardSize.value !== defaultShardSize)
@@ -577,6 +593,9 @@ class _Retrieve extends React.Component {
         }
         if (!sharing.value) {
             sharing.set('PRIVATE')
+        }
+        if (!filenamePrefix.value) {
+            filenamePrefix.set(recipeName)
         }
         this.update()
         this.reconcileSelection()
@@ -610,7 +629,7 @@ class _Retrieve extends React.Component {
     }
 
     retrieve(values) {
-        const outcome = this.props.submitRetrieveOutput({retrieveOptions: values, requestOf: sliceRequest, task: retrieveTask})
+        const outcome = this.props.submitRetrieveOutput({retrieveOptions: exportOptions(values), requestOf: sliceRequest, task: retrieveTask})
         if (outcome.status === DISPATCH_STARTED) {
             const {assetId, workspacePath} = values
             const folder = this.findFolder()
@@ -682,6 +701,10 @@ class _Retrieve extends React.Component {
         }
     }
 }
+
+// The form keeps a prefix entered for Drive through a switch of destination; only Drive names its files by it.
+const exportOptions = ({filenamePrefix, ...values}) =>
+    values.destination === 'DRIVE' ? {...values, filenamePrefix} : values
 
 export const Retrieve = compose(
     _Retrieve,

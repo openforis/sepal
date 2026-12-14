@@ -300,6 +300,40 @@ describe('submitting a Retrieve with explicit options', () => {
     })
 })
 
+// Earth Engine names the files exported to Drive after the recipe where no prefix is given, so the task names the prefix it
+// uses: the export and its task details agree.
+describe('naming the files exported to Drive', () => {
+    it.each([
+        ['none', undefined],
+        ['a cleared one', ''],
+        ['a blank one', '  ']
+    ])('names them after the recipe, given %s', (_case, filenamePrefix) => {
+        const {tasks: [task]} = submitPrefixed('DRIVE', filenamePrefix)
+
+        expect(task.params.image.filenamePrefix).toBe('A synthetic recipe')
+        expect(task.params.taskInfo.filenamePrefix).toBe('A synthetic recipe')
+    })
+
+    it('names them by the prefix given, trimmed', () => {
+        const {tasks: [task]} = submitPrefixed('DRIVE', ' field-plots ')
+
+        expect(task.params.image.filenamePrefix).toBe('field-plots')
+        expect(task.params.taskInfo.filenamePrefix).toBe('field-plots')
+    })
+
+    it('leaves a Workspace export\'s prefix as given', () => {
+        const {tasks: [task]} = submitPrefixed('SEPAL', ' field-plots ')
+
+        expect(task.params.image.filenamePrefix).toBe(' field-plots ')
+        expect(task.params.taskInfo.filenamePrefix).toBe(' field-plots ')
+    })
+
+    const submitPrefixed = (destination, filenamePrefix) => submitWith(
+        resolved({bands: [band('a', 'mean')]}),
+        {retrieveOptions: {destination, bands: ['a'], filenamePrefix}}
+    )
+})
+
 // The Retrieve panel has closed by the time the task service answers, so a rejection is reported by whoever
 // subscribed to the submission, or not at all.
 describe('a task service that rejects the submission', () => {

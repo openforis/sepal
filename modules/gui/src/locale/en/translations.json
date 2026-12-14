@@ -5490,14 +5490,14 @@
           "tooltip": "The size to tile the images into. If you're running out of memory, try with a smaller value."
         },
         "workspacePath": {
-          "label": "Workspace path",
-          "placeholder": "Enter workspace path...",
-          "tooltip": "Relative path in your workspace home directory where the image should be retrieved to"
+          "label": "Export folder",
+          "placeholder": "Enter export folder...",
+          "tooltip": "Path relative to your Workspace home. SEPAL creates this folder when the export starts. If it already exists, it must be empty."
         },
         "filenamePrefix": {
           "label": "Filename prefix",
           "placeholder": "Enter filename prefix...",
-          "tooltip": "Custom prefix that will be added to exported files"
+          "tooltip": "Names the files inside the export folder."
         }
       },
       "title": "Retrieve",
@@ -7263,8 +7263,8 @@
       "loadError": "Unable to load the workspace. Please try again.",
       "browser": {
         "tooltip": "Open workspace browser",
-        "title": "Workspace browser",
-        "path": "Destination",
+        "title": "Choose parent folder",
+        "path": "Export folder",
         "home": "Home",
         "filter.placeholder": "Filter by name",
         "createFolder": {

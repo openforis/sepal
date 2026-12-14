@@ -91,8 +91,12 @@ const validateDescription = (recipe, description) => {
 }
 
 // Authorized options carry the exact band names selected from the output and the applicable policies.
-const buildImageExportTask = (recipe, {retrieveOptions, pyramidingPolicy, title, includeTimeRange = true, visualizationBands}) => {
+const buildImageExportTask = (recipe, {retrieveOptions: options, pyramidingPolicy, title, includeTimeRange = true, visualizationBands}) => {
     const name = recipe.title || recipe.placeholder
+    // Drive names the files after the recipe where no prefix is given: the task names the prefix they are written with.
+    const retrieveOptions = options.destination === 'DRIVE'
+        ? {...options, filenamePrefix: options.filenamePrefix?.trim() || name}
+        : options
     const {destination, bands} = retrieveOptions
 
     const visualizations = recipeVisualizations(recipe, visualizationBands)
