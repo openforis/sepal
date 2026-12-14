@@ -125,8 +125,14 @@ class _UsageStatistics extends React.Component {
 
     renderMonthBreakdown(byInstanceType) {
         const {openMonth, popups} = this.state
+        // Without a box of its own, the detector leaves a table wider than the tooltip to scroll as the tooltip's
+        // content, its padding included on both sides.
         return (
-            <BlurDetector exclude={[this.openRow, popups[openMonth]]} autoBlurTimeout={POINTER_GRACE_MS} onBlur={this.close}>
+            <BlurDetector
+                exclude={[this.openRow, popups[openMonth]]}
+                autoBlurTimeout={POINTER_GRACE_MS}
+                onBlur={this.close}
+                style={{display: 'contents'}}>
                 <Keybinding keymap={{Escape: this.close}}>
                     <table className={styles.table}>
                         {this.renderHeader(msg('user.userDetails.form.usage.instanceType'))}
