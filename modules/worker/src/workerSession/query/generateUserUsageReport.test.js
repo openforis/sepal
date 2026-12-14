@@ -14,16 +14,26 @@ const row = overrides => ({
     ...overrides,
 })
 
-// rowsByMonth: 'YYYY-MM' → the rollup rows of the month starting then.
-const deps = (rowsByMonth = {}) => {
+const userRow = ({username, ...overrides}) => ({username, ...row(overrides)})
+
+// rowsByMonth and topUsersByMonth: 'YYYY-MM' → the rollup rows of the month starting then.
+const deps = (rowsByMonth = {}, topUsersByMonth = {}) => {
     const calls = []
+    const topUsersCalls = []
     return {
         calls,
+        topUsersCalls,
         deps: {
-            usageRepo: {userUsageRollup: async (...args) => {
-                calls.push(args)
-                return rowsByMonth[args[1].toISOString().slice(0, 7)] ?? []
-            }},
+            usageRepo: {
+                userUsageRollup: async (...args) => {
+                    calls.push(args)
+                    return rowsByMonth[args[1].toISOString().slice(0, 7)] ?? []
+                },
+                topUsersRollup: async (...args) => {
+                    topUsersCalls.push(args)
+                    return topUsersByMonth[args[0].toISOString().slice(0, 7)] ?? []
+                },
+            },
             instanceManager: {getInstanceTypes: () => [
                 {id: 'T3aSmall', name: 't3a.small', tag: 't1', hourlyCost: 0.0204},
                 {id: 'G5Xlarge', name: 'g5.xlarge', tag: 'g1', hourlyCost: 1.123},
@@ -117,4 +127,47 @@ test('unknown instance type falls back to its id as name, with no tag', async ()
     const [month] = (await generateUserUsageReport({username: 'alice'}, d)).months
     assert.equal(month.byInstanceType[0].name, 'Retired9000')
     assert.equal(month.byInstanceType[0].tag, null)
+})
+
+test('the global report lists each type\'s top users with their cost and usage', async () => {
+    const {deps: d} = deps({'2026-08': [row({hours: 10})]}, {'2026-08': [
+        userRow({username: 'alice', hours: 7}), userRow({username: 'bob', hours: 3}),
+    ]})
+    const [month] = (await generateUserUsageReport({username: null}, d)).months
+    assert.deepEqual(month.byInstanceType[0].topUsers, [
+        {username: 'alice', hours: 7, cost: 0.14, cpu: {avg: 20, max: 90}, ram: {avg: 10, max: 40},
+            gpu: null, netBytesPerS: 1000},
+        {username: 'bob', hours: 3, cost: 0.06, cpu: {avg: 20, max: 90}, ram: {avg: 10, max: 40},
+            gpu: null, netBytesPerS: 1000},
+    ])
+})
+
+test('top users are listed under their own type', async () => {
+    const {deps: d} = deps({'2026-08': [row(), row({instanceType: 'G5Xlarge'})]}, {'2026-08': [
+        userRow({username: 'alice', instanceType: 'G5Xlarge'}), userRow({username: 'bob'}),
+    ]})
+    const [month] = (await generateUserUsageReport({username: null}, d)).months
+    assert.deepEqual(
+        month.byInstanceType.map(({instanceType, topUsers}) => [instanceType, topUsers.map(({username}) => username)]),
+        [['T3aSmall', ['bob']], ['G5Xlarge', ['alice']]]
+    )
+})
+
+test('asks for the top 10 users of each month with usage', async () => {
+    const {topUsersCalls, deps: d} = deps({'2026-08': [row()]})
+    await generateUserUsageReport({username: null}, d)
+    assert.deepEqual(topUsersCalls, [[new Date('2026-08-01T00:00:00Z'), new Date('2026-09-01T00:00:00Z'), 10]])
+})
+
+test('a type with no top-user rows gets an empty list', async () => {
+    const {deps: d} = deps({'2026-08': [row()]})
+    const [month] = (await generateUserUsageReport({username: null}, d)).months
+    assert.deepEqual(month.byInstanceType[0].topUsers, [])
+})
+
+test('per-user reports carry no top users', async () => {
+    const {topUsersCalls, deps: d} = deps({'2026-08': [row()]}, {'2026-08': [userRow({username: 'alice'})]})
+    const [month] = (await generateUserUsageReport({username: 'alice'}, d)).months
+    assert.equal('topUsers' in month.byInstanceType[0], false)
+    assert.deepEqual(topUsersCalls, [])
 })

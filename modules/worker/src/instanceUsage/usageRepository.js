@@ -169,35 +169,57 @@ export class UsageRepository {
     userUsageRollup(username, fromTime, toTime) {
         return this.#db.withConnection(async connection => {
             const {rows} = await connection.query(
-                `SELECT instance_type,
-                    COUNT(*) AS hours,
-                    SUM(CASE WHEN cpu_avg IS NOT NULL THEN sample_count END) AS cpu_weight,
-                    SUM(cpu_avg * sample_count) AS cpu_sum,
-                    MAX(cpu_max) AS cpu_max,
-                    SUM(CASE WHEN ram_avg IS NOT NULL THEN sample_count END) AS ram_weight,
-                    SUM(ram_avg * sample_count) AS ram_sum,
-                    MAX(ram_max) AS ram_max,
-                    SUM(CASE WHEN gpu_avg IS NOT NULL THEN sample_count END) AS gpu_weight,
-                    SUM(gpu_avg * sample_count) AS gpu_sum,
-                    MAX(gpu_max) AS gpu_max,
-                    SUM(CASE WHEN net_avg_bytes_per_s IS NOT NULL THEN sample_count END) AS net_weight,
-                    SUM(net_avg_bytes_per_s * sample_count) AS net_sum
+                `SELECT instance_type, ${ROLLUP_COLUMNS}
                     FROM instance_usage_hourly
                     WHERE ${username == null ? 'hour >= $1 AND hour < $2' : 'username = $1 AND hour >= $2 AND hour < $3'}
                     GROUP BY instance_type
                     ORDER BY hours DESC`,
                 username == null ? [fromTime, toTime] : [username, fromTime, toTime]
             )
-            return rows.map(row => ({
-                instanceType: row.instance_type,
-                hours: Number(row.hours),
-                cpuWeight: Number(row.cpu_weight ?? 0), cpuSum: Number(row.cpu_sum ?? 0), cpuMax: toNumber(row.cpu_max),
-                ramWeight: Number(row.ram_weight ?? 0), ramSum: Number(row.ram_sum ?? 0), ramMax: toNumber(row.ram_max),
-                gpuWeight: Number(row.gpu_weight ?? 0), gpuSum: Number(row.gpu_sum ?? 0), gpuMax: toNumber(row.gpu_max),
-                netWeight: Number(row.net_weight ?? 0), netSum: Number(row.net_sum ?? 0),
-            }))
+            return rows.map(toRollup)
+        })
+    }
+
+    // The same rollup per user, keeping each type's `limit` users with the most hours.
+    topUsersRollup(fromTime, toTime, limit) {
+        return this.#db.withConnection(async connection => {
+            const {rows} = await connection.query(
+                `SELECT * FROM (
+                    SELECT instance_type, username, ${ROLLUP_COLUMNS},
+                        ROW_NUMBER() OVER (PARTITION BY instance_type ORDER BY COUNT(*) DESC, username) AS rank
+                        FROM instance_usage_hourly
+                        WHERE hour >= $1 AND hour < $2
+                        GROUP BY instance_type, username
+                ) ranked
+                    WHERE rank <= $3
+                    ORDER BY instance_type, rank`,
+                [fromTime, toTime, limit]
+            )
+            return rows.map(row => ({username: row.username, ...toRollup(row)}))
         })
     }
 }
+
+const ROLLUP_COLUMNS = `COUNT(*) AS hours,
+    SUM(CASE WHEN cpu_avg IS NOT NULL THEN sample_count END) AS cpu_weight,
+    SUM(cpu_avg * sample_count) AS cpu_sum,
+    MAX(cpu_max) AS cpu_max,
+    SUM(CASE WHEN ram_avg IS NOT NULL THEN sample_count END) AS ram_weight,
+    SUM(ram_avg * sample_count) AS ram_sum,
+    MAX(ram_max) AS ram_max,
+    SUM(CASE WHEN gpu_avg IS NOT NULL THEN sample_count END) AS gpu_weight,
+    SUM(gpu_avg * sample_count) AS gpu_sum,
+    MAX(gpu_max) AS gpu_max,
+    SUM(CASE WHEN net_avg_bytes_per_s IS NOT NULL THEN sample_count END) AS net_weight,
+    SUM(net_avg_bytes_per_s * sample_count) AS net_sum`
+
+const toRollup = row => ({
+    instanceType: row.instance_type,
+    hours: Number(row.hours),
+    cpuWeight: Number(row.cpu_weight ?? 0), cpuSum: Number(row.cpu_sum ?? 0), cpuMax: toNumber(row.cpu_max),
+    ramWeight: Number(row.ram_weight ?? 0), ramSum: Number(row.ram_sum ?? 0), ramMax: toNumber(row.ram_max),
+    gpuWeight: Number(row.gpu_weight ?? 0), gpuSum: Number(row.gpu_sum ?? 0), gpuMax: toNumber(row.gpu_max),
+    netWeight: Number(row.net_weight ?? 0), netSum: Number(row.net_sum ?? 0),
+})
 
 const toNumber = value => value == null ? null : Number(value)

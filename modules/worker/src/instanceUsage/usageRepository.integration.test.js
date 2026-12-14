@@ -195,6 +195,67 @@ describe('UsageRepository', () => {
         })
     })
 
+    describe('topUsersRollup', () => {
+        test('ranks each type\'s users by hours and keeps the top ones', async () => {
+            await givenHours({sessionId: 'a', username: 'alice', hours: ['07:00', '08:00', '09:00']})
+            await givenHours({sessionId: 'b', username: 'bob', hours: ['08:00', '09:00']})
+            await givenHours({sessionId: 'c', username: 'carol', hours: ['08:00']})
+            await givenHours({sessionId: 'g', username: 'carol', instanceType: GPU_INSTANCE_TYPE, hours: ['08:00']})
+
+            const rows = await repository.topUsersRollup(FROM_TIME, TO_TIME, 2)
+
+            const usersOf = type => rows
+                .filter(({instanceType}) => instanceType === type)
+                .map(({username, hours}) => [username, hours])
+            assert.deepEqual(usersOf(INSTANCE_TYPE), [['alice', 3], ['bob', 2]])
+            assert.deepEqual(usersOf(GPU_INSTANCE_TYPE), [['carol', 1]])
+        })
+
+        test('sums a user\'s hours across their sessions', async () => {
+            await givenHours({sessionId: SESSION_ID, hours: ['09:00']})
+            await givenHours({sessionId: ANOTHER_SESSION_ID, hours: ['08:00', '09:00']})
+
+            const rows = await repository.topUsersRollup(FROM_TIME, TO_TIME, 10)
+
+            assert.equal(rows.length, 1)
+            assert.partialDeepStrictEqual(rows[0], {instanceType: INSTANCE_TYPE, username: USERNAME, hours: 3})
+        })
+
+        test('weights each metric by sample count', async () => {
+            await givenRolledUpHour({hour: at('08:00'), sampleCount: 60, cpuAvg: 10})
+            await givenRolledUpHour({hour: at('09:00'), sampleCount: 30, cpuAvg: 40})
+
+            const [row] = await repository.topUsersRollup(FROM_TIME, TO_TIME, 10)
+
+            assert.equal(row.cpuWeight, 90)
+            assert.equal(row.cpuSum, 60 * 10 + 30 * 40)
+            assert.equal(row.gpuWeight, 0)
+            assert.equal(row.gpuMax, null)
+        })
+
+        test('breaks ties by username', async () => {
+            await givenHours({sessionId: 'b', username: 'bob', hours: ['09:00']})
+            await givenHours({sessionId: 'a', username: 'alice', hours: ['09:00']})
+
+            const rows = await repository.topUsersRollup(FROM_TIME, TO_TIME, 1)
+
+            assert.deepEqual(rows.map(({username}) => username), ['alice'])
+        })
+
+        test('leaves out hours outside the window', async () => {
+            await givenRolledUpHour({sessionId: 'early', hour: new Date(FROM_TIME.getTime() - 3600_000)})
+            await givenRolledUpHour({sessionId: 'later', hour: TO_TIME})
+
+            assert.deepEqual(await repository.topUsersRollup(FROM_TIME, TO_TIME, 10), [])
+        })
+
+        const givenHours = async ({hours, ...over}) => {
+            for (const hour of hours) {
+                await givenRolledUpHour({...over, hour: at(hour)})
+            }
+        }
+    })
+
     describe('busyWindowStats', () => {
         // `samples` counts the rows where cpu was actually measured — the coverage denominator the
         // busy verdict needs to tell "idle" from "not measured".

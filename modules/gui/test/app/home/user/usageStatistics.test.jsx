@@ -1,5 +1,5 @@
 // Whose usage the statistics show, and how, over the real store and widgets. The sessions gateway is the
-// boundary; each month's per-instance-type breakdown is read the way a user does, by hovering the month.
+// boundary; each month's per-instance-type breakdown is read the way a user does, by clicking the month.
 
 import {act} from 'react'
 import {createRoot} from 'react-dom/client'
@@ -15,6 +15,7 @@ import {EventShield} from '~/widget/eventShield'
 import {PortalContainer} from '~/widget/portal'
 import {stubPanelApi} from '~test/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {stubMessages} from '~test/stubMessages.test.fixtures'
+import {useLayoutBoxes} from '~test/widget/layout.test.fixtures'
 
 stubMessages((key, values) => key === 'user.userDetails.form.usage.avgMaxValue'
     ? `avg ${values.avg}%, max ${values.max}%`
@@ -33,15 +34,20 @@ stubPanelApi(() => ({
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
+// Popups align, and report it, only once elements have a size.
+useLayoutBoxes()
+
 const TOOLTIP_DELAY_MS = 750
 const TOOLTIP_CLOSE_MS = 1000
+// How long the pointer may be outside an open breakdown, crossing the gap between a row and its tooltip, say.
+const POINTER_GRACE_MS = 250
 
 let root, container, restoreStore
 
 beforeEach(() => {
     gateway.usage$.mockReset().mockReturnValue(of(usage))
     gateway.userUsage$.mockReset().mockReturnValue(of(usage))
-    gateway.globalUsage$.mockReset().mockReturnValue(of(usage))
+    gateway.globalUsage$.mockReset().mockReturnValue(of(globalUsage))
 })
 
 afterEach(() => {
@@ -89,15 +95,21 @@ describe('the usage statistics', () => {
     })
 
     // By tag, as the user picks a type everywhere else; an untagged type by its name.
-    it('shows a month\'s usage per instance type when it is hovered', () => {
+    it('shows a month\'s usage per instance type when it is clicked', () => {
         render()
 
-        const breakdown = hovered(monthRow('Aug 2026'), tooltip => rows(tooltip))
+        clicked(monthRow('Aug 2026'))
 
-        expect(breakdown).toEqual([
+        expect(rows(openTooltip())).toEqual([
             ['t1', '10', '$ 0.20', 'avg 12%, max 96%', 'avg 35%, max 50%', NOT_AVAILABLE, '1.00 kB/s'],
             ['m3.medium', '2', '—', 'avg 50%, max 80%', 'avg 60%, max 70%', NOT_AVAILABLE, '—']
         ])
+    })
+
+    it('shows nothing more when a month is only hovered', () => {
+        render()
+
+        expect(hovered(monthRow('Aug 2026'), tooltip => tooltip)).toBeNull()
     })
 
     it('places the average and maximum of a metric along its line, in the colour of the metric', () => {
@@ -159,6 +171,132 @@ describe('the usage statistics', () => {
     })
 })
 
+describe('the global usage statistics', () => {
+    it('keep a month\'s breakdown open once the month is clicked', () => {
+        render({global: true})
+
+        clicked(monthRow('Aug 2026'))
+        left(monthRow('Aug 2026'))
+
+        expect(rows(openTooltip()).map(([type]) => type)).toEqual(['t1', 'm3.medium'])
+    })
+
+    it('list an instance type\'s top users under it when it is clicked in the open breakdown', () => {
+        render({global: true})
+        clicked(monthRow('Aug 2026'))
+
+        clicked(typeRow('t1'))
+
+        expect(rows(openTooltip())).toEqual([
+            ['t1', '10', '$ 0.20', 'avg 12%, max 96%', 'avg 35%, max 50%', NOT_AVAILABLE, '1.00 kB/s'],
+            ['alice', '7', '$ 0.14', 'avg 30%, max 96%', 'avg 40%, max 50%', NOT_AVAILABLE, '1.00 kB/s'],
+            ['bob', '3', '$ 0.06', 'avg 2%, max 5%', 'avg 20%, max 25%', NOT_AVAILABLE, '—'],
+            ['m3.medium', '2', '—', 'avg 50%, max 80%', 'avg 60%, max 70%', NOT_AVAILABLE, '—']
+        ])
+    })
+
+    it('hide an instance type\'s top users when it is clicked again', () => {
+        render({global: true})
+        clicked(monthRow('Aug 2026'))
+        clicked(typeRow('t1'))
+
+        clicked(typeRow('t1'))
+
+        expect(breakdownLabels()).toEqual(['t1', 'm3.medium'])
+    })
+
+    it('list nothing under a type without top users', () => {
+        render({global: true})
+        clicked(monthRow('Aug 2026'))
+
+        clicked(typeRow('m3.medium'))
+
+        expect(breakdownLabels()).toEqual(['t1', 'm3.medium'])
+    })
+
+    it('show a breakdown again with no type expanded', () => {
+        render({global: true})
+        clicked(monthRow('Aug 2026'))
+        clicked(typeRow('t1'))
+        clicked(monthRow('Aug 2026'))
+
+        clicked(monthRow('Aug 2026'))
+
+        expect(breakdownLabels()).toEqual(['t1', 'm3.medium'])
+    })
+
+    it('close the open breakdown when the month is clicked again', () => {
+        render({global: true})
+        clicked(monthRow('Aug 2026'))
+
+        clicked(monthRow('Aug 2026'))
+        left(monthRow('Aug 2026'))
+
+        expect(openTooltip()).toBeNull()
+    })
+
+    it('close the open breakdown on a click elsewhere', () => {
+        render({global: true})
+        clicked(monthRow('Aug 2026'))
+
+        clicked(headerCell('user.userDetails.form.usage.month'))
+        left(monthRow('Aug 2026'))
+
+        expect(openTooltip()).toBeNull()
+    })
+
+    it('close the open breakdown once the pointer leaves it', () => {
+        render({global: true})
+        clicked(monthRow('Aug 2026'))
+
+        pointerAwayFor(monthRow('Aug 2026'), headerCell('user.userDetails.form.usage.month'), POINTER_GRACE_MS)
+
+        expect(openTooltip()).toBeNull()
+    })
+
+    it('keep the breakdown open when the pointer is back within a moment', () => {
+        render({global: true})
+        clicked(monthRow('Aug 2026'))
+
+        pointerAwayFor(monthRow('Aug 2026'), headerCell('user.userDetails.form.usage.month'), POINTER_GRACE_MS / 2)
+        pointerAwayFor(headerCell('user.userDetails.form.usage.month'), openTooltip(), POINTER_GRACE_MS)
+
+        expect(openTooltip()).not.toBeNull()
+    })
+
+    it('keep the breakdown open when its own edge is clicked', async () => {
+        render({global: true})
+        clicked(monthRow('Aug 2026'))
+        await aligned()
+
+        clicked(openTooltip())
+        left(monthRow('Aug 2026'))
+
+        expect(openTooltip()).not.toBeNull()
+    })
+
+    it('close the open breakdown on Escape', () => {
+        render({global: true})
+        clicked(monthRow('Aug 2026'))
+
+        act(() => document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'})))
+        left(monthRow('Aug 2026'))
+
+        expect(openTooltip()).toBeNull()
+    })
+})
+
+describe('a single user\'s usage statistics', () => {
+    it('list no users under an instance type that is clicked', () => {
+        render()
+        clicked(monthRow('Aug 2026'))
+
+        clicked(typeRow('t1'))
+
+        expect(breakdownLabels()).toEqual(['t1', 'm3.medium'])
+    })
+})
+
 const NOT_AVAILABLE = 'user.userDetails.form.usage.notAvailable'
 
 const render = props => {
@@ -198,6 +336,17 @@ const usage = {
     }]
 }
 
+const globalUsage = {
+    months: usage.months.map(({byInstanceType, ...month}) => ({
+        ...month,
+        byInstanceType: byInstanceType.map(type => ({...type, topUsers: []}))
+    }))
+}
+globalUsage.months[0].byInstanceType[0].topUsers = [
+    {username: 'alice', hours: 7, cost: 0.14, cpu: metric(30, 96), ram: metric(40, 50), gpu: null, netBytesPerS: 1000},
+    {username: 'bob', hours: 3, cost: 0.06, cpu: metric(2, 5), ram: metric(20, 25), gpu: null, netBytesPerS: null}
+]
+
 const rows = element => [...element.querySelector('table').querySelectorAll(':scope > tbody > tr')]
     .map(row => [...row.querySelectorAll('td')].map(cell =>
         cell.querySelector('[role=img]')?.getAttribute('aria-label') ?? cell.textContent
@@ -206,6 +355,57 @@ const rows = element => [...element.querySelector('table').querySelectorAll(':sc
 const headers = () => [...container.querySelectorAll('th')].map(({textContent}) => textContent)
 
 const monthRow = month => [...container.querySelectorAll('tbody > tr')].find(row => row.firstChild.textContent === month)
+
+const headerCell = label => [...container.querySelectorAll('th')].find(({textContent}) => textContent === label)
+
+const typeRow = tag => [...openTooltip().querySelectorAll('tbody > tr')].find(row => row.firstChild.textContent === tag)
+
+// The open tooltip; null when there is none.
+const openTooltip = () => document.querySelector('.rc-tooltip:not(.rc-tooltip-hidden) .rc-tooltip-inner')
+
+const breakdownLabels = () => rows(openTooltip()).map(([label]) => label)
+
+const clicked = element => {
+    vi.useFakeTimers()
+    try {
+        act(() => element.dispatchEvent(new MouseEvent('mouseover', {bubbles: true})))
+        act(() => vi.advanceTimersByTime(TOOLTIP_DELAY_MS))
+        act(() => element.dispatchEvent(new MouseEvent('mousedown', {bubbles: true})))
+        act(() => element.dispatchEvent(new MouseEvent('mouseup', {bubbles: true})))
+        act(() => element.dispatchEvent(new MouseEvent('click', {bubbles: true})))
+        act(() => vi.advanceTimersByTime(TOOLTIP_DELAY_MS))
+    } finally {
+        vi.useRealTimers()
+    }
+}
+
+// jsdom has no elementsFromPoint, which the scrollable reads on every pointer move.
+const pointerAwayFor = (from, to, ms) => {
+    vi.useFakeTimers()
+    document.elementsFromPoint = () => []
+    try {
+        act(() => from.dispatchEvent(new MouseEvent('mousemove', {bubbles: true})))
+        act(() => vi.advanceTimersByTime(100))
+        act(() => to.dispatchEvent(new MouseEvent('mousemove', {bubbles: true})))
+        act(() => vi.advanceTimersByTime(ms))
+    } finally {
+        delete document.elementsFromPoint
+        vi.useRealTimers()
+    }
+}
+
+// A shown popup aligns, and reports where, in a microtask.
+const aligned = () => act(async () => {})
+
+const left = element => {
+    vi.useFakeTimers()
+    try {
+        act(() => element.dispatchEvent(new MouseEvent('mouseout', {bubbles: true})))
+        act(() => vi.advanceTimersByTime(TOOLTIP_CLOSE_MS))
+    } finally {
+        vi.useRealTimers()
+    }
+}
 
 // What the tooltip of `element` shows while it is hovered, read by `read`.
 const hovered = (element, read) => {
