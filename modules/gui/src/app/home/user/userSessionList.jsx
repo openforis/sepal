@@ -17,6 +17,7 @@ import {ListItem} from '~/widget/listItem'
 import {NoData} from '~/widget/noData'
 import {Notifications} from '~/widget/notifications'
 import {SessionName} from '~/widget/sessionName'
+import {Tooltip} from '~/widget/tooltip'
 
 import {instanceSpecs} from '../instanceSpecs'
 import {SessionUsageChart} from './sessionUsageChart'
@@ -78,9 +79,34 @@ class _UserSessionList extends React.Component {
                 <div className={styles.name}>
                     <span className={styles.user}>{session.username}</span>
                     {name}
+                    {this.renderAdvice(session)}
                 </div>
             )
-            : name
+            : (
+                <>
+                    {name}
+                    {this.renderAdvice(session)}
+                </>
+            )
+    }
+
+    // The cheaper type the usage advice found, while the advice stands: "m16 → t1" read across the tag.
+    renderAdvice(session) {
+        const suggestedType = session.advice?.suggestedType
+        return suggestedType
+            ? (
+                <Tooltip msg={msg('user.userSession.advice.badge', {
+                    type: suggestedType.tag ?? suggestedType.name,
+                    suggestedCost: format.dollarsPerHour(suggestedType.hourlyCost),
+                    currentCost: format.dollarsPerHour(session.advice.currentHourlyCost)
+                })}>
+                    <span className={styles.advice}>
+                        <span className={styles.arrow}>→</span>
+                        {suggestedType.tag ?? suggestedType.name}
+                    </span>
+                </Tooltip>
+            )
+            : null
     }
 
     renderDescription(session) {
@@ -101,7 +127,6 @@ class _UserSessionList extends React.Component {
                 {this.renderCost(session)}
                 {this.renderDeadline(session)}
                 {this.renderClose(session)}
-                {this.renderAdvice(session)}
             </div>
         )
     }
@@ -160,19 +185,6 @@ class _UserSessionList extends React.Component {
             label: msg('user.userSession.deadline.stopping'),
             value: closeTime ? moment(closeTime).format('LT') : null,
             warning: !!closeTime
-        })
-    }
-
-    // The cheaper type the usage advice found for this session, while the advice stands.
-    renderAdvice(session) {
-        const suggestedType = session.advice?.suggestedType
-        return this.renderStat({
-            key: 'advice',
-            label: msg('user.userSession.advice.label'),
-            value: suggestedType
-                ? `${suggestedType.tag ?? suggestedType.name} (${format.dollarsPerHour(suggestedType.hourlyCost)})`
-                : null,
-            warning: !!suggestedType
         })
     }
 

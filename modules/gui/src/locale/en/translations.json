@@ -7103,7 +7103,7 @@
         "suggestion": "{type} would fit at {suggestedCost} instead of {currentCost}, saving about {daily} per 8-hour day",
         "restart": "Switching means starting a new session, so save your work first",
         "gotIt": "Got it",
-        "label": "Would fit"
+        "badge": "{type} would fit at {suggestedCost} instead of {currentCost}"
       },
       "stopAll": {
         "error": "Could not stop all sessions.",

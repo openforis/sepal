@@ -96,8 +96,7 @@ describe('the session list', () => {
             ['NET', '1.23 kB/s'],
             ['Cost', '$0.04'],
             ['Keep alive until', '—'],
-            ['Stops at', '—'],
-            ['Would fit', '—']
+            ['Stops at', '—']
         ])
     })
 
@@ -112,15 +111,28 @@ describe('the session list', () => {
             ['NET', '—'],
             ['Cost', '$0.04'],
             ['Keep alive until', '—'],
-            ['Stops at', '—'],
-            ['Would fit', '—']
+            ['Stops at', '—']
         ])
     })
 
-    it('names the cheaper type the usage advice found, with its price', () => {
-        render([aSession({advice: {state: 'NOTIFIED', suggestedType: {id: 'T3aSmall', tag: 't1', hourlyCost: 0.0204}}})])
+    it('points from the current type to the cheaper one the usage advice found', () => {
+        render([advisedSession()])
 
-        expect(stat(rows()[0], 'Would fit')).toBe('t1 ($0.02/h)')
+        expect(rows()[0].title.textContent).toBe('humble-robinm4→t1')
+    })
+
+    it('prices both types in the tooltip of the suggestion', () => {
+        render([advisedSession()])
+
+        const tooltip = hovered(suggestion(rows()[0]), inner => inner.textContent)
+
+        expect(tooltip).toBe('t1 would fit at $0.02/h instead of $0.19/h')
+    })
+
+    it('points nowhere without advice', () => {
+        render([aSession({name: 'humble-robin'})])
+
+        expect(rows()[0].title.textContent).toBe('humble-robint1')
     })
 
     it('reports the GPU of a GPU instance', () => {
@@ -318,6 +330,14 @@ const render = (list, {global, stoppingAll, onStopped} = {}) => {
         </Provider>
     ))
 }
+
+const advisedSession = () => aSession({
+    name: 'humble-robin',
+    instanceType: {...aSession().instanceType, name: 'm6a.xlarge', tag: 'm4', hourlyCost: 0.1926},
+    advice: {state: 'NOTIFIED', suggestedType: {id: 'T3aSmall', tag: 't1', hourlyCost: 0.0204}, currentHourlyCost: 0.1926},
+})
+
+const suggestion = row => row.title.querySelector(`.${styles.advice}`)
 
 const expiry = overrides => ({state: 'NONE', timeoutTime: '2026-08-17T09:22:26.000Z', notifiedTime: null, closeTime: null, ...overrides})
 
