@@ -27,6 +27,14 @@ describe('fitInstanceType', () => {
         assert.equal(fitFor(usage), null)
     })
 
+    test('never fits fast cores to a type whose cores are slower', () => {
+        const usage = aUsage({
+            instanceType: 'C8a4xlarge', coresHist: coresHistogram({12: 100}), activeMinutes: 100, peakRamGiB: 4,
+        })
+
+        assert.equal(fitFor(usage), null)
+    })
+
     test('the RAM peak, not the average, decides', () => {
         const fit = fitFor(aUsage({instanceType: 'M6a4xlarge', peakRamGiB: 40}))
 

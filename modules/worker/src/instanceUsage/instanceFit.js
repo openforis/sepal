@@ -8,6 +8,7 @@
 //   pulls the need below the bursts a session actually runs.
 // - RAM: the peak, since running out of it kills the work.
 // - GPU: used once it has been busy for a few minutes; unknown without GPU readings.
+// - Speed: cores are compared at the current type's per-core speed, never fitted to slower ones.
 
 import {CORES_EDGES, percentileEdge} from './usageBuckets.js'
 
@@ -55,7 +56,7 @@ export const fitInstanceType = ({needs, current, catalog, requirements = DEFAULT
         .filter(type => (type.ssdGB > 0) === (current.ssdGB > 0))
         .filter(type => gpuFits(type, needs, current, requirements))
         .filter(type => !BURSTABLE_TYPE_IDS.includes(type.id) || needs.cores <= BURSTABLE_MAX_CORES)
-        .filter(type => type.cpuCount >= Math.max(needs.cores, requirements.minCpuCount))
+        .filter(type => type.cpuCount >= Math.max(needs.cores * slowdown(current, type), requirements.minCpuCount))
         .filter(type => type.ramGiB >= Math.max(needs.ramGiB, requirements.minRamGiB))
         .reduce((cheapest, type) => !cheapest || type.hourlyCost < cheapest.hourlyCost ? type : cheapest, null)
     return fit && fit.hourlyCost < current.hourlyCost
@@ -75,6 +76,18 @@ export const usagePattern = (usage, current) => {
     }
     return 'oversized'
 }
+
+// The cores need is measured in the current type's cores. A candidate whose cores are slower needs
+// proportionally more of them to keep up, so a fast-core session is never fitted to slower cores for
+// less money but longer runs. Faster candidate cores are not credited: the fit stays conservative.
+// Burstable types are left out: their performance figure is the burst, and they are only ever offered
+// for loads far below a core.
+const slowdown = (current, type) =>
+    BURSTABLE_TYPE_IDS.includes(type.id) || BURSTABLE_TYPE_IDS.includes(current.id)
+        ? 1
+        : Math.max(1, perCore(current) / perCore(type))
+
+const perCore = ({performance, cpuCount}) => performance / cpuCount
 
 // Per-GPU utilisation is not stored, so a used multi-GPU type is never fitted to fewer GPUs.
 const gpuFits = (type, needs, current, requirements) => {
