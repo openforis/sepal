@@ -35,7 +35,7 @@ function start() {
     echo 'Joining already running dev-env...'
     docker exec -it sepal-dev bash
   else
-    SEPAL_CONFIG=${SEPAL_ENV:-~/.sepal}
+    export SEPAL_CONFIG=${SEPAL_ENV:-~/.sepal}
     if [ -d "$SEPAL_CONFIG" ]
     then
       if [ "$FORCE_REBUILD" -eq 1 ]

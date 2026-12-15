@@ -6,6 +6,10 @@
 
 *.tmp
 
+.env
+# Vite template the gui image builds with, not local settings
+!modules/gui/.env
+
 #Sepal binaries
 
 #Ansible
