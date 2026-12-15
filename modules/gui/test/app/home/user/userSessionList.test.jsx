@@ -68,20 +68,20 @@ describe('the session list', () => {
             aSession({id: 's2', name: 'lunar-owl', instanceType: {...aSession().instanceType, tag: 'm4'}})
         ])
 
-        expect(rows().map(row => tagParts(row.title.firstChild))).toEqual([['humble-robin', 't1'], ['lunar-owl', 'm4']])
+        expect(rows().map(row => tagParts(sessionTag(row)))).toEqual([['humble-robin', 't1'], ['lunar-owl', 'm4']])
     })
 
     it('titles a session with no name by its type alone', () => {
         render([aSession({name: null})])
 
-        expect(tagParts(rows()[0].title.firstChild)).toEqual(['t1'])
+        expect(tagParts(sessionTag(rows()[0]))).toEqual(['t1'])
     })
 
     it('sizes and prices the instance, without what only helps choosing one, in the tooltip of its name', () => {
         const instanceType = {...aSession().instanceType, ssdGB: 250, performance: 3}
         render([aSession({instanceType})])
 
-        const tooltip = hovered(rows()[0].title.firstChild, inner => inner.textContent)
+        const tooltip = hovered(sessionTag(rows()[0]), inner => inner.textContent)
 
         expect(tooltip).toBe('1 CPU · 2 GB · $0.02/h')
     })
@@ -118,7 +118,8 @@ describe('the session list', () => {
     it('points from the current type to the cheaper one the usage advice found', () => {
         render([advisedSession()])
 
-        expect(rows()[0].title.textContent).toBe('humble-robinm4→t1')
+        expect(rows()[0].title.textContent).toBe('humble-robinm4t1')
+        expect(suggestion(rows()[0]).querySelector('svg[data-icon="arrow-right"]')).not.toBeNull()
         expect(tagParts(suggestion(rows()[0]).querySelector(`.${sessionNameStyles.sessionName}`))).toEqual(['t1'])
     })
 
@@ -337,6 +338,9 @@ const advisedSession = () => aSession({
     instanceType: {...aSession().instanceType, name: 'm6a.xlarge', tag: 'm4', hourlyCost: 0.1926},
     advice: {state: 'NOTIFIED', suggestedType: {id: 'T3aSmall', tag: 't1', hourlyCost: 0.0204}, currentHourlyCost: 0.1926},
 })
+
+// The session's own tag: the first in its title, before any usage advice.
+const sessionTag = row => row.title.querySelector(`.${sessionNameStyles.sessionName}`)
 
 const suggestion = row => row.title.querySelector(`.${styles.advice}`)
 

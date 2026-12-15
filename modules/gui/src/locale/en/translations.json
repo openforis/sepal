@@ -7103,7 +7103,7 @@
         "idle": "Session {instance} has been mostly idle since it started",
         "oversized": "Session {instance} has needed at most {cores} cores and {ram} GB since it started",
         "gpuUnused": "The GPU on session {instance} has not been used since it started",
-        "suggestion": "{type} would fit at {suggestedCost} instead of {currentCost}, saving {hourly} (about {daily} per 8-hour day)",
+        "suggestion": "{type} would fit at {suggestedCost} instead of {currentCost}, saving {hourly}",
         "restart": "Switching means starting a new session, so save your work first",
         "gotIt": "Got it",
         "badge": "{type} would fit at {suggestedCost} instead of {currentCost}"

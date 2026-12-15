@@ -13,8 +13,6 @@ import {SessionName} from '~/widget/sessionName'
 
 const log = getLogger('sessionUsageAdviceMonitor')
 
-const WORKDAY_HOURS = 8
-
 const adviceId = sessionId => `usage-advice-${sessionId}`
 
 // SessionUsageAdviceMonitor — headless: turns the worker's usage advice into the in-app notification
@@ -75,8 +73,7 @@ const adviceContent = (data, acknowledge) => dismiss => {
                     type: <SessionName type={suggestedTypeName}/>,
                     suggestedCost: format.dollarsPerHour(suggestedHourlyCost),
                     currentCost: format.dollarsPerHour(currentHourlyCost),
-                    hourly: format.dollarsPerHour(wasteRatePerHour),
-                    daily: format.dollars(wasteRatePerHour * WORKDAY_HOURS)
+                    hourly: format.dollarsPerHour(wasteRatePerHour)
                 })}
             </div>
             <div>{msg('user.userSession.advice.restart')}</div>

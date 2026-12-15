@@ -77,7 +77,8 @@ describe('SessionUsageAdviceMonitor', () => {
             'Session crazy-bananam16 has needed at most 2 cores and 6 GB since it started'
         )
         const content = show(notification.content(() => {})).textContent
-        expect(content).toContain('m4 would fit at $0.19/h instead of $0.77/h, saving $0.58/h (about $4.62 per 8-hour day)')
+        expect(content).toContain('m4 would fit at $0.19/h instead of $0.77/h, saving $0.58/h')
+        expect(content).not.toContain('8-hour')
         expect(content).toContain('Switching means starting a new session, so save your work first')
         expect(notification.timeout).toBe(0)
     })

@@ -83,10 +83,10 @@ class _UserSessionList extends React.Component {
                 </div>
             )
             : (
-                <>
+                <span className={styles.title}>
                     {name}
                     {this.renderAdvice(session)}
-                </>
+                </span>
             )
     }
 
@@ -97,7 +97,7 @@ class _UserSessionList extends React.Component {
         return suggestedType
             ? (
                 <span className={styles.advice}>
-                    <span className={styles.arrow}>→</span>
+                    <Icon name='arrow-right' variant='warning'/>
                     <SessionName type={suggestedType.tag ?? suggestedType.name}/>
                     <Icon
                         name='triangle-exclamation'

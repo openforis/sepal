@@ -1,7 +1,13 @@
 .name {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: .5rem;
+}
+
+/* The session's tag, and the usage advice after it, centred on one line */
+.title {
+    display: inline-flex;
+    align-items: center;
 }
 
 .user {
@@ -54,13 +60,6 @@
     gap: .5rem;
     margin-left: .5rem;
     white-space: nowrap;
-}
-
-.arrow {
-    font-size: 1.5rem;
-    line-height: 1rem;
-    font-weight: bold;
-    color: var(--warning-color);
 }
 
 /* Rows such as CrudItem turn pointer events off for their content, which would disable the tooltip. */
