@@ -5,6 +5,7 @@ import {forkJoin} from 'rxjs'
 
 import {actionBuilder} from '~/action-builder'
 import api from '~/apiRegistry'
+import {needsInstance} from '~/appAvailability'
 import {appList} from '~/apps'
 import {compose} from '~/compose'
 import {connect} from '~/connect'
@@ -37,8 +38,6 @@ const appLabel = ({label, path}) => label || path
 const mapStateToProps = state => ({
     runningApps: selectFrom(state, 'apps.tabs')
 })
-
-const SANDBOX_ENDPOINTS = ['shiny', 'jupyter', 'rstudio']
 
 class _App extends React.Component {
     state = {
@@ -125,13 +124,9 @@ class _App extends React.Component {
         })
     }
 
-    needsInstance(app) {
-        return SANDBOX_ENDPOINTS.includes(app.endpoint)
-    }
-
     runApp(app) {
         const {runningApps} = this.props
-        if (!this.needsInstance(app)) {
+        if (!needsInstance(app)) {
             // Docker apps are unrestricted — isolated per-copy containers, any number of
             // copies. Only a `single` app's open tab is focused rather than duplicated.
             const runningApp = _.find(runningApps, runningApp => runningApp.path === app.path)

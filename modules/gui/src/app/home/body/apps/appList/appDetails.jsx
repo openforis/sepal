@@ -1,6 +1,8 @@
 import PropTypes from 'prop-types'
+import {useSelector} from 'react-redux'
 
 import {formatCatalogDate, removalDate, unavailableReason} from '~/appAvailability'
+import {select} from '~/store'
 import {getLanguage, msg} from '~/translate'
 import {isServiceAccount} from '~/user'
 import {Markdown} from '~/widget/markdown'
@@ -44,13 +46,16 @@ export const AppDetails = props => {
 }
 
 const Availability = ({app}) => {
-    switch (unavailableReason(app, {serviceAccount: isServiceAccount()})) {
+    const budgetExceeded = useSelector(() => select('user.budgetExceeded'))
+    switch (unavailableReason(app, {serviceAccount: isServiceAccount(), budgetExceeded})) {
         case 'retired':
             return <Message className={styles.availability} type='warning' icon='box-archive' text={retirementNotice(app)}/>
         case 'disabled':
             return <Message className={styles.availability} type='warning' icon='triangle-exclamation' text={msg('apps.unavailable.disabled')}/>
         case 'googleAccountRequired':
             return <Message className={styles.availability} type='warning' icon='triangle-exclamation' text={msg('apps.unavailable.googleAccountRequired')}/>
+        case 'budgetExceeded':
+            return <Message className={styles.availability} type='warning' icon='dollar-sign' text={msg('user.quotaUpdate.info')}/>
         default:
             return null
     }

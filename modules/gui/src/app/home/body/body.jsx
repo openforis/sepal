@@ -1,10 +1,8 @@
 // import PropTypes from 'prop-types'
 import {useEffect} from 'react'
-import {useSelector} from 'react-redux'
 import {useLocation, useNavigate} from 'react-router'
 
 import {Maps} from '~/app/home/map/maps'
-import {select} from '~/store'
 import {msg} from '~/translate'
 import {Notifications} from '~/widget/notifications'
 import {CenteredProgress} from '~/widget/progress'
@@ -22,12 +20,9 @@ import {Users} from './users/users'
 export const Body = ({className}) => {
     const location = useLocation()
     const navigate = useNavigate()
-    const budgetExceeded = useSelector(() => select('user.budgetExceeded'))
 
     useEffect(() => {
-        const oldProcessPath = location.pathname === '/-/process'
-        const allowedWhenBudgetExceeded = ['/', '/-/browse', '/-/users'].includes(location.pathname)
-        if (oldProcessPath || (budgetExceeded && !allowedWhenBudgetExceeded)) {
+        if (location.pathname === '/-/process') {
             navigate('/')
         }
     }, [])
