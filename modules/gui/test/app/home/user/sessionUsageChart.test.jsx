@@ -86,6 +86,32 @@ describe('the session usage chart', () => {
         expect(keys(container)).toEqual([CPU, RAM, GPU])
     })
 
+    it('plots VRAM too when the GPU memory was measured', () => {
+        sessionUsage$.mockReturnValue(of({samples: VRAM_SAMPLES}))
+
+        const container = render(aSession({instanceType: {gpuCount: 1}}))
+
+        expect(lastGraph().data[0]).toEqual([new Date(VRAM_SAMPLES[0].time), 10, 20, 50, 25])
+        expect(keys(container)).toEqual([CPU, RAM, GPU, VRAM])
+    })
+
+    it('leaves VRAM out when the GPU memory was not measured', () => {
+        sessionUsage$.mockReturnValue(of({samples: SAMPLES}))
+
+        const container = render(aSession({instanceType: {gpuCount: 1}}))
+
+        expect(keys(container)).toEqual([CPU, RAM, GPU])
+    })
+
+    it('draws VRAM in a colour of its own', () => {
+        sessionUsage$.mockReturnValue(of({samples: VRAM_SAMPLES}))
+
+        render(aSession({instanceType: {gpuCount: 1}}))
+
+        const seriesColors = ['cpu', 'ram', 'gpu', 'vram'].map(key => lastGraph().series[key].color)
+        expect(new Set(seriesColors).size).toBe(4)
+    })
+
     it('draws each series in the colour of its key', () => {
         sessionUsage$.mockReturnValue(of({samples: SAMPLES}))
 
@@ -180,6 +206,7 @@ describe('the session usage chart', () => {
 const CPU = 'user.userSession.usage.cpu'
 const RAM = 'user.userSession.usage.ram'
 const GPU = 'user.userSession.usage.gpu'
+const VRAM = 'user.userSession.usage.vram'
 
 const keys = container => [...container.querySelectorAll('button')].map(({textContent}) => textContent)
 
@@ -199,3 +226,5 @@ const SAMPLES = [
 ]
 
 const NEXT_SAMPLE = {time: '2026-08-17T07:03:00.000Z', cpuPct: 50, ramPct: 60, gpuPct: 70, netBytesPerS: 300}
+
+const VRAM_SAMPLES = SAMPLES.map((sample, i) => ({...sample, gpuRamPct: [25, 35][i]}))

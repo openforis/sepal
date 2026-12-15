@@ -69,6 +69,7 @@ export class UsageRepository {
                 `SELECT MAX(sample_time) AS sample_time,
                     round(AVG(cpu_pct), 6) AS cpu_pct, round(AVG(ram_pct), 6) AS ram_pct,
                     round(AVG(gpu_pct), 6) AS gpu_pct,
+                    round(AVG(gpu_ram_bytes)) AS gpu_ram_bytes,
                     round(AVG(net_rx_bytes_per_s + net_tx_bytes_per_s), 4) AS net_bytes_per_s
                     FROM instance_usage_sample
                     WHERE session_id = $1 AND sample_time >= $2
@@ -81,6 +82,7 @@ export class UsageRepository {
                 cpuPct: toNumber(row.cpu_pct),
                 ramPct: toNumber(row.ram_pct),
                 gpuPct: toNumber(row.gpu_pct),
+                gpuRamBytes: toNumber(row.gpu_ram_bytes),
                 netBytesPerS: toNumber(row.net_bytes_per_s),
             }))
         })

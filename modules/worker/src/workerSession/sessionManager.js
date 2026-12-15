@@ -57,7 +57,8 @@ const log = getLogger('worker/sessionManager')
 //                       its latest resource-usage sample (optional — the report works without it).
 //   expiryPolicy     — the session-expiration settings (mode + every extension magnitude); the
 //                       single source for how far each event moves a deadline.
-//   instanceTypeById — instance types by id, for the expiry emails.
+//   instanceTypeById — instance types by id, for the expiry emails and the GPU memory share of the
+//                      usage chart.
 //   sendEmail        — outbound-email shim (../email.js); injectable so tests can assert sends.
 //   manageUrl        — session → the tokenised management link in the expiry email.
 //   expiryMetrics    — {wouldHaveClosed(session)}; the notify-mode counter worth watching during
@@ -315,7 +316,7 @@ const createSessionManager = ({
         })
     const generateUserUsageReport = query =>
         _generateUserUsageReport(query, {usageRepo, instanceManager, clock, hourlyRetentionDays: usageHourlyRetentionDays})
-    const sessionUsageHistory = query => _sessionUsageHistory(query, {repo, usageRepo, clock})
+    const sessionUsageHistory = query => _sessionUsageHistory(query, {repo, usageRepo, instanceTypeById, clock})
     const findSessionByApiKey = apiKey => _findSessionByApiKey(apiKey, {repo})
     const allOpenSessions = () => _allOpenSessions(null, {repo})
 

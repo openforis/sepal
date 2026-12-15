@@ -235,6 +235,11 @@ describe('instanceTypes gpuCount count', () => {
         assert.equal(g5xlarge.gpuCount, 1)
     })
 
+    it('gives g5 types the memory of their GPUs, 24 GiB each', () => {
+        const gpuRamGiB = name => INSTANCE_TYPES.find(type => type.name === name).gpuRamGiB
+        assert.deepEqual(['g5.xlarge', 'g5.2xlarge', 'g5.12xlarge', 't3a.small'].map(gpuRamGiB), [24, 24, 96, 0])
+    })
+
     it('non-g5 types have no gpus', () => {
         INSTANCE_TYPES
             .filter(({name}) => !name.startsWith('g5.'))

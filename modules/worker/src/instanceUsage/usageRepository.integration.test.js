@@ -98,6 +98,15 @@ describe('UsageRepository', () => {
             assert.equal(bucket.netBytesPerS, 1.6667)
         })
 
+        test('averages the GPU memory used per bucket', async () => {
+            await repository.insertSample(gpuSample({sampleTime: at('09:00'), gpuPct: 10, gpuRamBytes: 2 * GIB}))
+            await repository.insertSample(gpuSample({sampleTime: at('09:01'), gpuPct: 20, gpuRamBytes: 4 * GIB}))
+
+            const [bucket] = await repository.sessionHistory(GPU_SESSION_ID, {fromTime: at('09:00'), bucketSeconds: 120})
+
+            assert.equal(bucket.gpuRamBytes, 3 * GIB)
+        })
+
         test('sums the network counters, and reports no GPU where none was measured', async () => {
             await repository.insertSample(aSample({netRxBytesPerS: 100, netTxBytesPerS: 200, gpuPct: null}))
 

@@ -19,13 +19,15 @@ const REFRESH_INTERVAL_MS = 60000
 const SERIES = [
     {key: 'cpu', value: 'cpuPct', color: USAGE_COLORS.cpu},
     {key: 'ram', value: 'ramPct', color: USAGE_COLORS.ram},
-    {key: 'gpu', value: 'gpuPct', color: USAGE_COLORS.gpu, gpuOnly: true}
+    {key: 'gpu', value: 'gpuPct', color: USAGE_COLORS.gpu, gpuOnly: true},
+    // GPU memory as a share of the instance's, only where the sampler measured it.
+    {key: 'vram', value: 'gpuRamPct', color: USAGE_COLORS.vram, gpuOnly: true, measuredOnly: true}
 ]
 
 // Neutral grey at low alpha reads on either theme's background.
 const GRID_LINE_COLOR = 'hsla(0, 0%, 50%, .25)'
 
-// A session's CPU, RAM and GPU usage since it started, drawn like the histogram in the
+// A session's CPU, RAM, GPU and GPU memory usage since it started, drawn like the histogram in the
 // visualization parameters.
 class _SessionUsageChart extends React.Component {
     state = {
@@ -144,7 +146,10 @@ class _SessionUsageChart extends React.Component {
 
     series() {
         const {session} = this.props
-        return SERIES.filter(({gpuOnly}) => !gpuOnly || session.instanceType?.gpuCount)
+        const {samples} = this.state
+        return SERIES
+            .filter(({gpuOnly}) => !gpuOnly || session.instanceType?.gpuCount)
+            .filter(({measuredOnly, value}) => !measuredOnly || samples?.some(sample => sample[value] != null))
     }
 
     startTime() {
