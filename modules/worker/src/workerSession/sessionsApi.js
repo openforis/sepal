@@ -19,7 +19,7 @@ import {storedUsername} from '#sepal/username'
 import {launchFailureCode} from '../hostingService/instanceLaunchErrors.js'
 import {instanceName} from '../instanceName.js'
 import {round2} from '../round.js'
-import {State} from './workerSession.js'
+import {AdviceState, State} from './workerSession.js'
 
 const SANDBOX = 'sandbox'
 
@@ -167,13 +167,28 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
             : null,
     })
 
+    // adviceAsMap — the usage advice while it stands: raised, emailed or acknowledged. Resolved advice
+    // no longer applies, and advice naming a type the catalog has dropped cannot be acted on.
+    const adviceAsMap = (session, instanceType, suggestedType) => {
+        const standing = [AdviceState.NOTIFIED, AdviceState.EMAILED, AdviceState.DISMISSED]
+        if (!standing.includes(session.adviceState) || !suggestedType) {
+            return null
+        }
+        const {id, tag, name, description, hourlyCost} = suggestedType
+        return {
+            state: session.adviceState,
+            suggestedType: {id, tag, name, description, hourlyCost},
+            currentHourlyCost: instanceType.hourlyCost,
+        }
+    }
+
     // sshLogin — `alice+humble-robin@ssh.sepal.io`, which the ssh-gateway routes straight to this
     // instance's sandbox. The gateway has its own address, not the web one; where none is
     // configured, only the part before the @ can be given.
     const sshLogin = (username, name) =>
         `${username}+${name}${sshHost ? `@${sshHost}` : ''}`
 
-    const sessionAsMap = (session, instanceType, username, forCurrentUser) => {
+    const sessionAsMap = (session, instanceType, suggestedType, username, forCurrentUser) => {
         const name = instanceName(session.id)
         return {
             id: session.id,
@@ -198,6 +213,7 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
             verdict: session.verdict ?? 'unknown',
             usage: usageAsMap(session.usage),
             expiry: expiryAsMap(session),
+            advice: adviceAsMap(session, instanceType, suggestedType),
         }
     }
 
@@ -207,7 +223,13 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
         )
         return {
             sessions: report.sessions.map(session =>
-                sessionAsMap(session, instanceTypeById[session.instanceType], username ?? session.username, forCurrentUser)),
+                sessionAsMap(
+                    session,
+                    instanceTypeById[session.instanceType],
+                    instanceTypeById[session.adviceInstanceType],
+                    username ?? session.username,
+                    forCurrentUser
+                )),
             instanceTypes: report.instanceTypes.map(it => instanceTypeAsMap(it, username, forCurrentUser)),
         }
     }
@@ -470,6 +492,12 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
         ctx.status = 204
     }
 
+    const dismissAdvice = async ctx => {
+        const {username} = selfUser(ctx)
+        await sessionManager.dismissUsageAdvice({sessionId: ctx.params.sessionId, username})
+        ctx.status = 204
+    }
+
     // ── email management link (UNAUTHENTICATED — the token carries its own authority) ──────────
     // The mail carries ONE link. The GET renders the page offering both choices and MUST NOT
     // mutate anything: mail-client link scanners, corporate URL-rewriting proxies and preview
@@ -596,6 +624,7 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
         extendNow,
         openExtension,
         dismissExpiry,
+        dismissAdvice,
         expiryPage,
         redeemExpiryToken,
         // close

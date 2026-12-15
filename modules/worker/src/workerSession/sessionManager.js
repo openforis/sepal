@@ -260,6 +260,15 @@ const createSessionManager = ({
         return dismissed
     }
 
+    // "Got it" on the usage advice: no email follows. The session itself is untouched.
+    const dismissUsageAdvice = async ({sessionId, username}) => {
+        const dismissed = await repo.dismissAdvice(sessionId, username)
+        if (dismissed) {
+            emitChanged({username})
+        }
+        return dismissed
+    }
+
     // The email link's extension, guarded on the notified_time its token was signed against so two
     // concurrent clicks redeem it once.
     const redeemExtension = async ({sessionId, notifiedTime}) => {
@@ -425,6 +434,7 @@ const createSessionManager = ({
         openExtension,
         manualExtension,
         dismissExpiryNotification,
+        dismissUsageAdvice,
         instanceDescription,
         redeemExtension,
         redeemTermination,

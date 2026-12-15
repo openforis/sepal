@@ -67,6 +67,8 @@ const registerSessionRoutes = (router, api) => router
     .post('/sessions/session/:sessionId/extend-now', requireAuth, api.extendNow)
     .post('/sessions/session/:sessionId/opened', requireAuth, api.openExtension)
     .post('/sessions/session/:sessionId/dismiss-expiry', requireAuth, api.dismissExpiry)
+    // "Got it" on the usage advice — no email follows.
+    .post('/sessions/session/:sessionId/dismiss-advice', requireAuth, api.dismissAdvice)
     // POST app association — BEFORE the bare heartbeat route so /app isn't swallowed.
     .post('/sessions/session/:sessionId/app', requireAuth, api.associateApp)
     // POST start an on-demand sandbox server — BEFORE the bare heartbeat route, for the same
