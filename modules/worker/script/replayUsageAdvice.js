@@ -116,18 +116,27 @@ const add = (usage, reading, instanceType) => {
     }
 }
 
-// More RAM than the suggested type has at any minute, more cores averaged over any 5-minute window,
-// or GPU use on a suggestion without a GPU.
+// More RAM than the suggested type has at any minute, more work averaged over any 5-minute window
+// than it can do, or GPU use on a suggestion without a GPU.
 const exceeds = (readings, suggested, instanceType) => {
     const ramExceeded = readings.some(({ramGiB}) => ramGiB > suggested.ramGiB)
     const gpuExceeded = suggested.gpuCount === 0 && readings.some(({gpuPct}) => gpuPct >= ACTIVE_GPU_PCT)
     const coresExceeded = readings.some((_, i) => {
         const window = readings.slice(i, i + TICK_MINUTES).filter(({cpuPct}) => cpuPct != null)
         const avgCores = window.reduce((sum, {cpuPct}) => sum + cpuPct * instanceType.cpuCount / 100, 0) / (window.length || 1)
-        return window.length === TICK_MINUTES && avgCores > suggested.cpuCount
+        return window.length === TICK_MINUTES && avgCores > capacity(suggested, instanceType)
     })
     return ramExceeded ? 'ram' : coresExceeded ? 'cores' : gpuExceeded ? 'gpu' : null
 }
+
+// What the suggested type can do, in cores of the session's own type: its core count, scaled by how
+// fast its cores are against the session's. A burstable type sustains 20% of each of its two cores.
+const capacity = (suggested, instanceType) =>
+    BURSTABLE_TYPE_IDS.includes(suggested.id)
+        ? 0.4
+        : suggested.cpuCount * Math.min(1, (suggested.performance / suggested.cpuCount) / (instanceType.performance / instanceType.cpuCount))
+
+const BURSTABLE_TYPE_IDS = ['T3aSmall', 'T3aMedium']
 
 const report = (outcomes, policy) => {
     const advised = outcomes.filter(({advised}) => advised)
