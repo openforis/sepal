@@ -6,6 +6,7 @@ import {configureNoLogging} from '#sepal/log'
 import {dirName} from '#sepal/path'
 import {createTestDb} from '#sepal/testSupport/db/testDb'
 
+import {bucketIndex, CORES_EDGES, GPU_EDGES, RAM_EDGES_GIB} from './usageBuckets.js'
 import {UsageRepository} from './usageRepository.js'
 
 // The clock is pinned, so the rollup and retention windows are exact. Hourly rows are written directly
@@ -22,7 +23,7 @@ describe('UsageRepository', () => {
 
     beforeEach(async () => {
         await testDb.reset()
-        repository = new UsageRepository(testDb.db, () => NOW)
+        repository = new UsageRepository(testDb.db, () => NOW, {cpuCountByType: CPU_COUNT_BY_TYPE})
     })
 
     after(() => testDb?.remove())
@@ -137,6 +138,80 @@ describe('UsageRepository', () => {
                 rows.map(row => new Date(row.hour).toISOString()),
                 [at('09:00').toISOString()]
             )
+        })
+
+        test('buckets each minute by absolute cores, RAM GiB and GPU percent', async () => {
+            await repository.insertSample(aSample({
+                instanceType: SIXTEEN_CORE_TYPE, sampleTime: at('09:10'), cpuPct: 50, ramBytes: 3 * GIB,
+            }))
+            await repository.insertSample(aSample({
+                instanceType: SIXTEEN_CORE_TYPE, sampleTime: at('09:20'), cpuPct: 0, ramBytes: Math.round(0.2 * GIB),
+            }))
+
+            await repository.rollupHours(2)
+
+            const [row] = await storedHourlyRows()
+            assert.equal(row.cores_hist[bucketIndex(8, CORES_EDGES)], 1)
+            assert.equal(row.cores_hist[0], 1)
+            assert.equal(row.ram_hist[bucketIndex(3, RAM_EDGES_GIB)], 1)
+            assert.equal(row.ram_hist[0], 1)
+            assert.equal(row.gpu_hist, null)
+            assert.equal(row.active_minutes, 1)
+            assert.equal(row.gpu_active_minutes, 0)
+        })
+
+        test('counts a minute active on network alone', async () => {
+            await repository.insertSample(aSample({cpuPct: 0, netRxBytesPerS: 60000, netTxBytesPerS: 0}))
+
+            await repository.rollupHours(2)
+
+            const [row] = await storedHourlyRows()
+            assert.equal(row.active_minutes, 1)
+        })
+
+        test('buckets GPU percent and counts the minutes the GPU was used', async () => {
+            await repository.insertSample(gpuSample({sampleTime: at('09:10'), cpuPct: 0, gpuPct: 40}))
+            await repository.insertSample(gpuSample({sampleTime: at('09:20'), cpuPct: 0, gpuPct: 0}))
+
+            await repository.rollupHours(2)
+
+            const [row] = await storedHourlyRows()
+            assert.equal(row.gpu_hist.length, GPU_EDGES.length + 1)
+            assert.equal(row.gpu_hist[bucketIndex(40, GPU_EDGES)], 1)
+            assert.equal(row.gpu_hist[0], 1)
+            assert.equal(row.gpu_active_minutes, 1)
+        })
+
+        test('leaves the cores histogram out for an instance type it does not know', async () => {
+            await repository.insertSample(aSample({instanceType: 'Retired', cpuPct: 50}))
+
+            await repository.rollupHours(2)
+
+            const [row] = await storedHourlyRows()
+            assert.equal(row.cores_hist, null)
+            assert.notEqual(row.active_minutes, null)
+        })
+    })
+
+    describe('rollupMissingHistograms', () => {
+        test('re-rolls the hours rolled up before histograms existed, once', async () => {
+            await repository.insertSample(aSample({sampleTime: at('09:10'), cpuPct: 0}))
+            await givenRolledUpHour({sessionId: SESSION_ID, hour: at('09:00')})
+
+            const first = await repository.rollupMissingHistograms(30)
+            const second = await repository.rollupMissingHistograms(30)
+
+            const [row] = await storedHourlyRows()
+            assert.equal(first, 1)
+            assert.equal(second, 0)
+            assert.equal(row.active_minutes, 0)
+            assert.equal(row.cores_hist.length, CORES_EDGES.length + 1)
+        })
+
+        test('leaves alone hours whose samples are gone', async () => {
+            await givenRolledUpHour({sessionId: SESSION_ID, hour: at('09:00')})
+
+            assert.equal(await repository.rollupMissingHistograms(30), 0)
         })
     })
 
@@ -361,6 +436,9 @@ describe('UsageRepository', () => {
     const ANOTHER_USERNAME = 'bob'
     const INSTANCE_TYPE = 'T3aSmall'
     const GPU_INSTANCE_TYPE = 'G5Xlarge'
+    const SIXTEEN_CORE_TYPE = 'M6a4xlarge'
+    const CPU_COUNT_BY_TYPE = {[INSTANCE_TYPE]: 2, [GPU_INSTANCE_TYPE]: 4, [SIXTEEN_CORE_TYPE]: 16}
+    const GIB = 2 ** 30
 
     const MIGRATIONS_PATH = join(dirName(import.meta.url), '../../migrations')
 })

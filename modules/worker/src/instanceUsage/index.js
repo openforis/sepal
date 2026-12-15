@@ -2,7 +2,8 @@
 //
 // Schedulers (fixed-delay, immediate first run — same pattern as workerSession/index.js):
 //   @samplingIntervalSeconds (default 60s): SampleInstances
-//   @1h:  RollupUsage (2-hour heal window — a worker restart cannot lose an hour)
+//   @1h:  RollupUsage (2-hour heal window — a worker restart cannot lose an hour — then the hours
+//         still missing histograms, while their samples are kept)
 //   @24h: PruneUsage (raw samples: sampleRetentionDays; hourly rollups: hourlyRetentionDays)
 //
 // DO NOT auto-start on import. main.js calls start() explicitly.
@@ -45,7 +46,10 @@ const createInstanceUsageComponent = ({
             terminals, verdicts, policy: expiryPolicy, clock,
         })
 
-    const rollup = () => usageRepo.rollupHours(ROLLUP_HEAL_HOURS)
+    const rollup = async () => {
+        await usageRepo.rollupHours(ROLLUP_HEAL_HOURS)
+        await usageRepo.rollupMissingHistograms(sampleRetentionDays)
+    }
 
     const prune = async () => {
         const samples = await usageRepo.pruneSamples(sampleRetentionDays)

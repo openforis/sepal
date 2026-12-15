@@ -57,13 +57,14 @@ const main = async () => {
     const workerSessionRepository = new WorkerSessionRepository(db, clock, sessionAppRepository)
     const sandboxSessionApiKey = createWorkerSessionApiKey(workerSessionRepository)
 
-    const usageRepository = new UsageRepository(db, clock)
-
     // Constructing the hosting service NEVER calls live AWS; that only happens on
     // provider.start()/launch.
     const sandboxUsers = createSandboxUserClient(config)
     const hostingService = createHostingService(config, {sandboxSessionApiKey, sandboxUsers})
     const {instanceProvider, instanceProvisioner, instanceTypes} = hostingService
+    const usageRepository = new UsageRepository(db, clock, {
+        cpuCountByType: Object.fromEntries(instanceTypes.map(({id, cpuCount}) => [id, cpuCount])),
+    })
 
     const claimRepository = new ClaimRepository(db)
 

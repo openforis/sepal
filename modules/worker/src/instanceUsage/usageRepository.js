@@ -5,14 +5,17 @@
 import {storedUsername} from '#sepal/username'
 
 import {DAY_MS, HOUR_MS} from '../time.js'
+import {ACTIVE_CORES, ACTIVE_GPU_PCT, ACTIVE_NET_BYTES_PER_S, CORES_EDGES, GPU_EDGES, RAM_EDGES_GIB} from './usageBuckets.js'
 
 export class UsageRepository {
     #db
     #clock
+    #cpuCountByType
 
-    constructor(db, clock) {
+    constructor(db, clock, {cpuCountByType = {}} = {}) {
         this.#db = db
         this.#clock = clock
+        this.#cpuCountByType = cpuCountByType
     }
 
     insertSample(sample) {
@@ -89,29 +92,64 @@ export class UsageRepository {
         return this.#db.withConnection(async connection => {
             const currentHourStart = Math.floor(this.#clock().getTime() / HOUR_MS) * HOUR_MS
             for (let i = hoursBack; i >= 1; i--) {
-                const hourStart = new Date(currentHourStart - i * HOUR_MS)
-                const hourEnd = new Date(currentHourStart - (i - 1) * HOUR_MS)
-                await connection.query(
-                    `INSERT INTO instance_usage_hourly(session_id, username, instance_type, hour, sample_count,
-                        cpu_avg, cpu_max, ram_avg, ram_max, gpu_avg, gpu_max, gpu_ram_max, net_avg_bytes_per_s)
-                    SELECT session_id, username, instance_type, $1::timestamptz, COUNT(*),
-                        round(AVG(cpu_pct), 6), MAX(cpu_pct), round(AVG(ram_pct), 6), MAX(ram_pct),
-                        round(AVG(gpu_pct), 6), MAX(gpu_pct), MAX(gpu_ram_bytes),
-                        round(AVG(COALESCE(net_rx_bytes_per_s, 0) + COALESCE(net_tx_bytes_per_s, 0)), 4)
-                    FROM instance_usage_sample
-                    WHERE sample_time >= $1 AND sample_time < $2
-                    GROUP BY session_id, username, instance_type
-                    ON CONFLICT (session_id, hour) DO UPDATE SET
-                        sample_count = EXCLUDED.sample_count,
-                        cpu_avg = EXCLUDED.cpu_avg, cpu_max = EXCLUDED.cpu_max,
-                        ram_avg = EXCLUDED.ram_avg, ram_max = EXCLUDED.ram_max,
-                        gpu_avg = EXCLUDED.gpu_avg, gpu_max = EXCLUDED.gpu_max,
-                        gpu_ram_max = EXCLUDED.gpu_ram_max,
-                        net_avg_bytes_per_s = EXCLUDED.net_avg_bytes_per_s`,
-                    [hourStart, hourEnd]
-                )
+                await this.#rollupHour(connection, new Date(currentHourStart - i * HOUR_MS))
             }
         })
+    }
+
+    // Hours rolled up before the histograms existed (active_minutes is NULL) are rolled up again
+    // while their samples are still kept. Hours whose samples are gone stay as they are.
+    rollupMissingHistograms(retentionDays) {
+        return this.#db.withConnection(async connection => {
+            const cutoff = new Date(this.#clock().getTime() - retentionDays * DAY_MS)
+            const {rows} = await connection.query(
+                `SELECT DISTINCT h.hour FROM instance_usage_hourly h
+                    WHERE h.active_minutes IS NULL AND h.hour >= $1
+                      AND EXISTS (
+                        SELECT 1 FROM instance_usage_sample s
+                        WHERE s.session_id = h.session_id
+                          AND s.sample_time >= h.hour AND s.sample_time < h.hour + interval '1 hour')
+                    ORDER BY h.hour`,
+                [cutoff]
+            )
+            for (const {hour} of rows) {
+                await this.#rollupHour(connection, new Date(hour))
+            }
+            return rows.length
+        })
+    }
+
+    #rollupHour(connection, hourStart) {
+        const hourEnd = new Date(hourStart.getTime() + HOUR_MS)
+        return connection.query(
+            `WITH ${bucketedSamples('sample_time >= $6 AND sample_time < $7')}
+            INSERT INTO instance_usage_hourly(session_id, username, instance_type, hour, sample_count,
+                cpu_avg, cpu_max, ram_avg, ram_max, gpu_avg, gpu_max, gpu_ram_max, net_avg_bytes_per_s,
+                cores_hist, ram_hist, gpu_hist, active_minutes, gpu_active_minutes)
+            SELECT session_id, username, instance_type, $6::timestamptz, COUNT(*),
+                round(AVG(cpu_pct), 6), MAX(cpu_pct), round(AVG(ram_pct), 6), MAX(ram_pct),
+                round(AVG(gpu_pct), 6), MAX(gpu_pct), MAX(gpu_ram_bytes),
+                round(AVG(net), 4),
+                ${HISTOGRAM_COLUMNS}
+            FROM bucketed
+            GROUP BY session_id, username, instance_type
+            ON CONFLICT (session_id, hour) DO UPDATE SET
+                sample_count = EXCLUDED.sample_count,
+                cpu_avg = EXCLUDED.cpu_avg, cpu_max = EXCLUDED.cpu_max,
+                ram_avg = EXCLUDED.ram_avg, ram_max = EXCLUDED.ram_max,
+                gpu_avg = EXCLUDED.gpu_avg, gpu_max = EXCLUDED.gpu_max,
+                gpu_ram_max = EXCLUDED.gpu_ram_max,
+                net_avg_bytes_per_s = EXCLUDED.net_avg_bytes_per_s,
+                cores_hist = EXCLUDED.cores_hist, ram_hist = EXCLUDED.ram_hist, gpu_hist = EXCLUDED.gpu_hist,
+                active_minutes = EXCLUDED.active_minutes, gpu_active_minutes = EXCLUDED.gpu_active_minutes`,
+            [...this.#bucketParams(), hourStart, hourEnd]
+        )
+    }
+
+    // $1-$5 of every bucketed query: the per-type core counts and the three edge arrays.
+    #bucketParams() {
+        const types = Object.keys(this.#cpuCountByType)
+        return [types, types.map(type => this.#cpuCountByType[type]), CORES_EDGES, RAM_EDGES_GIB, GPU_EDGES]
     }
 
     pruneSamples(retentionDays) {
@@ -199,6 +237,39 @@ export class UsageRepository {
         })
     }
 }
+
+// The samples matching `where`, each with its absolute cores, RAM GiB and network rate and the
+// histogram slot of each metric. A type missing from the core counts has no cores and no cores slot.
+const bucketedSamples = where => `bucketed AS (
+    SELECT measured.*,
+        CASE WHEN cores IS NOT NULL THEN (SELECT count(*) FROM unnest($3::numeric[]) e WHERE cores > e) END AS cores_slot,
+        CASE WHEN ram_gib IS NOT NULL THEN (SELECT count(*) FROM unnest($4::numeric[]) e WHERE ram_gib > e) END AS ram_slot,
+        CASE WHEN gpu_pct IS NOT NULL THEN (SELECT count(*) FROM unnest($5::numeric[]) e WHERE gpu_pct > e) END AS gpu_slot
+    FROM (
+        SELECT sample.*,
+            sample.cpu_pct * counts.cpu_count / 100 AS cores,
+            sample.ram_bytes / 1073741824.0 AS ram_gib,
+            COALESCE(sample.net_rx_bytes_per_s, 0) + COALESCE(sample.net_tx_bytes_per_s, 0) AS net
+        FROM instance_usage_sample sample
+        LEFT JOIN unnest($1::text[], $2::numeric[]) AS counts(instance_type, cpu_count)
+            ON counts.instance_type = sample.instance_type
+        WHERE ${where}
+    ) measured
+)`
+
+// One count per slot, spelled out: the slot numbers are literals generated from the edge arrays,
+// which keeps each histogram a plain aggregate of the GROUP BY. A histogram nothing was measured
+// for is NULL rather than all zeros.
+const histogram = (slot, edges) =>
+    `CASE WHEN COUNT(${slot}) > 0 THEN ARRAY[${
+        Array.from({length: edges.length + 1}, (_, i) => `COUNT(*) FILTER (WHERE ${slot} = ${i})`).join(', ')
+    }]::integer[] END`
+
+const HISTOGRAM_COLUMNS = `${histogram('cores_slot', CORES_EDGES)},
+    ${histogram('ram_slot', RAM_EDGES_GIB)},
+    ${histogram('gpu_slot', GPU_EDGES)},
+    COUNT(*) FILTER (WHERE cores >= ${ACTIVE_CORES} OR net >= ${ACTIVE_NET_BYTES_PER_S} OR gpu_pct >= ${ACTIVE_GPU_PCT}),
+    COUNT(*) FILTER (WHERE gpu_pct >= ${ACTIVE_GPU_PCT})`
 
 const ROLLUP_COLUMNS = `COUNT(*) AS hours,
     SUM(CASE WHEN cpu_avg IS NOT NULL THEN sample_count END) AS cpu_weight,
