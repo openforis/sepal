@@ -97,6 +97,28 @@ export class UsageRepository {
         })
     }
 
+    // Each session's readings since it became active, bucketed like the hourly rollup, as the
+    // SessionUsage the fitting calculation reads (instanceFit.js).
+    sessionUsages(sessions) {
+        if (!sessions.length) {
+            return Promise.resolve(new Map())
+        }
+        return this.#db.withConnection(async connection => {
+            const {rows} = await connection.query(
+                `WITH ${bucketedSamples(`EXISTS (
+                    SELECT 1 FROM unnest($6::text[], $7::timestamptz[]) AS since(session_id, active_time)
+                    WHERE since.session_id = sample.session_id AND sample.sample_time >= since.active_time)`)}
+                SELECT session_id, instance_type, COUNT(*) AS minutes, COUNT(cpu_pct) AS samples,
+                    COUNT(gpu_pct) AS gpu_samples, MAX(ram_gib) AS peak_ram_gib,
+                    ${HISTOGRAM_COLUMNS}
+                FROM bucketed
+                GROUP BY session_id, instance_type`,
+                [...this.#bucketParams(), sessions.map(({id}) => id), sessions.map(({activeTime}) => activeTime)]
+            )
+            return new Map(rows.map(row => [row.session_id, toSessionUsage(row)]))
+        })
+    }
+
     // Hours rolled up before the histograms existed (active_minutes is NULL) are rolled up again
     // while their samples are still kept. Hours whose samples are gone stay as they are.
     rollupMissingHistograms(retentionDays) {
@@ -265,11 +287,11 @@ const histogram = (slot, edges) =>
         Array.from({length: edges.length + 1}, (_, i) => `COUNT(*) FILTER (WHERE ${slot} = ${i})`).join(', ')
     }]::integer[] END`
 
-const HISTOGRAM_COLUMNS = `${histogram('cores_slot', CORES_EDGES)},
-    ${histogram('ram_slot', RAM_EDGES_GIB)},
-    ${histogram('gpu_slot', GPU_EDGES)},
-    COUNT(*) FILTER (WHERE cores >= ${ACTIVE_CORES} OR net >= ${ACTIVE_NET_BYTES_PER_S} OR gpu_pct >= ${ACTIVE_GPU_PCT}),
-    COUNT(*) FILTER (WHERE gpu_pct >= ${ACTIVE_GPU_PCT})`
+const HISTOGRAM_COLUMNS = `${histogram('cores_slot', CORES_EDGES)} AS cores_hist,
+    ${histogram('ram_slot', RAM_EDGES_GIB)} AS ram_hist,
+    ${histogram('gpu_slot', GPU_EDGES)} AS gpu_hist,
+    COUNT(*) FILTER (WHERE cores >= ${ACTIVE_CORES} OR net >= ${ACTIVE_NET_BYTES_PER_S} OR gpu_pct >= ${ACTIVE_GPU_PCT}) AS active_minutes,
+    COUNT(*) FILTER (WHERE gpu_pct >= ${ACTIVE_GPU_PCT}) AS gpu_active_minutes`
 
 const ROLLUP_COLUMNS = `COUNT(*) AS hours,
     SUM(CASE WHEN cpu_avg IS NOT NULL THEN sample_count END) AS cpu_weight,
@@ -291,6 +313,17 @@ const toRollup = row => ({
     ramWeight: Number(row.ram_weight ?? 0), ramSum: Number(row.ram_sum ?? 0), ramMax: toNumber(row.ram_max),
     gpuWeight: Number(row.gpu_weight ?? 0), gpuSum: Number(row.gpu_sum ?? 0), gpuMax: toNumber(row.gpu_max),
     netWeight: Number(row.net_weight ?? 0), netSum: Number(row.net_sum ?? 0),
+})
+
+const toSessionUsage = row => ({
+    instanceType: row.instance_type,
+    minutes: Number(row.minutes),
+    samples: Number(row.samples),
+    gpuSamples: Number(row.gpu_samples),
+    coresHist: row.cores_hist,
+    peakRamGiB: toNumber(row.peak_ram_gib) ?? 0,
+    activeMinutes: Number(row.active_minutes),
+    gpuActiveMinutes: Number(row.gpu_active_minutes),
 })
 
 const toNumber = value => value == null ? null : Number(value)

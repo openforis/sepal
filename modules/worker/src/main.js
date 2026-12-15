@@ -6,6 +6,8 @@ import {initMessageQueue} from '#sepal/messageQueue'
 import * as config from './config.js'
 import {initializeDb} from './db.js'
 import {createHostingService} from './hostingService/index.js'
+import {createAdviceMetrics} from './instanceUsage/adviceMetrics.js'
+import {adviseSessions} from './instanceUsage/adviseSessions.js'
 import {createBusyRegistry} from './instanceUsage/busyRegistry.js'
 import {createDockerInstanceStats} from './instanceUsage/dockerInstanceStats.js'
 import {createInstanceUsageComponent} from './instanceUsage/index.js'
@@ -21,7 +23,7 @@ import {createSandboxUserClient} from './workerInstance/sandboxUserClient.js'
 import {createBudgetClient} from './workerSession/budgetClient.js'
 import {closeUserSessions as _closeUserSessions} from './workerSession/command/closeUserSessions.js'
 import {email$, sendEmail} from './workerSession/email.js'
-import {emitWorkerSessionClosed} from './workerSession/events.js'
+import {emitSessionChanged, emitSessionUsageAdvice, emitWorkerSessionClosed} from './workerSession/events.js'
 import {createExpiryMetrics} from './workerSession/expiryMetrics.js'
 import {createExpiryTokens} from './workerSession/expiryToken.js'
 import {createGoogleOAuthGateway} from './workerSession/googleOAuthGateway.js'
@@ -177,6 +179,37 @@ const main = async () => {
         instanceManager: instanceComponent.instanceManager,
     })
 
+    // Usage advice (instanceUsage/adviseSessions.js): ONE policy object, shared by the job and the
+    // instance picker's advice endpoint, so the mode gates both.
+    const advicePolicy = {
+        mode: config.adviceMode,
+        minObservationMinutes: config.adviceMinObservationMinutes,
+        wasteThresholdUsd: config.adviceWasteThresholdUsd,
+        emailMinutes: config.adviceEmailMinutes,
+        pickerMinSavingUsdPerHour: config.advicePickerMinSavingUsdPerHour,
+    }
+    log.info(`Usage advice mode: ${advicePolicy.mode}`)
+    const adviceMetrics = createAdviceMetrics()
+    const loggedAdviceSessionIds = new Set()
+    const advice = {
+        mode: advicePolicy.mode,
+        run: () => adviseSessions({
+            sessionRepo: workerSessionRepository,
+            usageRepo: usageRepository,
+            instanceTypeById,
+            catalog: instanceTypes,
+            policy: advicePolicy,
+            sampleRetentionDays: config.usageSampleRetentionDays,
+            emitSessionUsageAdvice,
+            emitSessionChanged,
+            sendEmail,
+            homeUrl: config.sepalEndpoint ?? null,
+            metrics: adviceMetrics,
+            loggedSessionIds: loggedAdviceSessionIds,
+            clock,
+        }),
+    }
+
     usageComponent = createInstanceUsageComponent({
         sessionRepo: workerSessionRepository,
         usageRepo: usageRepository,
@@ -188,6 +221,7 @@ const main = async () => {
         expiryPolicy,
         terminals,
         verdicts,
+        advice,
     })
 
     const sandboxServers = createSandboxServerManager({

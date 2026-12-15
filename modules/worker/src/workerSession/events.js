@@ -9,6 +9,8 @@
 //   WorkerSessionRequested  { username, session }   (session has its api_key STRIPPED)
 //   WorkerSessionActivated  { username, session }   (session has its api_key STRIPPED)
 //   WorkerSessionClosed     { username, sessionId, closeTime }   (closeTime: ISO-8601 UTC)
+//   SessionUsageAdvice      { username, sessionId, name, typeName, suggestedType, suggestedTypeName, pattern,
+//                             peakCores, peakRamGiB, currentHourlyCost, suggestedHourlyCost, wasteRatePerHour }
 
 import {Subject} from 'rxjs'
 
@@ -26,6 +28,7 @@ const sessionAppAssociated$ = new Subject()
 const sessionAppDissociated$ = new Subject()
 const sessionExpiryNotified$ = new Subject()
 const sessionExpiryClosed$ = new Subject()
+const sessionUsageAdvice$ = new Subject()
 
 // ─── sessionChanged$ — INTERNAL, not published to RabbitMQ ───────────────────
 // Fires {username} whenever anything visible in that user's session REPORT changed, so the
@@ -127,6 +130,22 @@ const emitSessionExpiryClosed = ({username, sessionId, apps = [], terminals = 0,
     emitSessionChanged({username})
 }
 
+// emitSessionUsageAdvice — a running session would fit a cheaper type (instanceUsage/adviseSessions.js).
+// An explicit allow-list like emitSessionExpiryNotified: a field not named here never reaches the
+// browser.
+const emitSessionUsageAdvice = ({
+    username, sessionId, name, typeName, suggestedType, suggestedTypeName, pattern,
+    peakCores, peakRamGiB, currentHourlyCost, suggestedHourlyCost, wasteRatePerHour,
+}) => {
+    const payload = {
+        username, sessionId, name, typeName, suggestedType, suggestedTypeName, pattern,
+        peakCores, peakRamGiB, currentHourlyCost, suggestedHourlyCost, wasteRatePerHour,
+    }
+    log.debug(`Emitting SessionUsageAdvice ${sessionTag(sessionId)}`)
+    sessionUsageAdvice$.next(payload)
+    emitSessionChanged({username})
+}
+
 // ─── Publisher map for initMessageQueue ──────────────────────────────────────
 const WORKER_SESSION_PUBLISHERS = [
     {key: 'workerSession.WorkerSessionRequested', publish$: workerSessionRequested$},
@@ -136,6 +155,7 @@ const WORKER_SESSION_PUBLISHERS = [
     {key: 'workerSession.SessionAppDissociated', publish$: sessionAppDissociated$},
     {key: 'workerSession.SessionExpiryNotified', publish$: sessionExpiryNotified$},
     {key: 'workerSession.SessionExpiryClosed', publish$: sessionExpiryClosed$},
+    {key: 'workerSession.SessionUsageAdvice', publish$: sessionUsageAdvice$},
 ]
 
 export {
@@ -144,6 +164,7 @@ export {
     emitSessionChanged,
     emitSessionExpiryClosed,
     emitSessionExpiryNotified,
+    emitSessionUsageAdvice,
     emitWorkerSessionActivated,
     emitWorkerSessionClosed,
     emitWorkerSessionRequested,

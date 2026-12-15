@@ -55,4 +55,35 @@ describe('instanceUsage component', () => {
 
         assert.deepEqual(rebuilt, [30])
     })
+
+    it('runs the usage advice job only when advice is enabled', async () => {
+        const runs = []
+        const start = mode => {
+            const component = createInstanceUsageComponent({
+                sessionRepo: {sessions: async () => []},
+                usageRepo: {
+                    insertSample: async () => {},
+                    rollupHours: async () => {},
+                    rollupMissingHistograms: async () => 0,
+                    pruneSamples: async () => 0,
+                    pruneHourly: async () => 0,
+                },
+                stats: {containerStats: async () => ({}), gpuStats: async () => ''},
+                instanceTypes: [],
+                usageMetrics: {update: () => {}},
+                samplingIntervalSeconds: 3600,
+                advice: {mode, run: async () => runs.push(mode)},
+            })
+            component.start()
+            return component
+        }
+
+        const off = start('off')
+        const log = start('log')
+        await flush()
+        off.stop()
+        log.stop()
+
+        assert.deepEqual(runs, ['log'])
+    })
 })

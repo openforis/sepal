@@ -51,6 +51,12 @@ services:
       BUSY_CPU_CORES: "${BUSY_CPU_CORES:-0.5}"
       BUSY_GPU_THRESHOLD_PCT: "${BUSY_GPU_THRESHOLD_PCT:-5}"
       BUSY_NETWORK_THRESHOLD_KBPS: "${BUSY_NETWORK_THRESHOLD_KBPS:-500}"
+      # ─── Usage advice (off | log | notify; defaults in config.js) ──────────
+      ADVICE_MODE: "${ADVICE_MODE:-off}"
+      ADVICE_MIN_OBSERVATION_MINUTES: "${ADVICE_MIN_OBSERVATION_MINUTES:-20}"
+      ADVICE_WASTE_THRESHOLD_USD: "${ADVICE_WASTE_THRESHOLD_USD:-1}"
+      ADVICE_EMAIL_MINUTES: "${ADVICE_EMAIL_MINUTES:-60}"
+      ADVICE_PICKER_MIN_SAVING_USD_PER_HOUR: "${ADVICE_PICKER_MIN_SAVING_USD_PER_HOUR:-0.1}"
       # ─── Docker ────────────────────────────────────────────────────────────
       DOCKER_PORT: "2375"
       DOCKER_ENTRY_POINT: "v1.44"

@@ -193,6 +193,27 @@ describe('UsageRepository', () => {
         })
     })
 
+    describe('sessionUsages', () => {
+        test('reports each session\'s minutes since activation, bucketed', async () => {
+            await repository.insertSample(aSample({sampleTime: at('08:59'), cpuPct: 100}))
+            await repository.insertSample(aSample({sampleTime: at('09:10'), cpuPct: 50, ramBytes: 3 * GIB}))
+            await repository.insertSample(aSample({sampleTime: at('09:11'), cpuPct: null, ramBytes: GIB, netRxBytesPerS: 0, netTxBytesPerS: 0}))
+            await repository.insertSample(aSample({sessionId: ANOTHER_SESSION_ID, sampleTime: at('09:10')}))
+
+            const usages = await repository.sessionUsages([
+                {id: SESSION_ID, instanceType: INSTANCE_TYPE, activeTime: at('09:00')},
+            ])
+
+            assert.deepEqual([...usages.keys()], [SESSION_ID])
+            const usage = usages.get(SESSION_ID)
+            assert.partialDeepStrictEqual(usage, {
+                instanceType: INSTANCE_TYPE, minutes: 2, samples: 1, gpuSamples: 0,
+                peakRamGiB: 3, activeMinutes: 1, gpuActiveMinutes: 0,
+            })
+            assert.equal(usage.coresHist[bucketIndex(1, CORES_EDGES)], 1)
+        })
+    })
+
     describe('rollupMissingHistograms', () => {
         test('re-rolls the hours rolled up before histograms existed, once', async () => {
             await repository.insertSample(aSample({sampleTime: at('09:10'), cpuPct: 0}))
