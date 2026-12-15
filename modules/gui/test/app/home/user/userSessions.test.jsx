@@ -36,7 +36,7 @@ const M6 = {id: 'M6aXlarge', name: 'm6a.xlarge', tag: 'm4', cpuCount: 4, ramGiB:
 
 stubPanelApi(() => ({
     user: {loadCurrentUserReport$: () => of({sessions: [], instanceTypes: [M6, T3]})},
-    sessions: {sessionUsage$: () => NEVER}
+    sessions: {sessionUsage$: () => NEVER, instanceTypeAdvice$: () => of({advice: []})}
 }))
 
 useEnglishCatalog()
