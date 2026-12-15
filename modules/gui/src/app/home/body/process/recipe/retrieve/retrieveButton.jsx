@@ -1,11 +1,9 @@
 import PropTypes from 'prop-types'
 import React from 'react'
 
-import {usageHint} from '~/app/home/user/usage'
 import {compose} from '~/compose'
 import {connect} from '~/connect'
 import {selectFrom} from '~/stateUtils'
-import {select} from '~/store'
 import {msg} from '~/translate'
 import {ToolbarActivationButton} from '~/widget/toolbar/toolbarActivationButton'
 
@@ -14,48 +12,22 @@ import {withRecipeReads} from '../../sourceRuntime/sourceRuntimeContext'
 
 const mapRecipeToProps = recipe => ({
     recipe,
-    initialized: selectFrom(recipe, 'ui.initialized'),
-    budgetExceeded: select('user.budgetExceeded')
+    initialized: selectFrom(recipe, 'ui.initialized')
 })
 
 class _RetrieveButton extends React.Component {
-    constructor(props) {
-        super(props)
-        this.hint = this.hint.bind(this)
-    }
-
     render() {
-        const {initialized, disabled} = this.props
+        const {initialized, disabled, tooltip} = this.props
         return (
             <ToolbarActivationButton
                 id='retrieve'
                 icon='cloud-download-alt'
                 panel
-                disabled={!initialized || disabled || this.isBudgetExceeded()}
-                tooltip={this.getTooltip()}
-                tooltipOnVisible={this.hint}
+                disabled={!initialized || disabled}
+                tooltip={tooltip || msg('process.retrieve.tooltip')}
                 tooltipAllowedWhenDisabled
             />
         )
-    }
-
-    isBudgetExceeded() {
-        const {initialized, budgetExceeded, disabled} = this.props
-        return initialized && budgetExceeded && !disabled
-    }
-
-    getTooltip() {
-        const {tooltip} = this.props
-        return [
-            (tooltip || msg('process.retrieve.tooltip')),
-            (this.isBudgetExceeded() ? msg('user.quotaUpdate.info') : null)
-        ]
-    }
-
-    hint(enabled) {
-        if (this.isBudgetExceeded()) {
-            usageHint(enabled)
-        }
     }
 }
 

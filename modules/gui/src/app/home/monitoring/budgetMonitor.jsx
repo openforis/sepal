@@ -44,7 +44,7 @@ class _BudgetMonitor extends React.Component {
         data !== undefined && this.onData(data)
     }
 
-    // budgetExceeded is stored because half the app reads it (menu, body, retrieve button). The
+    // budgetExceeded is stored because the app list and the usage button read it. The
     // warning is not: it is one button's styling, derived from spending and the running sessions
     // together, and the button already re-renders on both.
     onData({spending, budgetUpdateRequest}) {

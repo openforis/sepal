@@ -25,6 +25,18 @@ describe('unavailableReason', () => {
         expect(unavailableReason(googleApp, {serviceAccount: false})).toBeNull()
     })
 
+    it('keeps apps that run on an instance from a user over budget', () => {
+        for (const endpoint of ['jupyter', 'rstudio', 'shiny']) {
+            expect(unavailableReason(app({endpoint}), {serviceAccount: false, budgetExceeded: true})).toBe('budgetExceeded')
+            expect(unavailableReason(app({endpoint}), {serviceAccount: false, budgetExceeded: false})).toBeNull()
+        }
+    })
+
+    it('leaves apps that need no instance available over budget', () => {
+        expect(unavailableReason(app({endpoint: 'docker'}), {serviceAccount: false, budgetExceeded: true})).toBeNull()
+        expect(unavailableReason(app(), {serviceAccount: false, budgetExceeded: true})).toBeNull()
+    })
+
     it('reports retirement before any other reason', () => {
         const retiredGoogleApp = app({retiredOn: '2026-01-01', disabled: true, googleAccountRequired: true})
         expect(unavailableReason(retiredGoogleApp, {serviceAccount: true})).toBe('retired')

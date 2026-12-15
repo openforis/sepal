@@ -1,4 +1,4 @@
-// What the app list offers for retired and Google-account apps, over the real store, list, tags, tooltips and details
+// What the app list offers for retired, Google-account and over-budget apps, over the real store, list, tags, tooltips and details
 // panel. The clock is the only thing faked.
 
 import {act} from 'react'
@@ -131,6 +131,34 @@ describe('an app that needs a Google account', () => {
     })
 })
 
+describe('a user over budget', () => {
+    const instanceApp = app({id: 'notebook'})
+    const instantApp = app({id: 'planner', endpoint: 'docker'})
+
+    it('cannot start an app that runs on an instance, and is told why', () => {
+        const onSelect = vi.fn()
+        render({apps: [instanceApp], budgetExceeded: true, onSelect})
+
+        act(() => click(row(instanceApp)))
+
+        expect(onSelect).not.toHaveBeenCalled()
+        expect(isDimmed(row(instanceApp))).toBe(true)
+        expect(tooltipOf(row(instanceApp), 'Over budget')).toEqual([
+            'Your SEPAL budget is not sufficient for this functionality. Please request additional resources using the button highlighted below.'
+        ])
+    })
+
+    it('still starts an app that needs no instance', () => {
+        const onSelect = vi.fn()
+        render({apps: [instantApp], budgetExceeded: true, onSelect})
+
+        act(() => click(row(instantApp)))
+
+        expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({id: 'planner'}))
+        expect(row(instantApp).textContent).toContain('Instant')
+    })
+})
+
 describe('a running app', () => {
     const dockerApp = app({id: 'notebook', endpoint: 'docker'})
 
@@ -177,10 +205,10 @@ describe('app information', () => {
     })
 })
 
-const render = ({apps, tabs = [], googleAccount = true, onSelect = vi.fn(), onShowRunning = vi.fn()}) => {
+const render = ({apps, tabs = [], googleAccount = true, budgetExceeded = false, onSelect = vi.fn(), onShowRunning = vi.fn()}) => {
     const initialState = {
         dimensions: {width: 1280, height: 800},
-        user: {currentUser: {username: 'alice', googleTokens: googleAccount ? {projectId: 'p'} : undefined}},
+        user: {currentUser: {username: 'alice', googleTokens: googleAccount ? {projectId: 'p'} : undefined}, budgetExceeded},
         apps: {list: apps, tabs, tags: []}
     }
     const store = createStore((state = initialState, action) => action.reduce ? action.reduce(state) : state)
