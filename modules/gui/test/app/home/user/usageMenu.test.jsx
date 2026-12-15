@@ -108,6 +108,17 @@ describe('the usage menu', () => {
         expect(selectableLabels()).toEqual(['user.report.title'])
     })
 
+    it('does not open the sessions of a user over budget, who can start none', () => {
+        const activatables = allActivatable()
+        render({activatables, budgetExceeded: true})
+        act(() => menuButton().click())
+
+        act(() => option('user.report.sessions.title').click())
+
+        expect(activatables.userSessions.activate).not.toHaveBeenCalled()
+        expect(selectableLabels()).toEqual(['user.report.title'])
+    })
+
     it('carries the hint that points users at it', () => {
         render({hint: true})
 
@@ -121,7 +132,7 @@ describe('the usage menu', () => {
     })
 })
 
-const render = ({activatables = allActivatable(), label = '$0.02/h', className, hint = false} = {}) => {
+const render = ({activatables = allActivatable(), label = '$0.02/h', className, hint = false, budgetExceeded = false} = {}) => {
     const store = createStore((state = {dimensions: {width: 1024, height: 768}}) => state)
     restoreStore = initStore(store)
     container = document.createElement('div')
@@ -132,7 +143,7 @@ const render = ({activatables = allActivatable(), label = '$0.02/h', className, 
             <EventShield>
                 <PortalContainer/>
                 <ActivationContext id='root'>
-                    <UsageMenuButton label={label} className={className} hint={hint} activator={{activatables}}/>
+                    <UsageMenuButton label={label} className={className} hint={hint} budgetExceeded={budgetExceeded} activator={{activatables}}/>
                 </ActivationContext>
             </EventShield>
         </Provider>
