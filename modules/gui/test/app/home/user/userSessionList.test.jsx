@@ -119,12 +119,13 @@ describe('the session list', () => {
         render([advisedSession()])
 
         expect(rows()[0].title.textContent).toBe('humble-robinm4→t1')
+        expect(tagParts(suggestion(rows()[0]).querySelector(`.${sessionNameStyles.sessionName}`))).toEqual(['t1'])
     })
 
-    it('prices both types in the tooltip of the suggestion', () => {
+    it('prices both types in the tooltip of a warning icon', () => {
         render([advisedSession()])
 
-        const tooltip = hovered(suggestion(rows()[0]), inner => inner.textContent)
+        const tooltip = hovered(warningIcon(rows()[0]), inner => inner.textContent)
 
         expect(tooltip).toBe('t1 would fit at $0.02/h instead of $0.19/h')
     })
@@ -338,6 +339,8 @@ const advisedSession = () => aSession({
 })
 
 const suggestion = row => row.title.querySelector(`.${styles.advice}`)
+
+const warningIcon = row => suggestion(row).querySelector('svg[data-icon="triangle-exclamation"]')
 
 const expiry = overrides => ({state: 'NONE', timeoutTime: '2026-08-17T09:22:26.000Z', notifiedTime: null, closeTime: null, ...overrides})
 

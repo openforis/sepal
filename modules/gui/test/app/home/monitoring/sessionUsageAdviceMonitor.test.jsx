@@ -8,6 +8,7 @@ import {event$} from '~/api/ws'
 import {SessionUsageAdviceMonitor} from '~/app/home/monitoring/sessionUsageAdviceMonitor'
 import {initStore} from '~/store'
 import {published$} from '~/widget/notificationPublisher'
+import sessionNameStyles from '~/widget/sessionName.module.css'
 import {stubPanelApi} from '~test/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {useEnglishCatalog} from '~test/scopedCatalog.test.fixtures'
 
@@ -76,9 +77,19 @@ describe('SessionUsageAdviceMonitor', () => {
             'Session crazy-bananam16 has needed at most 2 cores and 6 GB since it started'
         )
         const content = show(notification.content(() => {})).textContent
-        expect(content).toContain('m4 would fit at $0.19/h instead of $0.77/h, saving about $4.62 per 8-hour day')
+        expect(content).toContain('m4 would fit at $0.19/h instead of $0.77/h, saving $0.58/h (about $4.62 per 8-hour day)')
         expect(content).toContain('Switching means starting a new session, so save your work first')
         expect(notification.timeout).toBe(0)
+    })
+
+    it('shows the suggested type as an instance tag, with no name', () => {
+        advise()
+
+        const content = show(notifications[0].content(() => {}))
+
+        const tag = content.querySelector(`.${sessionNameStyles.sessionName}`)
+        expect(tag.textContent).toBe('m4')
+        expect(tag.querySelector(`.${sessionNameStyles.name}`)).toBeNull()
     })
 
     it('names a session that never ran anything', () => {

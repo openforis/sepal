@@ -71,10 +71,11 @@ const adviceContent = (data, acknowledge) => dismiss => {
     return (
         <Layout type='vertical' spacing='compact'>
             <div>
-                {msg('user.userSession.advice.suggestion', {
-                    type: suggestedTypeName,
+                {richMsg('user.userSession.advice.suggestion', {
+                    type: <SessionName type={suggestedTypeName}/>,
                     suggestedCost: format.dollarsPerHour(suggestedHourlyCost),
                     currentCost: format.dollarsPerHour(currentHourlyCost),
+                    hourly: format.dollarsPerHour(wasteRatePerHour),
                     daily: format.dollars(wasteRatePerHour * WORKDAY_HOURS)
                 })}
             </div>

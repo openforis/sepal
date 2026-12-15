@@ -12,12 +12,12 @@ import {select} from '~/store'
 import {msg, richMsg} from '~/translate'
 import {stopCurrentUserSession$} from '~/user'
 import {CrudItem} from '~/widget/crudItem'
+import {Icon} from '~/widget/icon'
 import {Layout} from '~/widget/layout'
 import {ListItem} from '~/widget/listItem'
 import {NoData} from '~/widget/noData'
 import {Notifications} from '~/widget/notifications'
 import {SessionName} from '~/widget/sessionName'
-import {Tooltip} from '~/widget/tooltip'
 
 import {instanceSpecs} from '../instanceSpecs'
 import {SessionUsageChart} from './sessionUsageChart'
@@ -90,21 +90,26 @@ class _UserSessionList extends React.Component {
             )
     }
 
-    // The cheaper type the usage advice found, while the advice stands: "m16 → t1" read across the tag.
+    // The cheaper type the usage advice found, while the advice stands: the session's tag, an arrow, the
+    // suggested type's own tag, and a warning icon whose tooltip prices both.
     renderAdvice(session) {
         const suggestedType = session.advice?.suggestedType
         return suggestedType
             ? (
-                <Tooltip msg={msg('user.userSession.advice.badge', {
-                    type: suggestedType.tag ?? suggestedType.name,
-                    suggestedCost: format.dollarsPerHour(suggestedType.hourlyCost),
-                    currentCost: format.dollarsPerHour(session.advice.currentHourlyCost)
-                })}>
-                    <span className={styles.advice}>
-                        <span className={styles.arrow}>→</span>
-                        {suggestedType.tag ?? suggestedType.name}
-                    </span>
-                </Tooltip>
+                <span className={styles.advice}>
+                    <span className={styles.arrow}>→</span>
+                    <SessionName type={suggestedType.tag ?? suggestedType.name}/>
+                    <Icon
+                        name='triangle-exclamation'
+                        variant='warning'
+                        className={styles.adviceIcon}
+                        tooltip={msg('user.userSession.advice.badge', {
+                            type: suggestedType.tag ?? suggestedType.name,
+                            suggestedCost: format.dollarsPerHour(suggestedType.hourlyCost),
+                            currentCost: format.dollarsPerHour(session.advice.currentHourlyCost)
+                        })}
+                    />
+                </span>
             )
             : null
     }
