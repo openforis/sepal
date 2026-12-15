@@ -5,7 +5,7 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {of} from 'rxjs'
+import {of, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {actionBuilder} from '~/action-builder'
@@ -26,9 +26,11 @@ const T3 = {id: 'T3aSmall', name: 't3a.small', tag: 't1', cpuCount: 1, ramGiB: 2
 const M6 = {id: 'M6aXlarge', name: 'm6a.xlarge', tag: 'm4', cpuCount: 4, ramGiB: 16, hourlyCost: 0.1926, gpuCount: 0}
 
 let report
+let instanceTypeAdvice
 
 stubPanelApi(() => ({
-    user: {loadCurrentUserReport$: () => of(report)}
+    user: {loadCurrentUserReport$: () => of(report)},
+    sessions: {instanceTypeAdvice$: requirements => instanceTypeAdvice(requirements)}
 }))
 
 const LANGUAGE_KEY = 'sepal:language'
@@ -39,6 +41,7 @@ beforeEach(() => {
     storedLanguage = localStorage.getItem(LANGUAGE_KEY)
     localStorage.setItem(LANGUAGE_KEY, 'en')
     report = {sessions: [], instanceTypes: [M6, T3]}
+    instanceTypeAdvice = vi.fn(() => of({advice: []}))
     vi.useFakeTimers()
 })
 
@@ -143,6 +146,68 @@ describe('the instance picker', () => {
     })
 })
 
+describe('the advice from the user\'s recent sessions', () => {
+    const M6_ADVICE = {instanceType: M6.id, suggestedType: T3.id, sessions: 5, peakCores: 0.1, peakRamGiB: 0.6}
+    const HINT = 'Your last 5 sessions on m4 never needed more than 0.1 cores and 0.6 GB, so t1 would fit at $0.02/h instead of $0.19/h'
+
+    beforeEach(() => {
+        instanceTypeAdvice = vi.fn(() => of({advice: [M6_ADVICE]}))
+    })
+
+    it('hints the cheaper type for the selected one', () => {
+        render({})
+
+        pickOption('m44 CPU · 16 GB · $0.19/h')
+
+        expect(container.textContent).toContain(HINT)
+    })
+
+    it('says nothing for a type without advice', () => {
+        render({})
+
+        expect(selectedInstance()).toBe('t1')
+        expect(container.textContent).not.toContain('Your last')
+    })
+
+    it('selects the suggested type in one click', () => {
+        const onConfirm = vi.fn()
+        render({onConfirm})
+        pickOption('m44 CPU · 16 GB · $0.19/h')
+
+        act(() => useSuggestedButton().click())
+        act(() => confirmButton().click())
+
+        expect(onConfirm).toHaveBeenCalledWith({instanceType: T3.id})
+    })
+
+    it('says nothing for a running instance', () => {
+        const s1 = {id: 's1', name: 'humble-robin', instanceType: M6, apps: []}
+        report = {sessions: [s1], instanceTypes: [M6, T3]}
+        render({app: {path: '/sandbox/jupyter', label: 'Jupyter', endpoint: 'jupyter'}, sessions: [s1]})
+
+        expect(selectedInstance()).toBe('humble-robin - m4')
+        expect(container.textContent).not.toContain('Your last')
+    })
+
+    it('asks with the app\'s requirements', () => {
+        render({app: {path: '/sandbox/big', label: 'Big', endpoint: 'big', requirements: {minRamGiB: 16, minCpuCount: 4}}})
+
+        expect(instanceTypeAdvice).toHaveBeenCalledWith({minRamGiB: 16, minCpuCount: 4, minGpuCount: 0})
+    })
+
+    it('still works without advice when asking for it fails', () => {
+        instanceTypeAdvice = vi.fn(() => throwError(() => new Error('down')))
+        const onConfirm = vi.fn()
+        render({onConfirm})
+
+        pickOption('m44 CPU · 16 GB · $0.19/h')
+        act(() => confirmButton().click())
+
+        expect(container.textContent).not.toContain('Your last')
+        expect(onConfirm).toHaveBeenCalledWith({instanceType: M6.id})
+    })
+})
+
 const render = ({app, sessions = [], onConfirm = vi.fn()}) => {
     const store = createStore((state = {dimensions: {width: 1280, height: 800}, user: {currentUserReport: {sessions}}}, action) =>
         action.reduce ? action.reduce(state) : state
@@ -196,6 +261,9 @@ const pickOption = text => {
     const option = optionRows().find(({textContent}) => textContent === text)
     act(() => option.dispatchEvent(new MouseEvent('click', {bubbles: true})))
 }
+
+const useSuggestedButton = () =>
+    [...container.querySelectorAll('button')].find(({textContent}) => textContent === 'Use t1')
 
 const confirmButton = () =>
     [...document.querySelectorAll('button')].find(({textContent}) => textContent === 'Confirm')

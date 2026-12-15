@@ -35,6 +35,11 @@ export default {
     dismissExpiry$: sessionId =>
         post$(`/api/sessions/session/${sessionId}/dismiss-expiry`),
 
+    // For each type the user ran recently, the cheaper type their last sessions on it would have
+    // fitted, given the app's requirements.
+    instanceTypeAdvice$: ({minCpuCount, minRamGiB, minGpuCount}) =>
+        get$('/api/sessions/instance-type-advice', {query: {minCpuCount, minRamGiB, minGpuCount}}),
+
     // "Got it" on the usage advice: no email follows.
     dismissUsageAdvice$: sessionId =>
         post$(`/api/sessions/session/${sessionId}/dismiss-advice`),

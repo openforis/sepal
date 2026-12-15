@@ -96,7 +96,9 @@
       "newInstanceTitle": "Start new instance",
       "noInstanceType": "No instance type is available. Contact your administrator.",
       "belowRequirements": "This app recommends an instance with at least {specs}.",
-      "alreadyRunning": "This app was already running on another instance — it opened there."
+      "alreadyRunning": "This app was already running on another instance — it opened there.",
+      "advice": "Your last {sessions} sessions on {type} never needed more than {cores} cores and {ram} GB, so {suggested} would fit at {suggestedCost} instead of {currentCost}",
+      "useSuggested": "Use {suggested}"
     },
     "admin": {
       "title": "{app} management panel",
