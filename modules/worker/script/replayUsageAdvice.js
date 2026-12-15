@@ -144,8 +144,10 @@ const report = (outcomes, policy) => {
             suggestions: [...new Set(group.map(({suggested}) => suggested.tag))].join(','),
         }))
         .sort((a, b) => b.wasteCovered - a.wasteCovered)
+    // eslint-disable-next-line no-console -- a report printed for a person at a terminal
     console.table(rows.map(row => ({...row, wasteCovered: `$${row.wasteCovered.toFixed(2)}`})))
     console.info('\nBy pattern:')
+    // eslint-disable-next-line no-console -- a report printed for a person at a terminal
     console.table(Object.entries(Object.groupBy(advised, ({pattern}) => pattern)).map(([pattern, group]) => ({
         pattern,
         advised: group.length,
