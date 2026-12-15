@@ -151,6 +151,19 @@ describe('adviseSessions', () => {
             assert.equal(world.stored().adviceState, AdviceState.EMAILED)
         })
 
+        test('emails the type that fits now, and the stored advice follows it', async () => {
+            const world = aWorld()
+            world.givenSession(
+                {instanceType: 'M6a4xlarge', minutesActive: 180, ...advisedMinutesAgo(61)},
+                aUsage({minutes: 180, peakRamGiB: 5})
+            )
+
+            await world.run()
+
+            assert.match(world.emails[0].content, /m2/)
+            assert.equal(world.stored().adviceInstanceType, 'M6aLarge')
+        })
+
         test('waits until the advice has been showing long enough', async () => {
             const world = aWorld()
             world.givenSession(
@@ -257,8 +270,8 @@ const aWorld = ({mode = 'notify'} = {}) => {
         notifyAdvice: async (id, instanceType) =>
             transition(id, s => s.state === State.ACTIVE && s.adviceState === AdviceState.NONE,
                 {adviceState: AdviceState.NOTIFIED, adviceTime: NOW, adviceInstanceType: instanceType}),
-        markAdviceEmailed: async (id, adviceTime) =>
-            transition(id, s => observed(s, adviceTime), {adviceState: AdviceState.EMAILED}),
+        markAdviceEmailed: async (id, adviceTime, instanceType) =>
+            transition(id, s => observed(s, adviceTime), {adviceState: AdviceState.EMAILED, adviceInstanceType: instanceType}),
         resolveAdvice: async (id, adviceTime) =>
             transition(id, s => observed(s, adviceTime), {adviceState: AdviceState.RESOLVED}),
         adviceDueForEmail: async olderThan => [...sessions.values()].filter(s =>

@@ -552,8 +552,18 @@ export class WorkerSessionRepository {
         })
     }
 
-    markAdviceEmailed(sessionId, adviceTime) {
-        return this.#adviceTransition(sessionId, adviceTime, 'EMAILED')
+    // The email names the type that fits when it is sent, which the stored advice then follows, so the
+    // session list's badge never names a different type than the email.
+    markAdviceEmailed(sessionId, adviceTime, instanceType) {
+        return this.#db.withConnection(async connection => {
+            const {rowCount} = await connection.query(
+                `UPDATE worker_session
+                    SET advice_state = 'EMAILED', advice_instance_type = $3
+                    WHERE id = $1 AND advice_state = 'NOTIFIED' AND advice_time = $2`,
+                [sessionId, adviceTime, instanceType]
+            )
+            return rowCount > 0
+        })
     }
 
     resolveAdvice(sessionId, adviceTime) {

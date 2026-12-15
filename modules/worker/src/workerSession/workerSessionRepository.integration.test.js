@@ -503,7 +503,7 @@ describe('WorkerSessionRepository', () => {
             const {adviceTime} = await repository.getSession(SESSION_ID)
             const stale = new Date(adviceTime.getTime() - 60_000)
 
-            assert.equal(await repository.markAdviceEmailed(SESSION_ID, stale), false)
+            assert.equal(await repository.markAdviceEmailed(SESSION_ID, stale, SUGGESTED_TYPE), false)
             assert.equal(await repository.resolveAdvice(SESSION_ID, stale), false)
             assert.equal(await repository.resolveAdvice(SESSION_ID, adviceTime), true)
             assert.equal((await repository.getSession(SESSION_ID)).adviceState, AdviceState.RESOLVED)
@@ -514,12 +514,22 @@ describe('WorkerSessionRepository', () => {
             await repository.notifyAdvice(SESSION_ID, SUGGESTED_TYPE)
             const {adviceTime} = await repository.getSession(SESSION_ID)
 
-            const first = await repository.markAdviceEmailed(SESSION_ID, adviceTime)
-            const second = await repository.markAdviceEmailed(SESSION_ID, adviceTime)
+            const first = await repository.markAdviceEmailed(SESSION_ID, adviceTime, SUGGESTED_TYPE)
+            const second = await repository.markAdviceEmailed(SESSION_ID, adviceTime, SUGGESTED_TYPE)
 
             assert.equal(first, true)
             assert.equal(second, false)
             assert.equal((await repository.getSession(SESSION_ID)).adviceState, AdviceState.EMAILED)
+        })
+
+        test('emailing records the type the email suggested, so the badge names it too', async () => {
+            await repository.insert(activeSession())
+            await repository.notifyAdvice(SESSION_ID, SUGGESTED_TYPE)
+            const {adviceTime} = await repository.getSession(SESSION_ID)
+
+            await repository.markAdviceEmailed(SESSION_ID, adviceTime, 'M6aLarge')
+
+            assert.equal((await repository.getSession(SESSION_ID)).adviceInstanceType, 'M6aLarge')
         })
 
         test('lets only the owner dismiss the advice', async () => {

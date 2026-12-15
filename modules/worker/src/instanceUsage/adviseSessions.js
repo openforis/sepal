@@ -120,7 +120,7 @@ const emailDueAdvice = async deps => {
             }
             // The state advances regardless of the send result: a failing address must not turn
             // the job into a retry loop.
-            if (await sessionRepo.markAdviceEmailed(session.id, session.adviceTime)) {
+            if (await sessionRepo.markAdviceEmailed(session.id, session.adviceTime, judgment.fit.type.id)) {
                 sendEmail({
                     username: session.username,
                     ...adviceEmail(session, instanceTypeById[session.instanceType], judgment, homeUrl),
