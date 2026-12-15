@@ -21,6 +21,7 @@ class _Tooltip extends React.Component {
     constructor(props) {
         super(props)
         this.close = this.close.bind(this)
+        this.onVisibleChange = this.onVisibleChange.bind(this)
         this.onPopupAlign = this.onPopupAlign.bind(this)
         this.afterVisibleChange = this.afterVisibleChange.bind(this)
     }
@@ -36,8 +37,13 @@ class _Tooltip extends React.Component {
         visible: true
     }
 
+    // Whether the tooltip last said it opened, for an owner that keeps it open to hear when a dialog closes it.
+    open = false
+
+    // A dialog covering the tooltip closes it but keeps the wrapper: dropping it would rebuild what it wraps,
+    // taking the focus from it.
     render() {
-        const {enabled = true, interactionEnabled = true, modalScope: _modalScope, tabDialogs: _tabDialogs, placement, disabled, delay, clickTrigger, hoverTrigger, focusTrigger, allowFullWidth, pointerPassThrough, destroyTooltipOnHide, onVisibleChange, afterVisibleChange: _afterVisibleChange, onPopupAlign: _onPopupAlign, blurDetector: _blurDetector, children, ...otherProps} = this.props
+        const {enabled = true, interactionEnabled = true, modalScope: _modalScope, tabDialogs: _tabDialogs, placement, disabled, delay, clickTrigger, hoverTrigger, focusTrigger, allowFullWidth, pointerPassThrough, destroyTooltipOnHide, onVisibleChange: _onVisibleChange, afterVisibleChange: _afterVisibleChange, onPopupAlign: _onPopupAlign, blurDetector: _blurDetector, children, ...otherProps} = this.props
         const {visible} = this.state
         // A touch screen has no hover, so a tooltip opens on a tap there, unless its target acts on taps itself.
         const click = clickTrigger ?? isMobile()
@@ -47,15 +53,15 @@ class _Tooltip extends React.Component {
             hoverTrigger && !isMobile() ? 'hover' : ''
         ])
         const msg = this.getMsg()
-        return msg && !disabled && visible && enabled && interactionEnabled
+        return msg && !disabled && visible && enabled
             ? (
                 <RcTooltip
                     overlay={msg}
                     placement={placement}
                     mouseEnterDelay={click ? 0 : delay / 1000}
-                    trigger={trigger}
+                    trigger={interactionEnabled ? trigger : []}
                     destroyTooltipOnHide={destroyTooltipOnHide}
-                    onVisibleChange={onVisibleChange}
+                    onVisibleChange={this.onVisibleChange}
                     afterVisibleChange={this.afterVisibleChange}
                     onPopupAlign={this.onPopupAlign}
                     styles={{
@@ -67,11 +73,18 @@ class _Tooltip extends React.Component {
                     getTooltipContainer={() => document.getElementById(DEFAULT_PORTAL_CONTAINER_ID)}
                     // Above everything, notifications (z-index 2, rendered after the portal) included.
                     zIndex={3}
-                    {...otherProps}>
+                    {...otherProps}
+                    {...(interactionEnabled ? {} : {visible: false})}>
                     {children}
                 </RcTooltip>
             )
             : children
+    }
+
+    onVisibleChange(visible) {
+        const {onVisibleChange} = this.props
+        this.open = visible
+        onVisibleChange && onVisibleChange(visible)
     }
 
     close() {
@@ -124,10 +137,19 @@ class _Tooltip extends React.Component {
         if (this.props.enabled === false || this.props.interactionEnabled === false || this.props.disabled) {
             this.release()
         }
+        if (this.props.interactionEnabled === false && this.open) {
+            this.onClosedByCover()
+        }
         if (!visible) {
             // visible should be false for one cycle only
             this.setState({visible: true})
         }
+    }
+
+    onClosedByCover() {
+        const {onVisibleChange} = this.props
+        this.open = false
+        onVisibleChange && onVisibleChange(false)
     }
 
     componentWillUnmount() {
