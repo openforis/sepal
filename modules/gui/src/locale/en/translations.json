@@ -7093,6 +7093,16 @@
         "runningClosed": "{instance} had not been used for a while and was stopped to avoid unnecessary cost, closing:",
         "terminate": "Terminate now"
       },
+      "advice": {
+        "neverUsed": "Nothing has run on session {instance} since it started",
+        "idle": "Session {instance} has been mostly idle since it started",
+        "oversized": "Session {instance} has needed at most {cores} cores and {ram} GB since it started",
+        "gpuUnused": "The GPU on session {instance} has not been used since it started",
+        "suggestion": "{type} would fit at {suggestedCost} instead of {currentCost}, saving about {daily} per 8-hour day",
+        "restart": "Switching means starting a new session, so save your work first",
+        "gotIt": "Got it",
+        "label": "Would fit"
+      },
       "stopAll": {
         "error": "Could not stop all sessions.",
         "label": "Stop all",

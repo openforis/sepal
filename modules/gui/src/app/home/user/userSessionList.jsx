@@ -101,6 +101,7 @@ class _UserSessionList extends React.Component {
                 {this.renderCost(session)}
                 {this.renderDeadline(session)}
                 {this.renderClose(session)}
+                {this.renderAdvice(session)}
             </div>
         )
     }
@@ -159,6 +160,19 @@ class _UserSessionList extends React.Component {
             label: msg('user.userSession.deadline.stopping'),
             value: closeTime ? moment(closeTime).format('LT') : null,
             warning: !!closeTime
+        })
+    }
+
+    // The cheaper type the usage advice found for this session, while the advice stands.
+    renderAdvice(session) {
+        const suggestedType = session.advice?.suggestedType
+        return this.renderStat({
+            key: 'advice',
+            label: msg('user.userSession.advice.label'),
+            value: suggestedType
+                ? `${suggestedType.tag ?? suggestedType.name} (${format.dollarsPerHour(suggestedType.hourlyCost)})`
+                : null,
+            warning: !!suggestedType
         })
     }
 

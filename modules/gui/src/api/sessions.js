@@ -34,4 +34,8 @@ export default {
     // Suppresses the escalation email and nothing else — the session still closes at T+grace.
     dismissExpiry$: sessionId =>
         post$(`/api/sessions/session/${sessionId}/dismiss-expiry`),
+
+    // "Got it" on the usage advice: no email follows.
+    dismissUsageAdvice$: sessionId =>
+        post$(`/api/sessions/session/${sessionId}/dismiss-advice`),
 }

@@ -96,7 +96,8 @@ describe('the session list', () => {
             ['NET', '1.23 kB/s'],
             ['Cost', '$0.04'],
             ['Keep alive until', '—'],
-            ['Stops at', '—']
+            ['Stops at', '—'],
+            ['Would fit', '—']
         ])
     })
 
@@ -111,8 +112,15 @@ describe('the session list', () => {
             ['NET', '—'],
             ['Cost', '$0.04'],
             ['Keep alive until', '—'],
-            ['Stops at', '—']
+            ['Stops at', '—'],
+            ['Would fit', '—']
         ])
+    })
+
+    it('names the cheaper type the usage advice found, with its price', () => {
+        render([aSession({advice: {state: 'NOTIFIED', suggestedType: {id: 'T3aSmall', tag: 't1', hourlyCost: 0.0204}}})])
+
+        expect(stat(rows()[0], 'Would fit')).toBe('t1 ($0.02/h)')
     })
 
     it('reports the GPU of a GPU instance', () => {
