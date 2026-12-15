@@ -33,6 +33,7 @@ import {allOpenSessions as _allOpenSessions} from './query/allOpenSessions.js'
 import {findSessionByApiKey as _findSessionByApiKey} from './query/findSessionByApiKey.js'
 import {generateUserSessionReport as _generateUserSessionReport} from './query/generateUserSessionReport.js'
 import {generateUserUsageReport as _generateUserUsageReport} from './query/generateUserUsageReport.js'
+import {instanceTypeAdvice as _instanceTypeAdvice} from './query/instanceTypeAdvice.js'
 import {mostRecentlyClosedSession as _mostRecentlyClosedSession} from './query/mostRecentlyClosedSession.js'
 import {mostRecentlyClosedSessionByUser as _mostRecentlyClosedSessionByUser} from './query/mostRecentlyClosedSessionByUser.js'
 import {sessionOrdinals} from './query/sessionOrdinals.js'
@@ -69,6 +70,8 @@ const log = getLogger('worker/sessionManager')
 //   verdicts         — the sampler's latest busy verdict per session
 //                       (../instanceUsage/busyRegistry.js); the report labels each session with it.
 //                       Optional; absent reads as 'unknown'.
+//   advicePolicy     — the usage-advice policy; its mode gates the instance picker's hint
+//                       (defaults to off)
 //   clock            — () => Date (defaults to () => new Date())
 //   apiKeyGenerator  — { generate() } (defaults to createApiKeyGenerator())
 //   events           — { emitWorkerSessionActivated, emitWorkerSessionClosed } (defaults to the
@@ -88,6 +91,7 @@ const createSessionManager = ({
     sendEmail = () => {},
     manageUrl = () => null,
     expiryMetrics = null,
+    advicePolicy = {mode: 'off'},
     clock = () => new Date(),
     apiKeyGenerator = createApiKeyGenerator(),
     events: {
@@ -305,6 +309,10 @@ const createSessionManager = ({
     const userWorkerSessions = query => _userWorkerSessions(query, {repo})
     const generateUserSessionReport = query =>
         _generateUserSessionReport(query, {repo, appRepo, instanceManager, usageRepo, terminals, verdicts})
+    const instanceTypeAdvice = ({username, requirements}) =>
+        _instanceTypeAdvice({username, requirements}, {
+            usageRepo, catalog: instanceManager.getInstanceTypes(), policy: advicePolicy, clock,
+        })
     const generateUserUsageReport = query =>
         _generateUserUsageReport(query, {usageRepo, instanceManager, clock, hourlyRetentionDays: usageHourlyRetentionDays})
     const sessionUsageHistory = query => _sessionUsageHistory(query, {repo, usageRepo, clock})
@@ -443,6 +451,7 @@ const createSessionManager = ({
         userWorkerSessions,
         generateUserSessionReport,
         generateUserUsageReport,
+        instanceTypeAdvice,
         sessionUsageHistory,
         findSessionByApiKey,
         allOpenSessions,

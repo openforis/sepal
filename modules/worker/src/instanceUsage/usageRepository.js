@@ -119,6 +119,45 @@ export class UsageRepository {
         })
     }
 
+    // A user's sessions since fromTime, from the hourly rollup, each with its histograms summed over
+    // its hours. Hours without histograms (rolled up before they existed, samples since pruned) are
+    // left out rather than read as idle. RAM comes back as the peak percentage: the caller knows the
+    // type's size.
+    recentSessionUsages(username, fromTime) {
+        return this.#db.withConnection(async connection => {
+            const {rows} = await connection.query(
+                `WITH hours AS (
+                    SELECT * FROM instance_usage_hourly
+                    WHERE username = $1 AND hour >= $2 AND cores_hist IS NOT NULL
+                )
+                SELECT session_id, instance_type, SUM(sample_count) AS minutes, MAX(ram_max) AS ram_max_pct,
+                    SUM(active_minutes) AS active_minutes, SUM(gpu_active_minutes) AS gpu_active_minutes,
+                    MAX(hour) AS last_hour,
+                    ${summedHistogram('cores_hist')} AS cores_hist,
+                    (SELECT COALESCE(SUM(count), 0) FROM hours h, unnest(h.cores_hist) count
+                        WHERE h.session_id = hours.session_id) AS samples,
+                    (SELECT COALESCE(SUM(count), 0) FROM hours h, unnest(h.gpu_hist) count
+                        WHERE h.session_id = hours.session_id) AS gpu_samples
+                FROM hours
+                GROUP BY session_id, instance_type
+                ORDER BY last_hour DESC`,
+                [username, fromTime]
+            )
+            return rows.map(row => ({
+                sessionId: row.session_id,
+                instanceType: row.instance_type,
+                minutes: Number(row.minutes),
+                samples: Number(row.samples),
+                gpuSamples: Number(row.gpu_samples),
+                coresHist: row.cores_hist.map(Number),
+                ramMaxPct: toNumber(row.ram_max_pct),
+                activeMinutes: Number(row.active_minutes),
+                gpuActiveMinutes: Number(row.gpu_active_minutes),
+                lastHour: new Date(row.last_hour),
+            }))
+        })
+    }
+
     // Hours rolled up before the histograms existed (active_minutes is NULL) are rolled up again
     // while their samples are still kept. Hours whose samples are gone stay as they are.
     rollupMissingHistograms(retentionDays) {
@@ -286,6 +325,16 @@ const histogram = (slot, edges) =>
     `CASE WHEN COUNT(${slot}) > 0 THEN ARRAY[${
         Array.from({length: edges.length + 1}, (_, i) => `COUNT(*) FILTER (WHERE ${slot} = ${i})`).join(', ')
     }]::integer[] END`
+
+// The slot-by-slot sum of one session's histograms over the `hours` CTE.
+const summedHistogram = column => `(
+    SELECT array_agg(total ORDER BY slot) FROM (
+        SELECT slot, SUM(count) AS total
+        FROM hours h, unnest(h.${column}) WITH ORDINALITY AS u(count, slot)
+        WHERE h.session_id = hours.session_id
+        GROUP BY slot
+    ) summed
+)`
 
 const HISTOGRAM_COLUMNS = `${histogram('cores_slot', CORES_EDGES)} AS cores_hist,
     ${histogram('ram_slot', RAM_EDGES_GIB)} AS ram_hist,

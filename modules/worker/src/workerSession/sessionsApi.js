@@ -292,6 +292,16 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
         ctx.body = {samples: samples.map(({sampleTime, ...sample}) => ({time: sampleTime.toISOString(), ...sample}))}
     }
 
+    // The picker passes the app's requirements, which the suggested type must also meet.
+    const instanceTypeAdvice = async ctx => {
+        const {username} = selfUser(ctx)
+        const {minCpuCount, minRamGiB, minGpuCount} = ctx.query
+        ctx.body = await sessionManager.instanceTypeAdvice({
+            username,
+            requirements: {minCpuCount: count(minCpuCount), minRamGiB: count(minRamGiB), minGpuCount: count(minGpuCount)},
+        })
+    }
+
     const globalUsage = async ctx => {
         ctx.body = await sessionManager.generateUserUsageReport({username: null})
     }
@@ -600,6 +610,7 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
         sessionUsageSelf: sessionUsage(selfUser),
         sessionUsageOther: sessionUsage(pathUser),
         globalUsage,
+        instanceTypeAdvice,
         globalSessions,
         userSessions,
         mostRecentlyClosedByUser,
@@ -636,5 +647,8 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
         _internal: {reportAsMap, sessionResponse, round2},
     }
 }
+
+// A requirement from the query string: a missing or unreadable value sets no floor.
+const count = value => Number(value) || 0
 
 export {createSessionsApi}

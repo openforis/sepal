@@ -214,6 +214,27 @@ describe('UsageRepository', () => {
         })
     })
 
+    describe('recentSessionUsages', () => {
+        test('merges each session\'s hourly histograms and leaves out hours without them', async () => {
+            await repository.insertSample(aSample({sampleTime: at('08:10'), cpuPct: 50, ramPct: 30}))
+            await repository.insertSample(aSample({sampleTime: at('09:10'), cpuPct: 0, ramPct: 60}))
+            await repository.rollupHours(2)
+            await givenRolledUpHour({sessionId: SESSION_ID, hour: at('07:00'), ramMax: 99})
+            await repository.insertSample(aSample({sessionId: ANOTHER_SESSION_ID, username: ANOTHER_USERNAME}))
+            await repository.rollupHours(2)
+
+            const usages = await repository.recentSessionUsages(USERNAME, FROM_TIME)
+
+            assert.equal(usages.length, 1)
+            assert.partialDeepStrictEqual(usages[0], {
+                sessionId: SESSION_ID, instanceType: INSTANCE_TYPE, minutes: 2, samples: 2,
+                ramMaxPct: 60, activeMinutes: 1, lastHour: at('09:00'),
+            })
+            assert.equal(usages[0].coresHist[bucketIndex(1, CORES_EDGES)], 1)
+            assert.equal(usages[0].coresHist[0], 1)
+        })
+    })
+
     describe('rollupMissingHistograms', () => {
         test('re-rolls the hours rolled up before histograms existed, once', async () => {
             await repository.insertSample(aSample({sampleTime: at('09:10'), cpuPct: 0}))

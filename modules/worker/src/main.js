@@ -150,6 +150,15 @@ const main = async () => {
             : null
     }
 
+    // Usage advice (instanceUsage/adviseSessions.js): ONE policy object, shared by the job and the
+    // instance picker's advice endpoint, so the mode gates both.
+    const advicePolicy = {
+        mode: config.adviceMode,
+        minObservationMinutes: config.adviceMinObservationMinutes,
+        wasteThresholdUsd: config.adviceWasteThresholdUsd,
+        emailMinutes: config.adviceEmailMinutes,
+        pickerMinSavingUsdPerHour: config.advicePickerMinSavingUsdPerHour,
+    }
     const sessionManager = createSessionManager({
         repo: workerSessionRepository,
         appRepo: sessionAppRepository,
@@ -159,6 +168,7 @@ const main = async () => {
         usageRepo: usageRepository,
         usageHourlyRetentionDays: config.usageHourlyRetentionDays,
         expiryPolicy,
+        advicePolicy,
         instanceTypeById,
         sendEmail,
         manageUrl,
@@ -179,15 +189,6 @@ const main = async () => {
         instanceManager: instanceComponent.instanceManager,
     })
 
-    // Usage advice (instanceUsage/adviseSessions.js): ONE policy object, shared by the job and the
-    // instance picker's advice endpoint, so the mode gates both.
-    const advicePolicy = {
-        mode: config.adviceMode,
-        minObservationMinutes: config.adviceMinObservationMinutes,
-        wasteThresholdUsd: config.adviceWasteThresholdUsd,
-        emailMinutes: config.adviceEmailMinutes,
-        pickerMinSavingUsdPerHour: config.advicePickerMinSavingUsdPerHour,
-    }
     log.info(`Usage advice mode: ${advicePolicy.mode}`)
     const adviceMetrics = createAdviceMetrics()
     const loggedAdviceSessionIds = new Set()

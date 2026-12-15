@@ -19,6 +19,7 @@ const sessionManager = {
     openExtension: mock.fn(),
     dismissExpiryNotification: mock.fn(),
     dismissUsageAdvice: mock.fn(),
+    instanceTypeAdvice: mock.fn(),
     redeemExtension: mock.fn(),
     redeemTermination: mock.fn(),
     instanceDescription: mock.fn(),
@@ -909,6 +910,19 @@ test('userUsageSelf → currentUser (lowercased), never a path param', async () 
         callsOf(sessionManager.generateUserUsageReport),
         [[{username: 'alice'}]]
     )
+})
+
+test('instance type advice reads the app requirements as numbers, for the caller', async () => {
+    const advice = {advice: [{instanceType: 'M6a4xlarge', suggestedType: 'M6aXlarge'}]}
+    sessionManager.instanceTypeAdvice.mock.mockImplementation(async () => advice)
+    const c = ctx({query: {minCpuCount: '4', minRamGiB: '16', minGpuCount: 'nonsense'}})
+
+    await api.instanceTypeAdvice(c)
+
+    assert.deepEqual(callsOf(sessionManager.instanceTypeAdvice), [[{
+        username: 'alice', requirements: {minCpuCount: 4, minRamGiB: 16, minGpuCount: 0},
+    }]])
+    assert.deepEqual(c.body, advice)
 })
 
 test('globalUsage → every user, body passthrough', async () => {
