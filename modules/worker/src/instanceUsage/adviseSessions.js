@@ -39,6 +39,28 @@ export const adviseSessions = async deps => {
     }
 }
 
+// judgeUsage — the verdict on one session's usage so far: {known: false} when the evidence does not
+// allow one, else {known: true, fit, needs, pattern, waste}, fit being null when nothing cheaper
+// fits. Shared with the calibration replay (script/replayUsageAdvice.js), so what the replay measures
+// is what the job decides.
+export const judgeUsage = ({usage, instanceType, minutesActive, policy, catalog}) => {
+    if (!usage || usage.minutes < policy.minObservationMinutes || usage.samples < COVERAGE * minutesActive) {
+        return {known: false}
+    }
+    const needs = sessionNeeds(usage, instanceType)
+    if (!needs) {
+        return {known: false}
+    }
+    const fit = fitInstanceType({needs, current: instanceType, catalog})
+    return {
+        known: true,
+        fit,
+        needs,
+        pattern: usagePattern(usage, instanceType),
+        waste: fit ? usage.minutes / 60 * fit.wasteRatePerHour : 0,
+    }
+}
+
 const raiseAdvice = async deps => {
     const {sessionRepo, instanceTypeById, policy, metrics} = deps
     const sessions = (await sessionRepo.sessions([State.ACTIVE]))
@@ -122,27 +144,11 @@ const judgeSessions = async (sessions, {usageRepo, instanceTypeById, catalog, po
     )
     const maxObservedMinutes = sampleRetentionDays * DAY_MS / MINUTE_MS
     return sessions.map(session => {
-        const usage = usages.get(session.id)
-        const instanceType = instanceTypeById[session.instanceType]
         const minutesActive = Math.min((clock().getTime() - session.activeTime.getTime()) / MINUTE_MS, maxObservedMinutes)
-        if (!usage || usage.minutes < policy.minObservationMinutes || usage.samples < COVERAGE * minutesActive) {
-            return {session, judgment: {known: false}}
-        }
-        const needs = sessionNeeds(usage, instanceType)
-        if (!needs) {
-            return {session, judgment: {known: false}}
-        }
-        const fit = fitInstanceType({needs, current: instanceType, catalog})
-        return {
-            session,
-            judgment: {
-                known: true,
-                fit,
-                needs,
-                pattern: usagePattern(usage, instanceType),
-                waste: fit ? usage.minutes / 60 * fit.wasteRatePerHour : 0,
-            },
-        }
+        const judgment = judgeUsage({
+            usage: usages.get(session.id), instanceType: instanceTypeById[session.instanceType], minutesActive, policy, catalog,
+        })
+        return {session, judgment}
     })
 }
 
