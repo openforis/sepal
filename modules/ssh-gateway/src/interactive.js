@@ -1,6 +1,6 @@
 import _ from 'lodash'
 import moment from 'moment'
-import {defer, EMPTY, first, interval, map, merge, NEVER, of, race, switchMap, tap} from 'rxjs'
+import {defer, EMPTY, first, interval, map, merge, NEVER, of, race, switchMap, tap, timer} from 'rxjs'
 
 import {table, td, th, tr} from './asciiTable.js'
 import {format, highlight, print, println, prompt, readLine$} from './console.js'
@@ -8,6 +8,7 @@ import {fromNow} from './date.js'
 import {createSession$, joinSession$, sandboxInfo$, terminateSession$} from './endpoint.js'
 
 const PROGRESS_TIME = 5 * 1000
+const BUDGET_RECHECK_TIME = 60 * 1000
 const CONFIRM_WHEN_LESS_THAN_HOURS = 10
 const CLEAR_SCREEN = '\u001B[2J\u001B[3J\u001B[H'
 
@@ -396,10 +397,23 @@ const interactive$ = (sessionEvent$ = NEVER, options = {}) =>
             if (info.exceededBudget) {
                 println()
                 renderBudget(info)
-                return of()
+                return exceededBudget$(sessionEvent$)
             } else {
                 return render$(info, sessionEvent$, options)
             }
+        })
+    )
+
+// Hold the screen instead of ending the connection: the terminal module clears the screen and
+// reconnects as soon as it ends, so the message would never stay up long enough to be read.
+const exceededBudget$ = sessionEvent$ =>
+    defer(() => {
+        prompt('Checking again every minute. Press ENTER to check now. ')
+        return race(readLine$(), timer(BUDGET_RECHECK_TIME))
+    }).pipe(
+        switchMap(() => {
+            print(CLEAR_SCREEN)
+            return interactive$(sessionEvent$)
         })
     )
 

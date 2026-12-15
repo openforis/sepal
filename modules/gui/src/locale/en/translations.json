@@ -33,6 +33,9 @@
     }
   },
   "apps": {
+    "budgetExceeded": {
+      "label": "Over budget"
+    },
     "count": "{count} {count, plural, one {app} other {apps}}",
     "developedBy": "Developed by {author}",
     "filter": {

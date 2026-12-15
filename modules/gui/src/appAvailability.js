@@ -5,13 +5,19 @@
 const RETIRED_LISTING_DAYS = 60
 const DAY_MS = 24 * 60 * 60 * 1000
 const CATALOG_DATE = /^(\d{4})-(\d{2})-(\d{2})$/
+const SANDBOX_ENDPOINTS = ['shiny', 'jupyter', 'rstudio']
 
-export const unavailableReason = (app, {serviceAccount}) => {
+export const unavailableReason = (app, {serviceAccount, budgetExceeded}) => {
     if (retirementTime(app) !== null) return 'retired'
     if (app.disabled) return 'disabled'
     if (app.googleAccountRequired && serviceAccount) return 'googleAccountRequired'
+    if (budgetExceeded && needsInstance(app)) return 'budgetExceeded'
     return null
 }
+
+// Sandbox apps run on one of the user's instances, which the user pays for. Docker apps run on
+// shared hosts and external apps elsewhere entirely.
+export const needsInstance = app => SANDBOX_ENDPOINTS.includes(app.endpoint)
 
 export const isAppListed = (app, now) => {
     const removal = removalTime(app)
