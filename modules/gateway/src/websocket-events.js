@@ -16,6 +16,7 @@ import {
     WORKER_SESSION_CLOSED,
     WORKER_SESSION_EXPIRY_CLOSED,
     WORKER_SESSION_EXPIRY_NOTIFIED,
+    WORKER_SESSION_USAGE_ADVICE,
 } from '#sepal/event/definitions'
 import {getLogger} from '#sepal/log'
 
@@ -131,6 +132,11 @@ const initializeEvents = ({servers, clients, userQueue, event$}) => {
             {sessionId, apps, terminals, ordinal, name, typeName})
     }
 
+    const workerSessionUsageAdvice = ({username, ...advice}) => {
+        log.debug(`${userTag(username)} Worker session usage advice: ${advice.sessionId}`)
+        clients.sendEventToUser(username, WORKER_SESSION_USAGE_ADVICE, advice)
+    }
+
     // Unicast to the OWNER of an app association someone else dissociated (another browser's
     // takeover) — that browser closes the app's tab. Self-initiated dissociations never get
     // here (the subscriber filters owner === requester).
@@ -173,6 +179,8 @@ const initializeEvents = ({servers, clients, userQueue, event$}) => {
                 return workerSessionExpiryNotified(data)
             case WORKER_SESSION_EXPIRY_CLOSED:
                 return workerSessionExpiryClosed(data)
+            case WORKER_SESSION_USAGE_ADVICE:
+                return workerSessionUsageAdvice(data)
             case WORKER_SESSION_APP_DISSOCIATED:
                 return workerSessionAppDissociated(data)
             default:

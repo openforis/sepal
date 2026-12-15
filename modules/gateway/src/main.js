@@ -32,6 +32,7 @@ import {sandboxStartRoute} from './sandbox/sandboxStartRoute.js'
 import {sessionAppDissociatedSubscriber} from './sandbox/sessionAppDissociatedSubscriber.js'
 import {sessionExpiryClosedSubscriber} from './sandbox/sessionExpiryClosedSubscriber.js'
 import {sessionExpiryNotifiedSubscriber} from './sandbox/sessionExpiryNotifiedSubscriber.js'
+import {sessionUsageAdviceSubscriber} from './sandbox/sessionUsageAdviceSubscriber.js'
 import {workerSessionClosedSubscriber} from './sandbox/workerSessionClosedSubscriber.js'
 import {SessionManager} from './session.js'
 import {userSessionStarter} from './userSession.js'
@@ -87,6 +88,7 @@ const main = async () => {
     const sandboxAppDissociatedSubscriber = sessionAppDissociatedSubscriber(sandboxSessionManager, event$)
     const expiryNotifiedSubscriber = sessionExpiryNotifiedSubscriber(event$)
     const expiryClosedSubscriber = sessionExpiryClosedSubscriber(event$)
+    const usageAdviceSubscriber = sessionUsageAdviceSubscriber(event$)
 
     const getSecret = async () => {
         const secret = await redis.get('secret')
@@ -127,6 +129,11 @@ const main = async () => {
                 queue: expiryClosedSubscriber.queue,
                 topic: expiryClosedSubscriber.topic,
                 handler: expiryClosedSubscriber.handler
+            },
+            {
+                queue: usageAdviceSubscriber.queue,
+                topic: usageAdviceSubscriber.topic,
+                handler: usageAdviceSubscriber.handler
             }
         ]
     })
