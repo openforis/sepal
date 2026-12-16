@@ -5,6 +5,8 @@ import {debounceTime, distinctUntilChanged, filter, merge, Subject} from 'rxjs'
 import {asFunctionalComponent} from '~/classComponent'
 import {compose} from '~/compose'
 import {withSubscriptions} from '~/subscription'
+import {isUnderOverlay} from '~/widget/blurDetector'
+import {isEditable} from '~/widget/editable'
 import {FloatingBox} from '~/widget/floatingBox'
 import {Input} from '~/widget/input'
 import {Keybinding} from '~/widget/keybinding'
@@ -36,19 +38,18 @@ class _SearchBox extends React.Component {
         this.escape = this.escape.bind(this)
         this.arrowDown = this.arrowDown.bind(this)
         this.focus = this.focus.bind(this)
+        this.typeCharacter = this.typeCharacter.bind(this)
+        this.cannotErase = this.cannotErase.bind(this)
+        this.eraseCharacter = this.eraseCharacter.bind(this)
         this.onChange = this.onChange.bind(this)
     }
 
     render() {
-        const {placeholder, className, size, width, onEscape} = this.props
+        const {placeholder, className, size, width, typeToSearch} = this.props
         const {value, showOptions} = this.state
         return (
-            <Keybinding keymap={{
-                Escape: onEscape || this.escape,
-                ArrowDown: this.arrowDown,
-                'Ctrl+f': this.focus,
-                'Meta+f': this.focus
-            }}>
+            <Keybinding keymap={this.getKeymap()}>
+                {typeToSearch ? <Keybinding disabled={this.cannotErase} keymap={{Backspace: this.eraseCharacter}}/> : null}
                 <Shape
                     ref={this.containerRef}
                     shape='pill'
@@ -73,11 +74,23 @@ class _SearchBox extends React.Component {
         )
     }
 
-    // An empty box has nothing to clear, so the key goes on to whatever else answers to it, such as the Cancel
-    // of the dialog the box is in.
+    getKeymap() {
+        const {typeToSearch, onEscape} = this.props
+        const keymap = {
+            Escape: onEscape || this.escape,
+            ArrowDown: this.arrowDown,
+            'Ctrl+f': this.focus,
+            'Meta+f': this.focus
+        }
+        return typeToSearch ? {...keymap, Character: this.typeCharacter} : keymap
+    }
+
+    // An empty box has nothing to clear, so the key takes the focus out of it and goes on to whatever else answers
+    // to it, such as the Cancel of the dialog the box is in.
     escape() {
         const {value} = this.state
         if (!value) {
+            this.inputRef.current?.blur()
             return false
         }
         this.clear()
@@ -90,6 +103,29 @@ class _SearchBox extends React.Component {
             return false
         }
         this.showOptions()
+    }
+
+    // The first character brings the focus, so the box itself takes the ones after it.
+    typeCharacter({key}) {
+        if (isUnderOverlay(this.inputRef.current)) {
+            return false
+        }
+        const {value} = this.state
+        this.focus()
+        this.setValue(value + key)
+    }
+
+    // A binding stops the browser's own handling of a key it takes, so Backspace is taken only when no text field
+    // has the focus, no popup holds the keys and the box has something to erase.
+    cannotErase() {
+        const {value} = this.state
+        return !value || isEditable(document.activeElement) || isUnderOverlay(this.inputRef.current)
+    }
+
+    eraseCharacter() {
+        const {value} = this.state
+        this.focus()
+        this.setValue([...value].slice(0, -1).join(''))
     }
 
     clear() {
@@ -207,6 +243,8 @@ SearchBox.propTypes = {
     placement: PropTypes.oneOf(['above', 'below']),
     shape: PropTypes.string,
     size: PropTypes.string,
+    // Characters typed while no text field has the focus go into the box, and Backspace erases from it.
+    typeToSearch: PropTypes.bool,
     value: PropTypes.string,
     width: PropTypes.any,
     onSearchValue: PropTypes.func,

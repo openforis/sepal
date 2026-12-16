@@ -218,6 +218,16 @@ describe('arrow keys in the recipe browser', () => {
         expect(rowNames()).toEqual(searched)
     })
 
+    it('a character typed while no text field has focus goes into the search box', () => {
+        mount()
+        act(() => searchBox().blur())
+
+        press('k')
+
+        expect(searchBox().value).toBe('k')
+        expect(document.activeElement).toBe(searchBox())
+    })
+
     it('a search after Left starts with no pointer', () => {
         mount({folderId: KENYA.id})
         press('ArrowLeft')

@@ -245,7 +245,9 @@ export class UserList extends React.Component {
     renderTextFilter() {
         return (
             <SearchBox
+                ref={this.search}
                 placeholder={msg('users.filter.search.placeholder')}
+                typeToSearch
                 onSearchValue={searchValue => this.setTextFilter(searchValue)}
             />
         )

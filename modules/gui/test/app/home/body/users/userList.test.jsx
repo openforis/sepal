@@ -13,6 +13,8 @@ import {UserList} from '~/app/home/body/users/userList'
 import {initStore} from '~/store'
 import {EventShield} from '~/widget/eventShield'
 import {DEFAULT_PORTAL_CONTAINER_ID, PortalContainer, PortalContext} from '~/widget/portal'
+import {stubFastListLayout} from '~test/fastListLayout.test.fixtures'
+import {guiRoot} from '~test/guiRoot.test.fixtures'
 import {stubMessages} from '~test/stubMessages.test.fixtures'
 
 stubMessages(key => key)
@@ -74,5 +76,49 @@ describe('applying held-back changes', () => {
         render({updatePending: false})
 
         expect(updateButton()).toBeUndefined()
+    })
+})
+
+describe('the search box of Users', () => {
+    let root
+
+    const render = () => {
+        root = guiRoot()
+        root.render(
+            <PortalContext id={SECTION_PORTAL_CONTAINER_ID}>
+                <PortalContainer id={SECTION_PORTAL_CONTAINER_ID}/>
+                <UserList users={[user('alice'), user('bob')]} onSelect={() => {}} onUpdate={() => {}}/>
+            </PortalContext>
+        )
+    }
+
+    const searchInput = () => root.container.querySelector('input[placeholder="users.filter.search.placeholder"]')
+
+    const press = key => act(() => document.dispatchEvent(new KeyboardEvent('keydown', {key})))
+
+    const user = username => ({
+        username,
+        name: username,
+        status: 'ACTIVE',
+        updateTime: '2026-01-01T00:00:00Z',
+        activity: {},
+        quota: {
+            budget: {instanceSpending: 1, storageSpending: 1, storageQuota: 1},
+            current: {instanceSpending: 0, storageSpending: 0, storageQuota: 0}
+        }
+    })
+
+    stubFastListLayout()
+
+    afterEach(() => root.dispose())
+
+    it('takes a character typed while no text field has focus', () => {
+        render()
+        act(() => searchInput().blur())
+
+        press('b')
+
+        expect(searchInput().value).toBe('b')
+        expect(document.activeElement).toBe(searchInput())
     })
 })

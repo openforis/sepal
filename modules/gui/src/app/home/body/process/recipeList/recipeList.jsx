@@ -92,6 +92,7 @@ class _RecipeList extends React.Component {
         this.openFolderRow = this.openFolderRow.bind(this)
         this.enterRow = this.enterRow.bind(this)
         this.selectRow = this.selectRow.bind(this)
+        this.isSearching = this.isSearching.bind(this)
     }
 
     render() {
@@ -156,6 +157,7 @@ class _RecipeList extends React.Component {
             <DropTargetContext.Provider value={dragging ? {target: dropTarget} : null}>
                 <Layout type='vertical' spacing='compact'>
                     <Keybinding keymap={{ArrowLeft: this.openParentFolder}}/>
+                    {edit ? <Keybinding disabled={this.isSearching} keymap={{Escape: this.toggleEdit}}/> : null}
                     {this.renderHeader1()}
                     {this.renderHeader2()}
                     {items.length
@@ -275,13 +277,15 @@ class _RecipeList extends React.Component {
     // folder you are already in still clears it.
     renderSearch() {
         const {filterValue} = this.props
-        const {navigationCount} = this.state
+        const {navigationCount, dragging} = this.state
         return (
             <SearchBox
                 key={navigationCount}
                 ref={this.searchInput}
                 value={filterValue}
                 placeholder={msg('process.recipeList.search.placeholder')}
+                // A search draws new rows, and the dragged row going with them would leave its drag unfinished.
+                typeToSearch={!dragging}
                 onSearchValue={this.setFilter}
             />
         )
@@ -304,6 +308,12 @@ class _RecipeList extends React.Component {
                 onToggleEdit={this.toggleEdit}
             />
         )
+    }
+
+    // Escape clears a search before it leaves selection mode. Asked of the box when the key is pressed, as what was
+    // just typed is searched for only after a pause.
+    isSearching() {
+        return !!this.searchInput.current?.value
     }
 
     toggleEdit() {

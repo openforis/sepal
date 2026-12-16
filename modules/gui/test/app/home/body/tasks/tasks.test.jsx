@@ -4,6 +4,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {actionBuilder} from '~/action-builder'
 import {Tasks} from '~/app/home/body/tasks/tasks'
 import crudItemStyles from '~/widget/crudItem.module.css'
+import {stubFastListLayout} from '~test/fastListLayout.test.fixtures'
 import {guiRoot} from '~test/guiRoot.test.fixtures'
 import {stubMessages} from '~test/stubMessages.test.fixtures'
 
@@ -36,6 +37,20 @@ describe('Tasks', () => {
     })
 })
 
+describe('the search box of Tasks', () => {
+    stubFastListLayout()
+
+    it('takes a character typed while no text field has focus', async () => {
+        await renderTasks({tasks: [recipeTask({recipeName: 'Mosaic 2024'})], folders: []})
+        act(() => searchInput().blur())
+
+        press('m')
+
+        expect(searchInput().value).toBe('m')
+        expect(document.activeElement).toBe(searchInput())
+    })
+})
+
 let root
 
 beforeEach(() => {
@@ -52,6 +67,10 @@ const renderTasks = ({tasks, folders}) => act(async () => {
     actionBuilder('SHOW_TASKS').set('tasks', tasks).set('process.folders', folders).dispatch()
     root.render(<Tasks/>)
 })
+
+const searchInput = () => root.container.querySelector('input[placeholder="tasks.filter.search.placeholder"]')
+
+const press = key => act(() => document.dispatchEvent(new KeyboardEvent('keydown', {key})))
 
 const descriptionElements = () => [...root.container.querySelectorAll(`.${crudItemStyles.description}`)]
 const descriptions = () => descriptionElements().map(element => element.textContent)

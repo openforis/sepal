@@ -197,6 +197,7 @@ class _Tasks extends React.Component {
             <SearchBox
                 value={filterValue}
                 placeholder={msg('tasks.filter.search.placeholder')}
+                typeToSearch
                 onSearchValue={this.setFilter}
             />
         )
