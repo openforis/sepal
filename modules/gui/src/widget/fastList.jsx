@@ -62,6 +62,7 @@ FastList.propTypes = {
     startKeyboardAt: PropTypes.func,
     onEnter: PropTypes.func,
     onRight: PropTypes.func,
+    onSpace: PropTypes.func,
     onUpFromTop: PropTypes.func
 }
 
@@ -94,6 +95,7 @@ class _FastListContent extends React.PureComponent {
         this.handleEnd = this.handleEnd.bind(this)
         this.handleEnter = this.handleEnter.bind(this)
         this.handleRight = this.handleRight.bind(this)
+        this.handleSpace = this.handleSpace.bind(this)
         this.handleMouseActivity = this.handleMouseActivity.bind(this)
         this.handleItemMouseEnter = this.handleItemMouseEnter.bind(this)
         this.handleItemMouseLeave = this.handleItemMouseLeave.bind(this)
@@ -158,6 +160,7 @@ class _FastListContent extends React.PureComponent {
         const {firstRenderedItem, lastRenderedItem, marginTop, marginBottom} = this.state
         return (
             <Keybinding keymap={this.getKeymap()}>
+                {this.renderSpaceKeybinding()}
                 <div
                     ref={this.initScrollable}
                     className={styles.list}>
@@ -168,6 +171,16 @@ class _FastListContent extends React.PureComponent {
                 </div>
             </Keybinding>
         )
+    }
+
+    // Drawn with the pointer, so it comes before a focused text field drawn since, such as a search box drawn again
+    // after a navigation, which would keep the space.
+    renderSpaceKeybinding() {
+        const {onSpace} = this.props
+        const {keyboardHover} = this.state
+        return onSpace && keyboardHover !== NOT_HOVERED
+            ? <Keybinding keymap={{' ': this.handleSpace}}/>
+            : null
     }
 
     // During keyboard navigation it keeps the mouse from the items: no hover, no tooltips, also for items scrolled under
@@ -371,6 +384,12 @@ class _FastListContent extends React.PureComponent {
         const {items, onRight} = this.props
         const {keyboardHover} = this.state
         onRight(items[keyboardHover])
+    }
+
+    handleSpace() {
+        const {items, onSpace} = this.props
+        const {keyboardHover} = this.state
+        onSpace(items[keyboardHover])
     }
 
     handleMouseActivity() {

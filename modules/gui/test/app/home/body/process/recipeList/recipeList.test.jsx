@@ -131,7 +131,7 @@ const press = key => act(() => document.dispatchEvent(new KeyboardEvent('keydown
 // New recipe draws a FastList of its own, of recipe types.
 const recipeFastList = () => fastLists.findLast(({items}) => items.every(item => item.kind))
 
-// The list calls onRight and onEnter with the row its keyboard pointer is on.
+// The list calls onRight, onEnter and onSpace with the row its keyboard pointer is on.
 const pressRightOn = name => {
     const {onRight} = recipeFastList()
     act(() => onRight(listedItem(name)))
@@ -140,6 +140,11 @@ const pressRightOn = name => {
 const pressEnterOn = name => {
     const {onEnter} = recipeFastList()
     act(() => onEnter(listedItem(name)))
+}
+
+const pressSpaceOn = name => {
+    const {onSpace} = recipeFastList()
+    act(() => onSpace(listedItem(name)))
 }
 
 const listedItem = name =>
@@ -517,6 +522,22 @@ describe('selection mode', () => {
 
         expect(selectedIds()).toEqual([AT_ROOT.id, KENYA.id])
         expect(select('process.folderId')).toBeNull()
+    })
+
+    it('Space selects the row under the keyboard pointer', () => {
+        mount()
+        editMode()
+
+        pressSpaceOn('kenya_draft')
+        pressSpaceOn('Kenya')
+
+        expect(selectedIds()).toEqual([AT_ROOT.id, KENYA.id])
+    })
+
+    it('Space selects nothing outside selection mode', () => {
+        mount()
+
+        expect(recipeFastList().onSpace).toBeUndefined()
     })
 
     it('is open to folders when there are no recipes', () => {

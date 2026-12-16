@@ -315,6 +315,49 @@ describe('FastList hover', () => {
         expect(onRight).toHaveBeenCalledWith({id: 'a'})
     })
 
+    it('Space hands the keyboard hovered item to onSpace', () => {
+        const onSpace = vi.fn()
+        renderList({onSpace})
+        press('ArrowDown')
+
+        press(' ')
+
+        expect(onSpace).toHaveBeenCalledWith({id: 'a'})
+    })
+
+    // A focused Input keeps its spaces from the keybindings that came before it, as a search box drawn again after a
+    // navigation does.
+    it('Space reaches onSpace before a focused text field drawn after the list', () => {
+        const onSpace = vi.fn()
+        renderList({onSpace})
+        renderList({onSpace}, <Keybinding keymap={{' ': null}}/>)
+        press('ArrowDown')
+
+        press(' ')
+
+        expect(onSpace).toHaveBeenCalledWith({id: 'a'})
+    })
+
+    it('Space is left to the browser while no item has keyboard hover', () => {
+        const onSpace = vi.fn()
+        renderList({onSpace})
+
+        const space = pressCancelable(' ')
+
+        expect(onSpace).not.toHaveBeenCalled()
+        expect(space.defaultPrevented).toBe(false)
+    })
+
+    // So a search box above the list still takes spaces.
+    it('Space is left to the browser in a list without onSpace', () => {
+        renderList()
+        press('ArrowDown')
+
+        const space = pressCancelable(' ')
+
+        expect(space.defaultPrevented).toBe(false)
+    })
+
     it('ArrowRight goes on to other keybindings while no item has keyboard hover', () => {
         const onRight = vi.fn()
         const otherRight = vi.fn()
@@ -556,6 +599,12 @@ describe('FastList hover', () => {
 
     const press = key =>
         act(() => document.dispatchEvent(new KeyboardEvent('keydown', {key})))
+
+    const pressCancelable = key => {
+        const event = new KeyboardEvent('keydown', {key, cancelable: true})
+        act(() => document.dispatchEvent(event))
+        return event
+    }
 
     const moveMouse = element =>
         act(() => element.dispatchEvent(new MouseEvent('mousemove', {bubbles: true})))

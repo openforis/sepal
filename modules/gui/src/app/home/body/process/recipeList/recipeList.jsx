@@ -91,6 +91,7 @@ class _RecipeList extends React.Component {
         this.openParentFolder = this.openParentFolder.bind(this)
         this.openFolderRow = this.openFolderRow.bind(this)
         this.enterRow = this.enterRow.bind(this)
+        this.selectRow = this.selectRow.bind(this)
     }
 
     render() {
@@ -167,6 +168,8 @@ class _RecipeList extends React.Component {
                                 overflow={50}
                                 onEnter={this.enterRow}
                                 onRight={this.openFolderRow}
+                                // Outside selection mode a space is typed into the search box.
+                                onSpace={edit ? this.selectRow : undefined}
                                 startKeyboardAt={keyboardStart}
                             />
                         )
@@ -421,12 +424,16 @@ class _RecipeList extends React.Component {
     enterRow(item) {
         const {edit} = this.state
         if (edit) {
-            this.toggleOne(item.id)
+            this.selectRow(item)
         } else if (item.kind === 'folder') {
             this.navigateTo(item.folder.id)
         } else {
             this.handleClick(item.recipe)
         }
+    }
+
+    selectRow(item) {
+        this.toggleOne(item.id)
     }
 
     // The list starts on the folder left, so Right goes straight back in.
