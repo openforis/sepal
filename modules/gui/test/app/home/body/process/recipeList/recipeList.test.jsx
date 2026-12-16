@@ -131,11 +131,19 @@ const press = key => act(() => document.dispatchEvent(new KeyboardEvent('keydown
 // New recipe draws a FastList of its own, of recipe types.
 const recipeFastList = () => fastLists.findLast(({items}) => items.every(item => item.kind))
 
-// The list calls onRight with the row its keyboard pointer is on.
+// The list calls onRight and onEnter with the row its keyboard pointer is on.
 const pressRightOn = name => {
-    const {items, onRight} = recipeFastList()
-    act(() => onRight(items.find(item => (item.folder ?? item.recipe).name === name)))
+    const {onRight} = recipeFastList()
+    act(() => onRight(listedItem(name)))
 }
+
+const pressEnterOn = name => {
+    const {onEnter} = recipeFastList()
+    act(() => onEnter(listedItem(name)))
+}
+
+const listedItem = name =>
+    recipeFastList().items.find(item => (item.folder ?? item.recipe).name === name)
 
 // The items a list action is handed: what each is, and the folder holding it.
 const recipeItem = recipe => ({kind: 'recipe', id: recipe.id, folderId: recipe.folderId})
@@ -255,6 +263,14 @@ describe('arrow keys', () => {
         mount()
 
         pressRightOn('Kenya')
+
+        expect(select('process.folderId')).toBe(KENYA.id)
+    })
+
+    it('Enter opens the folder under the keyboard pointer', () => {
+        mount()
+
+        pressEnterOn('Kenya')
 
         expect(select('process.folderId')).toBe(KENYA.id)
     })
@@ -489,6 +505,17 @@ describe('selection mode', () => {
         act(() => container.querySelectorAll('[data-row]')[0].click())
 
         expect(selectedIds()).toEqual([KENYA.id])
+        expect(select('process.folderId')).toBeNull()
+    })
+
+    it('Enter selects the row under the keyboard pointer instead of opening it', () => {
+        mount()
+        editMode()
+
+        pressEnterOn('kenya_draft')
+        pressEnterOn('Kenya')
+
+        expect(selectedIds()).toEqual([AT_ROOT.id, KENYA.id])
         expect(select('process.folderId')).toBeNull()
     })
 
