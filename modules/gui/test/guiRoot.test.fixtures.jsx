@@ -5,6 +5,7 @@ import {legacy_createStore as createStore} from 'redux'
 
 import {initStore} from '~/store'
 import {EventShield} from '~/widget/eventShield'
+import {ApplicationDialogs} from '~/widget/panel/applicationDialogs'
 import {PortalContainer} from '~/widget/portal'
 
 export const guiRoot = (initial, install = initStore) => {
@@ -23,8 +24,10 @@ export const guiRoot = (initial, install = initStore) => {
         render: children => act(() => root.render(
             <Provider store={store}>
                 <EventShield>
-                    <PortalContainer/>
-                    {children}
+                    <ApplicationDialogs>
+                        <PortalContainer/>
+                        {children}
+                    </ApplicationDialogs>
                 </EventShield>
             </Provider>
         )),
