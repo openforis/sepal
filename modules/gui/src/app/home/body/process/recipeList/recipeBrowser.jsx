@@ -85,6 +85,7 @@ export class RecipeBrowser extends React.Component {
                     key={navigationCount}
                     value={filterValue}
                     placeholder={msg('process.recipeList.search.placeholder')}
+                    typeToSearch
                     onSearchValue={this.setFilter}
                 />
                 <Breadcrumb

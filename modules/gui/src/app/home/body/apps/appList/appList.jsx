@@ -167,6 +167,7 @@ class _AppList extends React.Component {
             <SearchBox
                 value={filterValue}
                 placeholder={msg('apps.filter.search.placeholder')}
+                typeToSearch
                 onSearchValue={this.setFilter}
             />
         )

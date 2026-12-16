@@ -7,6 +7,7 @@ import * as folderActions from '~/app/home/body/process/recipeList/folderActions
 import * as folderForm from '~/app/home/body/process/recipeList/folderForm'
 import {RecipeList} from '~/app/home/body/process/recipeList/recipeList'
 import * as confirmation from '~/app/home/body/process/recipeList/recipeListConfirm'
+import selectionStyles from '~/app/home/body/process/recipeList/selectionButtons.module.css'
 import {select} from '~/store'
 import confirmStyles from '~/widget/confirm.module.css'
 import * as crudItem from '~/widget/crudItem'
@@ -106,6 +107,12 @@ const editMode = (selectedIds = []) => {
     }
 }
 
+// The list searches once the box has been still this long.
+const SEARCH_DEBOUNCE_MS = 250
+
+// Only selection mode offers to remove what is selected.
+const inSelectionMode = () => !!button('process.recipe.remove.label')
+
 const dialogMessage = () => document.querySelector(`.${confirmStyles.message}`).textContent
 
 const openNewMenu = () =>
@@ -127,6 +134,8 @@ const confirmedRowIds = () => {
 }
 
 const press = key => act(() => document.dispatchEvent(new KeyboardEvent('keydown', {key})))
+
+const searchInput = () => container.querySelector('input')
 
 // New recipe draws a FastList of its own, of recipe types.
 const recipeFastList = () => fastLists.findLast(({items}) => items.every(item => item.kind))
@@ -180,6 +189,7 @@ afterEach(() => {
     notifications.unsubscribe()
     hitTest?.mockRestore()
     hitTest = null
+    vi.useRealTimers()
 })
 
 describe('RecipeList', () => {
@@ -414,6 +424,18 @@ describe('arrow keys', () => {
     })
 })
 
+describe('the search box', () => {
+    it('takes a character typed while no text field has focus', () => {
+        mount({folderId: KENYA.id})
+        act(() => searchInput().blur())
+
+        press('m')
+
+        expect(searchInput().value).toBe('m')
+        expect(document.activeElement).toBe(searchInput())
+    })
+})
+
 describe('removing', () => {
     it('the folder trash button opens the selection dialog with that folder', () => {
         mount()
@@ -557,6 +579,63 @@ describe('selection mode', () => {
         expect(document.querySelector('[data-icon="rotate-left"]')).toBeNull()
     })
 
+    it('Escape clears a search before it leaves selection mode', () => {
+        mount({filterValue: 'kenya', filterValues: ['kenya']})
+        editMode()
+
+        press('Escape')
+
+        expect(searchInput().value).toBe('')
+        expect(inSelectionMode()).toBe(true)
+    })
+
+    it('Escape clears what was typed before the search runs, and keeps the selection', () => {
+        vi.useFakeTimers()
+        mount()
+        editMode([AT_ROOT.id])
+        act(() => searchInput().blur())
+        press('k')
+
+        press('Escape')
+
+        expect(searchInput().value).toBe('')
+        expect(inSelectionMode()).toBe(true)
+        expect(selectedIds()).toEqual([AT_ROOT.id])
+    })
+
+    it('Escape leaves selection mode once the search it cleared is gone', () => {
+        vi.useFakeTimers()
+        mount({filterValue: 'kenya', filterValues: ['kenya']})
+        editMode()
+        press('Escape')
+        act(() => vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS))
+
+        press('Escape')
+
+        expect(inSelectionMode()).toBe(false)
+    })
+
+    it('Escape closes the Move popup, and keeps the search and the selection', () => {
+        mount({filterValue: 'kenya', filterValues: ['kenya']})
+        editMode([AT_ROOT.id])
+        act(() => button('process.recipe.move.label').click())
+
+        press('Escape')
+
+        expect(document.querySelector(`.${selectionStyles.movePicker}`)).toBeNull()
+        expect(searchInput().value).toBe('kenya')
+        expect(selectedIds()).toEqual([AT_ROOT.id])
+    })
+
+    it('Escape leaves selection mode when there is no search', () => {
+        mount()
+        editMode()
+
+        press('Escape')
+
+        expect(inSelectionMode()).toBe(false)
+    })
+
     it('opens the folder again once selection mode is off', () => {
         mount()
 
@@ -655,6 +734,16 @@ describe('drag and drop', () => {
         press('ArrowLeft')
 
         expect(select('process.folderId')).toBe(Y2024.id)
+    })
+
+    it('a character typed while a row is dragged leaves the search alone', () => {
+        mount({folderId: Y2024.id})
+        act(() => searchInput().blur())
+        dragOver(IN_2024.id, container)
+
+        press('m')
+
+        expect(searchInput().value).toBe('')
     })
 
     it('hovers the folder the drop would land in, and nothing else', () => {

@@ -6,6 +6,7 @@ import * as crudItem from '~/widget/crudItem'
 import * as fastList from '~/widget/fastList'
 import * as listItem from '~/widget/listItem'
 import * as tooltips from '~/widget/tooltip'
+import {stubFastListLayout} from '~test/fastListLayout.test.fixtures'
 import {guiRoot} from '~test/guiRoot.test.fixtures'
 import {stubMessages} from '~test/stubMessages.test.fixtures'
 
@@ -197,18 +198,7 @@ describe('FolderPicker', () => {
 
 // The real list, which binds Enter only while a row has its keyboard pointer.
 describe('FolderPicker with its list', () => {
-    let layout
-
-    beforeEach(() => {
-        layout = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () {
-            const index = this.getAttribute('data-fast-list-index')
-            return index === null
-                ? {top: 0, height: this.querySelectorAll('[data-row]').length * ROW_HEIGHT}
-                : {top: Number(index) * ROW_HEIGHT, bottom: (Number(index) + 1) * ROW_HEIGHT}
-        })
-    })
-
-    afterEach(() => layout.mockRestore())
+    stubFastListLayout()
 
     it('Enter opens the folder under the keyboard pointer instead of selecting the open one', () => {
         const onSelect = vi.fn()
@@ -237,8 +227,6 @@ const A = {id: 'a', name: 'A', parentId: null}
 const B = {id: 'b', name: 'B', parentId: null}
 const C = {id: 'c', name: 'C', parentId: 'a'}
 const folders = [A, B, C]
-
-const ROW_HEIGHT = 20
 
 let mounted
 let container

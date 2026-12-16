@@ -4,9 +4,19 @@ import React from 'react'
 import {fromEvent} from 'rxjs'
 
 import {compose} from '~/compose'
+import {isEditable} from '~/widget/editable'
 import {withModalInteraction} from '~/widget/panel/modalScope'
 
 const keybindings = []
+
+// A keymap's Character answers to any character typed without a command key, as typing to search does. A text
+// field with the focus keeps its own.
+const CHARACTER = 'Character'
+
+const isCharacter = key => {
+    const typed = key.replace(/^Shift\+/, '')
+    return [...typed].length === 1 && typed !== ' ' && !isEditable(document.activeElement)
+}
 
 const getCandidateKeybindings = key =>
     _.filter(keybindings,
@@ -77,7 +87,7 @@ class _Keybinding extends React.Component {
 
     handlesKey(key) {
         const {keymap} = this.props
-        return keymap && _.keys(keymap).includes(key)
+        return keymap && (_.keys(keymap).includes(key) || (_.has(keymap, CHARACTER) && isCharacter(key)))
         // return keymap && keymap[key] // this doesn't work
     }
 
@@ -88,7 +98,7 @@ class _Keybinding extends React.Component {
 
     getCustomHandler(key) {
         const {keymap} = this.props
-        return keymap && keymap[key]
+        return keymap && (keymap[key] || (isCharacter(key) ? keymap[CHARACTER] : undefined))
     }
 
     getHandler(key) {
