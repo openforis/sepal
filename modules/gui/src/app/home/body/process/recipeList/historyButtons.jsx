@@ -4,6 +4,7 @@ import {select} from '~/store'
 import {msg} from '~/translate'
 import {Button} from '~/widget/button'
 import {ButtonGroup} from '~/widget/buttonGroup'
+import {isEditable} from '~/widget/editable'
 import {Keybinding} from '~/widget/keybinding'
 
 import styles from './historyButtons.module.css'
@@ -55,17 +56,6 @@ export const HistoryButtons = compose(
     _HistoryButtons,
     connect(mapStateToProps)
 )
-
-// Text fields keep the browser's own undo for what was typed. Other inputs, such as checkboxes, have none.
-const isEditable = element =>
-    !!element?.closest?.(EDITABLE)
-
-const EDITABLE = [
-    ...['text', 'search', 'email', 'url', 'tel', 'password', 'number'].map(type => `input[type="${type}" i]`),
-    'input:not([type])',
-    'textarea',
-    '[contenteditable]:not([contenteditable="false" i])'
-].join(', ')
 
 const tooltip = (entry, key, emptyKey) =>
     entry

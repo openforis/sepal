@@ -12,9 +12,13 @@ import {registerPanelRecipeTypes, stubPanelFunctions} from '../recipeSession/pan
 
 stubMessages(key => key)
 registerPanelRecipeTypes(() => ['MOSAIC', 'CCDC', 'TIME_SERIES'].map(id => ({id, labels: {name: id}})))
+const fastLists = []
 stubPanelFunctions(fastList, {
-    FastList: ({items, itemKey, itemRenderer}) =>
-        items.map(item => <div key={itemKey(item)}>{itemRenderer(item, false)}</div>)
+    FastList: props => {
+        fastLists.push(props)
+        const {items, itemKey, itemRenderer} = props
+        return items.map(item => <div key={itemKey(item)}>{itemRenderer(item, false)}</div>)
+    }
 })
 stubPanelFunctions(listItem, {
     ListItem: ({children, onClick}) => <div data-row onClick={onClick}>{children}</div>
@@ -159,6 +163,81 @@ describe('Escape in RecipeBrowser', () => {
     })
 })
 
+describe('arrow keys in the recipe browser', () => {
+    it('Right opens the folder under the keyboard pointer', () => {
+        mount()
+
+        pressRightOn('Kenya')
+
+        expect(rowNames()).toEqual(['Kenya_2024', 'kenya_draft'])
+    })
+
+    it('Right on a recipe row picks nothing', () => {
+        const onSelect = vi.fn()
+        mount({folderId: KENYA.id, onSelect})
+
+        pressRightOn('kenya_draft')
+
+        expect(onSelect).not.toHaveBeenCalled()
+    })
+
+    it('Left opens the parent folder', () => {
+        mount({folderId: KENYA.id})
+
+        press('ArrowLeft')
+
+        expect(rowNames()).toEqual(['Kenya', 'Mozambique', 'loose_draft'])
+    })
+
+    it('Left asks the list to start on the folder it left', () => {
+        mount({folderId: KENYA.id})
+
+        press('ArrowLeft')
+
+        const {items, startKeyboardAt} = fastLists.at(-1)
+        expect(items.filter(startKeyboardAt).map(({id}) => id)).toEqual([KENYA.id])
+    })
+
+    it('Left does nothing while a search is open, wherever the focus is', () => {
+        mount({folderId: KENYA.id})
+        search('kenya')
+        const searched = rowNames()
+
+        press('ArrowLeft')
+
+        expect(rowNames()).toEqual(searched)
+    })
+
+    it('Right does nothing while a search is open', () => {
+        mount()
+        search('2024')
+        const searched = rowNames()
+
+        pressRightOn('Kenya_2024')
+
+        expect(rowNames()).toEqual(searched)
+    })
+
+    it('a character typed while no text field has focus goes into the search box', () => {
+        mount()
+        act(() => searchBox().blur())
+
+        press('k')
+
+        expect(searchBox().value).toBe('k')
+        expect(document.activeElement).toBe(searchBox())
+    })
+
+    it('a search after Left starts with no pointer', () => {
+        mount({folderId: KENYA.id})
+        press('ArrowLeft')
+
+        search('loose')
+
+        expect(fastLists.at(-1).startKeyboardAt).toBeFalsy()
+    })
+})
+
 const KENYA = {id: 'kenya', name: 'Kenya', parentId: null}
 const MOZAMBIQUE = {id: 'mozambique', name: 'Mozambique', parentId: null}
 const Y2024 = {id: '2024', name: 'Kenya_2024', parentId: 'kenya'}
@@ -203,10 +282,17 @@ const SEARCH_DEBOUNCE_MS = 250
 
 const press = key => act(() => document.dispatchEvent(new KeyboardEvent('keydown', {key})))
 
+// The list calls onRight with the row its keyboard pointer is on.
+const pressRightOn = name => {
+    const {items, onRight} = fastLists.at(-1)
+    act(() => onRight(items.find(item => (item.folder ?? item.recipe).name === name)))
+}
+
 const cancelButton = () => [...container.querySelectorAll('button')].find(({textContent}) => textContent === 'button.cancel')
 
 beforeEach(() => {
     mounted = []
+    fastLists.length = 0
     vi.useFakeTimers()
 })
 

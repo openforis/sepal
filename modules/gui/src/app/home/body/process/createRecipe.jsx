@@ -213,6 +213,7 @@ class _CreateRecipe extends React.Component {
             <SearchBox
                 placeholder={msg('process.recipe.newRecipe.search.placeholder')}
                 debounce={0}
+                typeToSearch
                 onSearchValue={this.setTextFilter}
             />
         )

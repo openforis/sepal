@@ -11,7 +11,9 @@ import {select} from '~/store'
 import {withSubscriptions} from '~/subscription'
 import {msg} from '~/translate'
 import {uuid} from '~/uuid'
+import {isUnderOverlay} from '~/widget/blurDetector'
 import {FastList} from '~/widget/fastList'
+import {Keybinding} from '~/widget/keybinding'
 import {Layout} from '~/widget/layout'
 import {NoData} from '~/widget/noData'
 import {CenteredProgress} from '~/widget/progress'
@@ -31,8 +33,8 @@ import {ItemsConfirm} from './itemsConfirm'
 import {dropTargetAt, watchRowDrags} from './listDrag'
 import {RecipeItem} from './recipeItem'
 import {
-    asDragged, childFolders, folderCounts, folderNameKey, folderPathLabel, navigatorItems, nearestListedFolderId, placedRecipes, ROOT, searchFolderId, searchHighlight, searchValues,
-    topMostItems
+    asDragged, childFolders, folderCounts, folderNameKey, folderPathLabel, navigatorItems, nearestListedFolderId, parentFolderId, placedRecipes, ROOT, searchFolderId,
+    searchHighlight, searchValues, topMostItems
 } from './recipeTree'
 import {SelectionButtons} from './selectionButtons'
 
@@ -59,6 +61,7 @@ const getItems = memoizeOne((folders, recipes, folderId, filterValues, sortingOr
 
 class _RecipeList extends React.Component {
     drag$ = new Subject()
+    searchInput = React.createRef()
 
     state = {
         edit: false,
@@ -69,6 +72,7 @@ class _RecipeList extends React.Component {
         preselectedIds: null,
         confirmedIds: null,
         navigationCount: 0,
+        keyboardStart: null,
         dragging: false,
         dropTarget: null
     }
@@ -84,6 +88,11 @@ class _RecipeList extends React.Component {
         this.toggleConfirmed = this.toggleConfirmed.bind(this)
         this.setSorting = this.setSorting.bind(this)
         this.handleClick = this.handleClick.bind(this)
+        this.openParentFolder = this.openParentFolder.bind(this)
+        this.openFolderRow = this.openFolderRow.bind(this)
+        this.enterRow = this.enterRow.bind(this)
+        this.selectRow = this.selectRow.bind(this)
+        this.isSearching = this.isSearching.bind(this)
     }
 
     render() {
@@ -135,7 +144,7 @@ class _RecipeList extends React.Component {
     }
 
     renderList() {
-        const {edit, move, remove, editFolder, dragging, dropTarget} = this.state
+        const {edit, move, remove, editFolder, dragging, dropTarget, keyboardStart} = this.state
         const items = this.getItems()
         const highlightKey = this.getHighlightMatcher().toString()
         // FastList rows are pure and the derived items are referentially stable across a selection
@@ -147,6 +156,8 @@ class _RecipeList extends React.Component {
             // makes a new row, and a new dragged row would end the drag it is in the middle of.
             <DropTargetContext.Provider value={dragging ? {target: dropTarget} : null}>
                 <Layout type='vertical' spacing='compact'>
+                    <Keybinding keymap={{ArrowLeft: this.openParentFolder}}/>
+                    {edit ? <Keybinding disabled={this.isSearching} keymap={{Escape: this.toggleEdit}}/> : null}
                     {this.renderHeader1()}
                     {this.renderHeader2()}
                     {items.length
@@ -157,9 +168,11 @@ class _RecipeList extends React.Component {
                                 itemRenderer={this.renderItem}
                                 spacing='tight'
                                 overflow={50}
-                                onEnter={item => item.kind === 'folder'
-                                    ? this.navigateTo(item.folder.id)
-                                    : this.handleClick(item.recipe)}
+                                onEnter={this.enterRow}
+                                onRight={this.openFolderRow}
+                                // Outside selection mode a space is typed into the search box.
+                                onSpace={edit ? this.selectRow : undefined}
+                                startKeyboardAt={keyboardStart}
                             />
                         )
                         : this.renderEmpty()}
@@ -264,12 +277,15 @@ class _RecipeList extends React.Component {
     // folder you are already in still clears it.
     renderSearch() {
         const {filterValue} = this.props
-        const {navigationCount} = this.state
+        const {navigationCount, dragging} = this.state
         return (
             <SearchBox
                 key={navigationCount}
+                ref={this.searchInput}
                 value={filterValue}
                 placeholder={msg('process.recipeList.search.placeholder')}
+                // A search draws new rows, and the dragged row going with them would leave its drag unfinished.
+                typeToSearch={!dragging}
                 onSearchValue={this.setFilter}
             />
         )
@@ -292,6 +308,12 @@ class _RecipeList extends React.Component {
                 onToggleEdit={this.toggleEdit}
             />
         )
+    }
+
+    // Escape clears a search before it leaves selection mode. Asked of the box when the key is pressed, as what was
+    // just typed is searched for only after a pause.
+    isSearching() {
+        return !!this.searchInput.current?.value
     }
 
     toggleEdit() {
@@ -408,15 +430,56 @@ class _RecipeList extends React.Component {
         onClick && onClick(recipe.id)
     }
 
+    // As a click does, Enter selects the row in selection mode rather than opening it.
+    enterRow(item) {
+        const {edit} = this.state
+        if (edit) {
+            this.selectRow(item)
+        } else if (item.kind === 'folder') {
+            this.navigateTo(item.folder.id)
+        } else {
+            this.handleClick(item.recipe)
+        }
+    }
+
+    selectRow(item) {
+        this.toggleOne(item.id)
+    }
+
+    // The list starts on the folder left, so Right goes straight back in.
+    openParentFolder() {
+        const {folders, folderId} = this.props
+        if (folderId && this.canNavigateByKey()) {
+            this.navigateTo(parentFolderId(folders, folderId), {
+                keyboardStart: item => item.kind === 'folder' && item.id === folderId
+            })
+        }
+    }
+
+    openFolderRow(item) {
+        if (item.kind === 'folder' && this.canNavigateByKey()) {
+            this.navigateTo(item.folder.id)
+        }
+    }
+
+    // The arrow keys stay out of a selection, which a navigation clears, out of a drag, whose row a navigation
+    // would remove, out of a search, which lists what it finds in every folder below this one, and out from under
+    // an open popup, such as the New menu.
+    canNavigateByKey() {
+        const {filterValues} = this.props
+        const {edit, dragging} = this.state
+        return !edit && !dragging && !filterValues.length && !isUnderOverlay(this.searchInput.current)
+    }
+
     // Navigating answers where you asked to go, so a search that took you here has done its job.
-    navigateTo(folderId) {
+    navigateTo(folderId, {keyboardStart = null} = {}) {
         const builder = actionBuilder('NAVIGATE_TO_FOLDER', {folderId})
         folderId ? builder.set('process.folderId', folderId) : builder.del('process.folderId')
         builder
             .set('process.filterValue', '')
             .set('process.filterValues', [])
             .dispatch()
-        this.setState(({navigationCount}) => ({navigationCount: navigationCount + 1}))
+        this.setState(({navigationCount}) => ({navigationCount: navigationCount + 1, keyboardStart}))
         this.unselectAll()
     }
 
@@ -462,6 +525,7 @@ class _RecipeList extends React.Component {
             .set(['process.filterValue'], filterValue)
             .set(['process.filterValues'], filterValues)
             .dispatch()
+        this.setState({keyboardStart: null})
     }
 
     setSorting(sortingOrder, sortingDirection) {

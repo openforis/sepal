@@ -35,6 +35,65 @@ describe('Keybinding', () => {
     })
 })
 
+describe('Character in a keymap', () => {
+    it('takes a character typed while no text field has focus', () => {
+        const typed = vi.fn()
+        mount({keymap: {Character: typed}})
+
+        const event = press('m')
+
+        expect(typed).toHaveBeenCalledWith(event)
+        expect(event.defaultPrevented).toBe(true)
+    })
+
+    it('takes a capital, typed with Shift', () => {
+        const typed = vi.fn()
+        mount({keymap: {Character: typed}})
+
+        press('M', {shiftKey: true})
+
+        expect(typed).toHaveBeenCalled()
+    })
+
+    it.each([
+        ['Ctrl', {ctrlKey: true}],
+        ['Alt', {altKey: true}],
+        ['Meta', {metaKey: true}]
+    ])('leaves a character typed with %s to the command it makes', (_modifier, modifiers) => {
+        const typed = vi.fn()
+        mount({keymap: {Character: typed}})
+
+        press('f', modifiers)
+
+        expect(typed).not.toHaveBeenCalled()
+    })
+
+    it.each([' ', 'Enter', 'ArrowDown', 'Dead'])('leaves %j, which types no character to search for, alone', key => {
+        const typed = vi.fn()
+        mount({keymap: {Character: typed}})
+
+        press(key)
+
+        expect(typed).not.toHaveBeenCalled()
+    })
+
+    it('leaves a character typed in a text field to the field', () => {
+        const typed = vi.fn()
+        mount({keymap: {Character: typed}})
+        const field = document.body.appendChild(Object.assign(document.createElement('input'), {type: 'text'}))
+        try {
+            field.focus()
+
+            const event = press('m')
+
+            expect(typed).not.toHaveBeenCalled()
+            expect(event.defaultPrevented).toBe(false)
+        } finally {
+            field.remove()
+        }
+    })
+})
+
 const mount = props => {
     const container = document.createElement('div')
     document.body.appendChild(container)

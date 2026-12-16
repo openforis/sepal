@@ -13,6 +13,7 @@ import crudItemStyles from '~/widget/crudItem.module.css'
 import {EventShield} from '~/widget/eventShield'
 import listItemStyles from '~/widget/listItem.module.css'
 import {PortalContainer} from '~/widget/portal'
+import {stubFastListLayout} from '~test/fastListLayout.test.fixtures'
 import {useEnglishCatalog} from '~test/scopedCatalog.test.fixtures'
 import {hoveredTooltipLines} from '~test/widget/form/feedbackTooltip.test.fixtures'
 
@@ -205,6 +206,20 @@ describe('app information', () => {
     })
 })
 
+describe('the search box of Apps', () => {
+    stubFastListLayout()
+
+    it('takes a character typed while no text field has focus', () => {
+        render({apps: [app({id: 'alpha'}), app({id: 'beta'})]})
+        act(() => searchInput().blur())
+
+        press('a')
+
+        expect(searchInput().value).toBe('a')
+        expect(document.activeElement).toBe(searchInput())
+    })
+})
+
 const render = ({apps, tabs = [], googleAccount = true, budgetExceeded = false, onSelect = vi.fn(), onShowRunning = vi.fn()}) => {
     const initialState = {
         dimensions: {width: 1280, height: 800},
@@ -227,6 +242,10 @@ const render = ({apps, tabs = [], googleAccount = true, budgetExceeded = false, 
     return container
 }
 const app = fields => ({label: fields.id, path: `/apps/${fields.id}`, endpoint: 'jupyter', tags: [], ...fields})
+
+const searchInput = () => container.querySelector('input')
+
+const press = key => act(() => document.dispatchEvent(new KeyboardEvent('keydown', {key})))
 
 const rows = () => [...container.querySelectorAll(`.${listItemStyles.verticalWrapper}`)]
 
