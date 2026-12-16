@@ -14,6 +14,9 @@ import {Breadcrumb} from './breadcrumb'
 import styles from './folderPicker.module.css'
 import {at, childFolders, isSelfOrDescendant, parentFolderId} from './recipeTree'
 
+// Up from the first folder takes the pointer off the list, so Enter chooses the open folder.
+const leaveList = () => {}
+
 export class FolderPicker extends React.Component {
     state = {folderId: at(this.props.folderId), keyboardStart: null}
 
@@ -81,6 +84,7 @@ export class FolderPicker extends React.Component {
                             spacing='tight'
                             onEnter={folder => this.open(folder.id)}
                             onRight={folder => this.open(folder.id)}
+                            onUpFromTop={leaveList}
                             startKeyboardAt={keyboardStart}
                         />
                     )

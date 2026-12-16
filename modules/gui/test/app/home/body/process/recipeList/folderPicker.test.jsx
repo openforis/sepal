@@ -220,6 +220,17 @@ describe('FolderPicker with its list', () => {
         expect(currentFolder()).toBe('A')
         expect(onSelect).not.toHaveBeenCalled()
     })
+
+    it('Up from the first folder takes the pointer away, so Enter selects the open one', () => {
+        const onSelect = vi.fn()
+        mount({folders, folderId: C.id, onSelect})
+        press('ArrowLeft')
+
+        press('ArrowUp')
+        press('Enter')
+
+        expect(onSelect).toHaveBeenCalledWith(A.id)
+    })
 })
 
 const A = {id: 'a', name: 'A', parentId: null}

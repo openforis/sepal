@@ -7,6 +7,7 @@ import {asFunctionalComponent} from '~/classComponent'
 import {compose} from '~/compose'
 import {withSubscriptions} from '~/subscription'
 
+import {isUnderOverlay} from './blurDetector'
 import styles from './fastList.module.css'
 import {Keybinding} from './keybinding'
 import {Layout} from './layout'
@@ -60,7 +61,8 @@ FastList.propTypes = {
     spacing: PropTypes.any,
     startKeyboardAt: PropTypes.func,
     onEnter: PropTypes.func,
-    onRight: PropTypes.func
+    onRight: PropTypes.func,
+    onUpFromTop: PropTypes.func
 }
 
 class _FastListContent extends React.PureComponent {
@@ -76,7 +78,8 @@ class _FastListContent extends React.PureComponent {
         lastRenderedItem: 0,
         marginTop: 0,
         marginBottom: 0,
-        keyboardHover: NOT_HOVERED
+        keyboardHover: NOT_HOVERED,
+        keyboardLeft: false
     }
 
     constructor(props) {
@@ -168,10 +171,11 @@ class _FastListContent extends React.PureComponent {
     }
 
     // During keyboard navigation it keeps the mouse from the items: no hover, no tooltips, also for items scrolled under
-    // a resting cursor. It goes on any use of the mouse over it, as a click without moving would otherwise be lost.
+    // a resting cursor, and after the keyboard left the list, so no item lights up under it. It goes on any use of the
+    // mouse over it, as a click without moving would otherwise be lost.
     renderMouseShield() {
-        const {keyboardHover} = this.state
-        return keyboardHover === NOT_HOVERED
+        const {keyboardHover, keyboardLeft} = this.state
+        return keyboardHover === NOT_HOVERED && !keyboardLeft
             ? null
             : (
                 <div
@@ -240,7 +244,8 @@ class _FastListContent extends React.PureComponent {
         this.update$.next()
         this.setState({
             ...this.getLayout(0),
-            keyboardHover: this.takeKeyboardStart()
+            keyboardHover: this.takeKeyboardStart(),
+            keyboardLeft: false
         }, this.scrollToKeyboardHover)
     }
 
@@ -268,8 +273,17 @@ class _FastListContent extends React.PureComponent {
         this.moveKeyboardHover(start => start + 1)
     }
 
+    // With onUpFromTop, Up from the first item, or with no item to start from, takes the pointer away and says so,
+    // unless a popup over the list holds the keys.
     handleArrowUp() {
-        this.moveKeyboardHover(start => Math.max(start - 1, 0))
+        const {onUpFromTop, scrollable} = this.props
+        const {keyboardHover, keyboardLeft} = this.state
+        if (onUpFromTop && this.getNavigationStart(this.state) <= 0 && !isUnderOverlay(scrollable.getElement())) {
+            this.setState({keyboardHover: NOT_HOVERED, keyboardLeft: keyboardLeft || keyboardHover !== NOT_HOVERED})
+            onUpFromTop()
+        } else {
+            this.moveKeyboardHover(start => Math.max(start - 1, 0))
+        }
     }
 
     handlePageDown() {
@@ -291,8 +305,8 @@ class _FastListContent extends React.PureComponent {
 
     moveKeyboardHover(getTarget) {
         const {items} = this.props
-        this.setState(({keyboardHover}) => ({
-            keyboardHover: Math.min(getTarget(this.getNavigationStart(keyboardHover)), items.length - 1)
+        this.setState(state => ({
+            keyboardHover: Math.min(getTarget(this.getNavigationStart(state)), items.length - 1)
         }), this.scrollToKeyboardHover)
     }
 
@@ -303,10 +317,14 @@ class _FastListContent extends React.PureComponent {
         return Math.max(1, Math.floor((clientHeight + itemSpacing) / itemHeight) - 1)
     }
 
-    getNavigationStart(keyboardHover) {
-        return keyboardHover === NOT_HOVERED
-            ? this.getMouseHoverIndex()
-            : keyboardHover
+    // An item under the mouse is a start only while it shows its hover.
+    getNavigationStart({keyboardHover, keyboardLeft}) {
+        if (keyboardHover !== NOT_HOVERED) {
+            return keyboardHover
+        }
+        return keyboardLeft
+            ? NOT_HOVERED
+            : this.getMouseHoverIndex()
     }
 
     getMouseHoverIndex() {
@@ -356,7 +374,7 @@ class _FastListContent extends React.PureComponent {
     }
 
     handleMouseActivity() {
-        this.setState({keyboardHover: NOT_HOVERED})
+        this.setState({keyboardHover: NOT_HOVERED, keyboardLeft: false})
     }
 
     handleItemMouseEnter(item) {

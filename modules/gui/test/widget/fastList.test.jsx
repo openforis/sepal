@@ -4,6 +4,7 @@ import {createRoot} from 'react-dom/client'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import lookStyles from '~/style/look.module.css'
+import {BlurDetector} from '~/widget/blurDetector'
 import {CrudItem} from '~/widget/crudItem'
 import crudItemStyles from '~/widget/crudItem.module.css'
 import {EventShield} from '~/widget/eventShield'
@@ -71,6 +72,73 @@ describe('FastList hover', () => {
 
         press('ArrowUp')
 
+        expect(hover()).toEqual({a: 'keyboard', b: 'off', c: 'off'})
+    })
+
+    it('ArrowUp on the first item leaves the list, telling onUpFromTop', () => {
+        const onUpFromTop = vi.fn()
+        renderList({onUpFromTop})
+        press('ArrowDown')
+
+        press('ArrowUp')
+
+        expect(onUpFromTop).toHaveBeenCalled()
+        expect(hover()).toEqual({a: 'off', b: 'off', c: 'off'})
+    })
+
+    it('hands hovering back to the mouse when it moves after the keyboard left the list', () => {
+        renderList({onUpFromTop: () => {}})
+        press('ArrowDown')
+        press('ArrowUp')
+
+        moveMouse(mouseShield())
+
+        expect(hover()).toEqual({a: 'mouse', b: 'mouse', c: 'mouse'})
+    })
+
+    it('ArrowDown after the keyboard left the list starts from the first item, not one under a resting mouse', () => {
+        renderList({onUpFromTop: () => {}})
+        hoverWithMouse('b')
+        press('ArrowDown')
+        press('ArrowUp')
+        press('ArrowUp')
+        press('ArrowUp')
+
+        press('ArrowDown')
+
+        expect(hover()).toEqual({a: 'keyboard', b: 'off', c: 'off'})
+    })
+
+    it('ArrowUp on the first item stays in the list while a popup lies above it', () => {
+        const onUpFromTop = vi.fn()
+        renderList({onUpFromTop}, POPUP)
+        press('ArrowDown')
+
+        press('ArrowUp')
+
+        expect(onUpFromTop).not.toHaveBeenCalled()
+        expect(hover()).toEqual({a: 'keyboard', b: 'off', c: 'off'})
+    })
+
+    it('ArrowUp with no item to start from leaves the list, telling onUpFromTop', () => {
+        const onUpFromTop = vi.fn()
+        renderList({onUpFromTop})
+
+        press('ArrowUp')
+
+        expect(onUpFromTop).toHaveBeenCalled()
+        expect(hover()).toEqual({a: 'mouse', b: 'mouse', c: 'mouse'})
+    })
+
+    it('ArrowUp below the first item moves up, whether or not onUpFromTop is given', () => {
+        const onUpFromTop = vi.fn()
+        renderList({onUpFromTop})
+        press('ArrowDown')
+        press('ArrowDown')
+
+        press('ArrowUp')
+
+        expect(onUpFromTop).not.toHaveBeenCalled()
         expect(hover()).toEqual({a: 'keyboard', b: 'off', c: 'off'})
     })
 
@@ -419,7 +487,10 @@ describe('FastList hover', () => {
     const times = (count, action) =>
         Array.from({length: count}).forEach(action)
 
-    const renderList = props => {
+    // An overlay shown above the list, as an open popup is.
+    const POPUP = <BlurDetector><div/></BlurDetector>
+
+    const renderList = (props, beside = null) => {
         act(() => root.render(
             <EventShield>
                 <FastList
@@ -428,6 +499,7 @@ describe('FastList hover', () => {
                     itemRenderer={({id}, hovered) => <div data-item><ListItem hovered={hovered} onClick={() => {}}>{id}</ListItem></div>}
                     {...props}
                 />
+                {beside}
             </EventShield>
         ))
         sizeViewport()
