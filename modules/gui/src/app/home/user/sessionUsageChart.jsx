@@ -83,8 +83,8 @@ class _SessionUsageChart extends React.Component {
         const series = this.series()
         return (
             <React.Fragment>
-                {this.renderGraph(samples, series)}
                 {this.renderKey(series)}
+                {this.renderGraph(samples, series)}
             </React.Fragment>
         )
     }
