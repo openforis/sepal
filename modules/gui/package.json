@@ -46,20 +46,20 @@
         "react": "^19.3.1",
         "react-colorful": "^5.9.0",
         "react-dom": "^19.3.1",
-        "react-dropzone": "^20.2.2",
+        "react-dropzone": "^20.2.3",
         "react-highlighter": "^0.4.3",
         "react-intl": "12.2.3",
         "react-markdown": "^10.1.0",
         "react-number-format": "^5.4.5",
         "react-redux": "9.3.1",
-        "react-resize-detector": "12.3.0",
-        "react-router": "8.5.4",
+        "react-resize-detector": "12.3.1",
+        "react-router": "8.5.5",
         "react-textarea-autosize": "^8.5.9",
         "redux": "5.0.1",
         "remark-gfm": "^4.0.1",
         "rxjs": "7.8.2",
         "sepal": "../../lib/js/shared",
-        "terra-draw": "^1.40.0",
+        "terra-draw": "^1.41.0",
         "terra-draw-google-maps-adapter": "^1.7.0"
     },
     "scripts": {
@@ -78,7 +78,7 @@
         "eslint-plugin-simple-import-sort": "^14.0.0",
         "globals": "^17.15.0",
         "happy-dom": "^21.0.4",
-        "vite": "^8.4.2",
+        "vite": "^8.4.4",
         "vitest": "^5.1.2"
     },
     "browserslist": [
