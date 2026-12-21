@@ -233,9 +233,8 @@ describe('BudgetRepository', () => {
             await repository.requestBudgetUpdate(OWNER, 'please more',
                 budget({instanceSpending: 10, storageSpending: 100, storageQuota: 1000}))
 
-            const rows = await storedRequests(OWNER)
+            const rows = (await storedRequests(OWNER)).filter(({state}) => state === 'PENDING')
             assert.equal(rows.length, 1)
-            assert.equal(rows[0].state, 'PENDING')
             assert.equal(rows[0].initial_monthly_instance, 5)
             assert.equal(rows[0].initial_storage_quota, 500)
             assert.equal(rows[0].requested_monthly_instance, 10)
@@ -288,6 +287,100 @@ describe('BudgetRepository', () => {
         })
     })
 
+    describe('budgetHistory', () => {
+        test('records a handled request with its reason, limits and admin', async () => {
+            await repository.updateBudget(OWNER, limits(1), ADMIN)
+            await repository.requestBudgetUpdate(OWNER, 'national mosaics', limits(9))
+            now = at('06-20')
+            await repository.updateBudget(OWNER, limits(6), ADMIN)
+
+            const [entry] = await repository.budgetHistory(OWNER)
+
+            assert.equal(entry.message, 'national mosaics')
+            assert.deepEqual(entry.previous, limits(1))
+            assert.deepEqual(entry.requested, limits(9))
+            assert.deepEqual(entry.assigned, limits(6))
+            assert.equal(entry.closedBy, ADMIN)
+            assert.equal(entry.updateTime.getTime(), at('06-20').getTime())
+        })
+
+        test('records a change made without a request, from the default budget', async () => {
+            await repository.updateDefaultBudget(limits(1))
+            await repository.updateBudget(OWNER, limits(5), ADMIN)
+
+            const history = await repository.budgetHistory(OWNER)
+
+            assert.equal(history.length, 1)
+            assert.equal(history[0].message, null)
+            assert.equal(history[0].requested, null)
+            assert.deepEqual(history[0].previous, limits(1))
+            assert.deepEqual(history[0].assigned, limits(5))
+            assert.equal(history[0].closedBy, ADMIN)
+        })
+
+        test('does not record a save that changes nothing', async () => {
+            await repository.updateBudget(OWNER, limits(5), ADMIN)
+
+            await repository.updateBudget(OWNER, limits(5), ADMIN)
+
+            const history = await repository.budgetHistory(OWNER)
+            assert.equal(history.length, 1)
+        })
+
+        test('records a change to a single limit', async () => {
+            await repository.updateBudget(OWNER, limits(5), ADMIN)
+
+            await repository.updateBudget(OWNER, {...limits(5), storageQuota: 6}, ADMIN)
+
+            const history = await repository.budgetHistory(OWNER)
+            assert.equal(history.length, 2)
+        })
+
+        test('records a request rejected in full', async () => {
+            await repository.updateBudget(OWNER, limits(5), ADMIN)
+            await repository.requestBudgetUpdate(OWNER, 'more', limits(9))
+            now = at('06-20')
+            await repository.updateBudget(OWNER, limits(5), ADMIN)
+
+            const [entry] = await repository.budgetHistory(OWNER)
+
+            assert.deepEqual(entry.previous, limits(5))
+            assert.deepEqual(entry.requested, limits(9))
+            assert.deepEqual(entry.assigned, limits(5))
+        })
+
+        test('lists the newest first, leaving out pending requests and other users', async () => {
+            now = at('06-01')
+            await repository.updateBudget(OWNER, limits(1), ADMIN)
+            now = at('06-02')
+            await repository.updateBudget(OWNER, limits(2), ADMIN)
+            await repository.updateBudget(ANOTHER_OWNER, limits(3), ADMIN)
+            await repository.requestBudgetUpdate(OWNER, 'pending', limits(9))
+
+            const history = await repository.budgetHistory(OWNER)
+
+            assert.deepEqual(history.map(({assigned}) => assigned), [limits(2), limits(1)])
+        })
+
+        test('finds the history whatever the case of the username', async () => {
+            await repository.updateBudget(OWNER, limits(5), ADMIN)
+
+            const history = await repository.budgetHistory(OWNER.toUpperCase())
+
+            assert.equal(history.length, 1)
+        })
+
+        test('keeps the old budget when recording fails', async () => {
+            await repository.updateBudget(OWNER, limits(1), ADMIN)
+
+            // Postgres refuses a null character in text, so the entry cannot be stored.
+            const save = repository.updateBudget(OWNER, limits(5), 'admin\u0000')
+
+            await assert.rejects(save)
+            assert.deepEqual(await repository.userBudget(OWNER), limits(1))
+        })
+    })
+
     describe('updateDefaultBudget', () => {
         test('keeps the default budget as a single row', async () => {
             await repository.updateDefaultBudget(budget({instanceSpending: 1, storageSpending: 2, storageQuota: 3}))
@@ -327,10 +420,13 @@ describe('BudgetRepository', () => {
         budgetUpdateRequest: null,
     })
 
+    const limits = value => budget({instanceSpending: value, storageSpending: value, storageQuota: value})
+
     const at = monthDay => new Date(`2026-${monthDay}T00:00:00Z`)
 
     const OWNER = 'alice'
     const ANOTHER_OWNER = 'bob'
+    const ADMIN = 'admin'
     const INSTANCE_TYPE = 't2.small'
 
     const MIGRATIONS_PATH = join(dirName(import.meta.url), '../migrations')

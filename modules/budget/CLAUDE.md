@@ -18,6 +18,10 @@ the normal event/hourly rebuild, while live budget checks calculate from usage d
 
 ## Routes
 - `GET /budget/report` [admin], `POST /budget` [admin], `POST /budget/requestUpdate` [user]
+- `GET /budget/history/:username` [admin] — closed `budget_update_request` rows, newest first, as
+  `{id, message, previous, requested, assigned, closedBy, creationTime, updateTime}`. A row without a message
+  (`requested` null too) is a change an admin made without a request; `closedBy` is null on rows closed before it
+  was recorded
 - `GET /budget/spending/:username` [admin] — internal 8-field Spending DTO (used by the ssh-gateway menu)
 - `POST /budget/check/:username` [admin] — internal live over-budget verdict
   `{username, exceeded, reason}`, `reason` ∈ `INSTANCE_BUDGET | STORAGE_BUDGET | STORAGE_QUOTA | null`.

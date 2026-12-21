@@ -38,7 +38,7 @@ const createFakeRepo = ({budgets = {}, defaultBudget, instanceUses = {}, storage
         lastUserStorageUse: async username =>
             storageRows[username] ?? {gbHours: 0, gb: 0, updateTime: CLOCK()},
         budgetUpdateRequest: async username => pendingRequests[username] ?? null,
-        updateBudget: async (username, budget) => calls.updateBudget.push({username, budget}),
+        updateBudget: async (username, budget, closedBy) => calls.updateBudget.push({username, budget, closedBy}),
         updateDefaultBudget: async budget => calls.updateDefaultBudget.push(budget),
         requestBudgetUpdate: async (username, message, budget) => calls.requestBudgetUpdate.push({username, message, budget}),
         saveSpendingReport: async report => calls.saveSpendingReport.push(report),
@@ -266,12 +266,12 @@ describe('BudgetManager.usersExceedingBudget', () => {
 describe('budget commands', () => {
     const mk = repo => createBudgetCommands({repo, hostingService: pricing, userClient: userClientOf(), events: createEvents(), clock: CLOCK})
 
-    test('updateBudget with username → repo.updateBudget (closes pending request)', async () => {
+    test('updateBudget with username → repo.updateBudget, on behalf of the admin', async () => {
         const repo = createFakeRepo()
-        await mk(repo).updateBudget({username: 'u', budget: {instanceSpending: 1, storageSpending: 2, storageQuota: 3}})
+        await mk(repo).updateBudget({username: 'u', budget: {instanceSpending: 1, storageSpending: 2, storageQuota: 3}, closedBy: 'admin'})
         assert.deepEqual(
             repo.calls.updateBudget,
-            [{username: 'u', budget: {instanceSpending: 1, storageSpending: 2, storageQuota: 3}}]
+            [{username: 'u', budget: {instanceSpending: 1, storageSpending: 2, storageQuota: 3}, closedBy: 'admin'}]
         )
         assert.equal(repo.calls.updateDefaultBudget.length, 0)
     })

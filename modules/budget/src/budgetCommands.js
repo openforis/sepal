@@ -92,9 +92,9 @@ const createBudgetCommands = ({repo, hostingService, userClient, events, clock})
         return usersExceedingBudget
     }
 
-    const updateBudget = async ({username, budget}) => {
+    const updateBudget = async ({username, budget, closedBy}) => {
         if (username)
-            await repo.updateBudget(username, budget)
+            await repo.updateBudget(username, budget, closedBy)
         else
             await repo.updateDefaultBudget(budget)
     }
@@ -118,7 +118,11 @@ const createBudgetCommands = ({repo, hostingService, userClient, events, clock})
         await repo.requestBudgetUpdate(username, message, budget)
     }
 
+    const budgetHistory = async username =>
+        repo.budgetHistory(username)
+
     return {
+        budgetHistory,
         checkUserInstanceSpending,
         checkUserStorageUse,
         findUsersExceedingBudget,

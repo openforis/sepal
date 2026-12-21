@@ -33,6 +33,11 @@ const createBudgetApi = ({budgetManager, openSessionUse, publishSpending = null}
         ctx.body = reportToMap(report)
     }
 
+    // GET /budget/history/:username [ADMIN] — the user's handled requests and other budget changes, newest first.
+    const history = async ctx => {
+        ctx.body = await commands.budgetHistory(ctx.params.username)
+    }
+
     // POST /budget [ADMIN] — set a user's budget; closes any pending update request.
     const updateBudget = async ctx => {
         const {username, instanceSpending, storageSpending, storageQuota} = ctx.request.body ?? {}
@@ -51,7 +56,7 @@ const createBudgetApi = ({budgetManager, openSessionUse, publishSpending = null}
             ctx.body = {message: 'instanceSpending, storageSpending and storageQuota must be numbers >= 0'}
             return
         }
-        await commands.updateBudget({username, budget})
+        await commands.updateBudget({username, budget, closedBy: ctx.state.currentUser.username})
         await publishSpending?.(username)
         ctx.body = budget
     }
@@ -103,6 +108,7 @@ const createBudgetApi = ({budgetManager, openSessionUse, publishSpending = null}
 
     return {
         report,
+        history,
         updateBudget,
         requestUpdate,
         spending,

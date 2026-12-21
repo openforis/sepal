@@ -9,6 +9,7 @@ const makeCommands = () => ({
     loadSpendingReport: mock.fn(),
     updateBudget: mock.fn(async () => undefined),
     requestBudgetUpdate: mock.fn(async () => undefined),
+    budgetHistory: mock.fn(async () => []),
 })
 
 const makeApi = (commands, userSpending = mock.fn(), verdict = mock.fn(), openSessionUse = makeOpenSessionUse()) =>
@@ -95,13 +96,14 @@ describe('GET /budget/report serialization', () => {
 })
 
 describe('POST /budget updateBudget', () => {
-    test('calls updateBudget with the right budget and returns the budget triple', async () => {
+    test('saves the budget on behalf of the current admin and returns the budget triple', async () => {
         const commands = makeCommands()
         const c = ctx({body: {username: 'bob', instanceSpending: 3, storageSpending: 4, storageQuota: 5}})
         await makeApi(commands).updateBudget(c)
         assert.deepEqual(callsOf(commands.updateBudget), [[{
             username: 'bob',
             budget: {instanceSpending: 3, storageSpending: 4, storageQuota: 5},
+            closedBy: 'alice',
         }]])
         assert.deepEqual(c.body, {instanceSpending: 3, storageSpending: 4, storageQuota: 5})
         assert.equal(c.status, undefined)
@@ -137,6 +139,17 @@ describe('POST /budget updateBudget', () => {
         await makeApi(commands).updateBudget(c)
         assert.equal(c.status, 400)
         assert.equal(commands.updateBudget.mock.callCount(), 0)
+    })
+})
+
+describe('GET /budget/history/:username', () => {
+    test('answers the history of the user in the path', async () => {
+        const commands = makeCommands()
+        const history = [{id: '1', message: null, closedBy: 'admin'}]
+        commands.budgetHistory.mock.mockImplementation(async username => username === 'bob' ? history : [])
+        const c = ctx({params: {username: 'bob'}})
+        await makeApi(commands).history(c)
+        assert.deepEqual(c.body, history)
     })
 })
 

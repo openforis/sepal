@@ -71,8 +71,29 @@ const budgetUpdateRequest = ({
     updateTime,
 })
 
+const budgetHistoryEntry = ({
+    id,
+    message,
+    previous,
+    requested,
+    assigned,
+    closedBy,
+    creationTime,
+    updateTime,
+}) => ({
+    id,
+    message,
+    previous,
+    requested,
+    assigned,
+    closedBy,
+    creationTime,
+    updateTime,
+})
+
 export {
     budget,
+    budgetHistoryEntry,
     budgetUpdateRequest,
     instanceUse,
     storageUse,
