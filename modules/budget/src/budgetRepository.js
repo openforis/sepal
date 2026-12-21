@@ -118,7 +118,7 @@ export class BudgetRepository {
         })
     }
 
-    // The budget and its history entry are saved together, so no change goes unrecorded.
+    // One transaction, so a budget is never changed without its history entry when recording fails.
     updateBudget(username, budget, closedBy) {
         return this.#db.withTransaction(async connection => {
             const previousBudget = await this.#userBudget(connection, username)

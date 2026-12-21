@@ -224,8 +224,8 @@ describe('BudgetRepository', () => {
     })
 
     describe('budget update requests', () => {
-        // The figures a request was opened against, and the ones it was granted, are kept for the record
-        // and never read back by the DTO.
+        // The figures a request was opened against, and the ones it was granted, are not part of a pending
+        // request.
         test('records the budget in force when the request was made', async () => {
             await repository.updateDefaultBudget(budget({instanceSpending: 1, storageSpending: 1, storageQuota: 1}))
             await repository.updateBudget(OWNER, budget({instanceSpending: 5, storageSpending: 50, storageQuota: 500}))
