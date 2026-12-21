@@ -1,3 +1,4 @@
+import _ from 'lodash'
 import PropTypes from 'prop-types'
 import React from 'react'
 
@@ -8,7 +9,6 @@ import {currentUser, requestPasswordReset$} from '~/user'
 import {Button} from '~/widget/button'
 import {Form} from '~/widget/form'
 import {withForm} from '~/widget/form/form'
-import {Input} from '~/widget/input'
 import {Layout} from '~/widget/layout'
 import {ModalConfirmationButton} from '~/widget/modalConfirmationButton'
 import {Notifications} from '~/widget/notifications'
@@ -16,36 +16,44 @@ import {Panel} from '~/widget/panel/panel'
 import {Tag} from '~/widget/tag'
 
 import {BudgetHistory} from './budgetHistory'
+import {BUDGET_LIMITS} from './budgetLimits'
+import {BudgetRequestMessage} from './budgetRequestMessage'
 import styles from './userAccount.module.css'
 import {UserActivity} from './userActivity'
 import {UserStatus} from './userStatus'
 
+// A limit left empty stays as it is, so only one without a current value is required.
+const limitField = name => new Form.Field()
+    .skip((limit, {budget}) => limit === '' && budget[name] != null)
+    .notBlank(`user.userDetails.form.monthlyBudget.${name}.atLeast1`)
+    .int(`user.userDetails.form.monthlyBudget.${name}.atLeast1`)
+    .min(0, `user.userDetails.form.monthlyBudget.${name}.atLeast1`)
+
 const fields = {
-    instanceSpending: new Form.Field()
-        .notBlank('user.userDetails.form.monthlyBudget.instanceSpending.atLeast1')
-        .int('user.userDetails.form.monthlyBudget.instanceSpending.atLeast1')
-        .min(0, 'user.userDetails.form.monthlyBudget.instanceSpending.atLeast1'),
-    storageSpending: new Form.Field()
-        .notBlank('user.userDetails.form.monthlyBudget.storageSpending.atLeast1')
-        .int('user.userDetails.form.monthlyBudget.storageSpending.atLeast1')
-        .min(0, 'user.userDetails.form.monthlyBudget.storageSpending.atLeast1'),
-    storageQuota: new Form.Field()
-        .notBlank('user.userDetails.form.monthlyBudget.storageQuota.atLeast1')
-        .int('user.userDetails.form.monthlyBudget.storageQuota.atLeast1')
-        .min(0, 'user.userDetails.form.monthlyBudget.storageQuota.atLeast1'),
+    instanceSpending: limitField('instanceSpending'),
+    storageSpending: limitField('storageSpending'),
+    storageQuota: limitField('storageQuota'),
     userRequestInstanceSpendingState: new Form.Field().notNil(),
     userRequestStorageSpendingState: new Form.Field().notNil(),
     userRequestStorageQuotaState: new Form.Field().notNil()
 }
 
+// The field holding whether each requested limit was accepted.
+const DECISION_FIELDS = {
+    instanceSpending: 'userRequestInstanceSpendingState',
+    storageSpending: 'userRequestStorageSpendingState',
+    storageQuota: 'userRequestStorageQuotaState'
+}
+
 const mapStateToProps = (state, ownProps) => {
-    const {userDetails: {quota: {budget: {instanceSpending, storageSpending, storageQuota} = {}, budgetUpdateRequest}}} = ownProps
+    const {userDetails: {quota: {budget = {}, budgetUpdateRequest}}} = ownProps
+    const {instanceSpending, storageSpending, storageQuota} = budget
     const userRequestInstanceSpendingState = budgetUpdateRequest ? null : false
     const userRequestStorageSpendingState = budgetUpdateRequest ? null : false
     const userRequestStorageQuotaState = budgetUpdateRequest ? null : false
     return {
         values: {
-            instanceSpending, storageSpending, storageQuota,
+            budget, instanceSpending, storageSpending, storageQuota,
             userRequestInstanceSpendingState, userRequestStorageSpendingState, userRequestStorageQuotaState
         }
     }
@@ -55,18 +63,21 @@ const mapStateToProps = (state, ownProps) => {
 // and any pending budget update request — editable. Applying saves the budget alone; the details are
 // edited in their own form, opened from the footer.
 class _UserAccount extends React.Component {
-    constructor(props) {
-        super(props)
-        this.onChangeInstanceSpending = this.onChangeInstanceSpending.bind(this)
-        this.onChangeStorageSpending = this.onChangeStorageSpending.bind(this)
-        this.onChangeStorageQuota = this.onChangeStorageQuota.bind(this)
-    }
-
     // Returns the save observable: the panel waits for the backend, spinning its Apply button, and
     // closes on completion. On failure it stays open with the edits, for another try.
     save({instanceSpending, storageSpending, storageQuota}) {
         const {userDetails: {username}, onSave} = this.props
-        return onSave({username, instanceSpending, storageSpending, storageQuota})
+        return onSave({
+            username,
+            instanceSpending: this.orCurrent('instanceSpending', instanceSpending),
+            storageSpending: this.orCurrent('storageSpending', storageSpending),
+            storageQuota: this.orCurrent('storageQuota', storageQuota)
+        })
+    }
+
+    orCurrent(name, limit) {
+        const {userDetails: {quota: {budget = {}}}} = this.props
+        return limit === '' ? budget[name] : limit
     }
 
     cancel() {
@@ -99,9 +110,8 @@ class _UserAccount extends React.Component {
                 <Panel.Content>
                     <Layout>
                         {this.renderSummary()}
-                        {this.renderLimits()}
                         {this.renderUsage()}
-                        {this.isUserRequest() ? this.renderUserRequest() : null}
+                        {this.renderLimits()}
                         {this.renderBudgetHistory()}
                     </Layout>
                 </Panel.Content>
@@ -112,6 +122,15 @@ class _UserAccount extends React.Component {
                 </Form.PanelButtons>
             </Form.Panel>
         )
+    }
+
+    // Edits and decisions made on limits or a request that have since changed no longer apply: saving them
+    // would close a request the admin has not seen.
+    componentDidUpdate({userDetails: {quota: prevQuota}}) {
+        const {userDetails: {quota}, form, values} = this.props
+        if (!_.isEqual(limitsAndRequest(prevQuota), limitsAndRequest(quota))) {
+            form.setInitialValues(values)
+        }
     }
 
     renderHeaderPills() {
@@ -167,50 +186,99 @@ class _UserAccount extends React.Component {
         )
     }
 
+    // With a budget update request pending, the amounts to assign start from the current ones, and are set by
+    // accepting, declining or typing.
     renderLimits() {
-        const {inputs: {instanceSpending, storageSpending, storageQuota}} = this.props
-        const locked = this.isLocked()
+        const {userDetails: {quota: {budgetUpdateRequest}}, inputs: {instanceSpending, storageSpending, storageQuota}} = this.props
         return (
             <Form.FieldSet
                 className={styles.monthlyLimits}
-                layout='horizontal'
+                layout='vertical'
+                spacing='compact'
                 label={msg('user.userDetails.form.monthlyLimits.label')}
+                labelButtons={budgetUpdateRequest ? [this.renderRequestBadge()] : null}
                 tooltip={msg('user.userDetails.form.monthlyLimits.tooltip')}
                 tooltipPlacement='topLeft'
                 errorMessage={[instanceSpending, storageSpending, storageQuota]}>
-                <Form.Input
-                    label={msg('user.userDetails.form.monthlyBudget.instanceSpending.label')}
-                    type='number'
-                    input={instanceSpending}
-                    disabled={locked}
-                    spellCheck={false}
-                    prefix='US$/mo.'
-                    errorMessage={false}
-                    autoFocus
-                    onChange={this.onChangeInstanceSpending}
-                />
-                <Form.Input
-                    label={msg('user.userDetails.form.monthlyBudget.storageSpending.label')}
-                    type='number'
-                    input={storageSpending}
-                    disabled={locked}
-                    spellCheck={false}
-                    prefix='US$/mo.'
-                    errorMessage={false}
-                    onChange={this.onChangeStorageSpending}
-                />
-                <Form.Input
-                    label={msg('user.userDetails.form.monthlyBudget.storageQuota.label')}
-                    type='number'
-                    input={storageQuota}
-                    disabled={locked}
-                    spellCheck={false}
-                    prefix='GB'
-                    errorMessage={false}
-                    onChange={this.onChangeStorageQuota}
-                />
+                {budgetUpdateRequest ? <BudgetRequestMessage message={budgetUpdateRequest.message}/> : null}
+                <div className={styles.columns}>
+                    {BUDGET_LIMITS.map(limit => budgetUpdateRequest
+                        ? this.renderRequestedLimit(limit)
+                        : this.renderLimit(limit)
+                    )}
+                </div>
             </Form.FieldSet>
+        )
+    }
 
+    renderRequestBadge() {
+        return (
+            <Tag
+                key='request'
+                size='small'
+                color='var(--info-color)'
+                label={msg('user.userDetails.form.budgetUpdateRequest.label')}
+            />
+        )
+    }
+
+    renderLimit({name, unit}, onChange) {
+        const {userDetails: {quota: {budget = {}}}, inputs} = this.props
+        return (
+            <Form.Input
+                key={name}
+                label={msg(`user.userDetails.form.monthlyBudget.${name}.label`)}
+                type='number'
+                input={inputs[name]}
+                disabled={this.isLocked()}
+                placeholder={budget[name]}
+                spellCheck={false}
+                prefix={unit}
+                errorMessage={false}
+                autoFocus={name === BUDGET_LIMITS[0].name}
+                onChange={onChange}
+            />
+        )
+    }
+
+    renderRequestedLimit(limit) {
+        const {userDetails: {quota: {budgetUpdateRequest}}, inputs} = this.props
+        const {name} = limit
+        const decision = inputs[DECISION_FIELDS[name]]
+        const requested = budgetUpdateRequest[name]
+        return (
+            <Layout key={name} type='vertical' spacing='tight'>
+                {this.renderLimit(limit, amount => decision.set(this.orCurrent(name, amount) >= requested))}
+                <dl className={styles.requested}>
+                    <dt>{msg('user.userAccount.budgetRequest.requested')}</dt>
+                    <dd>{requested}</dd>
+                </dl>
+                {this.renderAcceptDeclineButtons(decision, inputs[name], requested)}
+            </Layout>
+        )
+    }
+
+    renderAcceptDeclineButtons(input, valueInput, userRequestValue) {
+        const options = [{
+            look: 'add',
+            icon: 'check',
+            value: true
+        }, {
+            look: 'cancel',
+            icon: 'times',
+            value: false
+        }]
+        return (
+            <Form.Buttons
+                alignment='distribute'
+                options={options}
+                input={input}
+                disabled={this.isLocked()}
+                onChange={value => value
+                    ? valueInput.set(userRequestValue)
+                    : valueInput.resetValue()
+                }
+            />
         )
     }
 
@@ -285,30 +353,6 @@ class _UserAccount extends React.Component {
         )
     }
 
-    onChangeInstanceSpending(instanceSpending) {
-        const {userDetails: {quota: {budgetUpdateRequest}}, inputs: {userRequestInstanceSpendingState}} = this.props
-        if (budgetUpdateRequest) {
-            const approved = instanceSpending >= budgetUpdateRequest.instanceSpending
-            userRequestInstanceSpendingState.set(approved)
-        }
-    }
-
-    onChangeStorageSpending(storageSpending) {
-        const {userDetails: {quota: {budgetUpdateRequest}}, inputs: {userRequestStorageSpendingState}} = this.props
-        if (budgetUpdateRequest) {
-            const approved = storageSpending >= budgetUpdateRequest.storageSpending
-            userRequestStorageSpendingState.set(approved)
-        }
-    }
-
-    onChangeStorageQuota(storageQuota) {
-        const {userDetails: {quota: {budgetUpdateRequest}}, inputs: {userRequestStorageQuotaState}} = this.props
-        if (budgetUpdateRequest) {
-            const approved = storageQuota >= budgetUpdateRequest.storageQuota
-            userRequestStorageQuotaState.set(approved)
-        }
-    }
-
     renderStatus() {
         const {userDetails: {status, googleUser}} = this.props
         return (
@@ -321,82 +365,6 @@ class _UserAccount extends React.Component {
         return (
             <UserActivity user={userDetails}/>
         )
-    }
-
-    renderUserRequest() {
-        const {userDetails: {quota: {budgetUpdateRequest}}, inputs} = this.props
-        const {instanceSpending, storageSpending, storageQuota, userRequestInstanceSpendingState, userRequestStorageSpendingState, userRequestStorageQuotaState} = inputs
-        return (
-            <Form.FieldSet
-                className={styles.monthlyLimits}
-                layout='vertical'
-                label={msg('user.userDetails.form.budgetUpdateRequest.label')}>
-                <div className={styles.message}>
-                    {budgetUpdateRequest.message}
-                </div>
-                <Layout type='horizontal'>
-                    <Layout type='vertical'>
-                        <Input
-                            label={msg('user.userDetails.form.monthlyBudget.instanceSpending.label')}
-                            type='number'
-                            value={budgetUpdateRequest.instanceSpending}
-                            readOnly
-                            prefix='US$/mo.'
-                        />
-                        {this.renderAcceptDeclineButtons(userRequestInstanceSpendingState, instanceSpending, budgetUpdateRequest.instanceSpending)}
-                    </Layout>
-                    <Layout type='vertical'>
-                        <Input
-                            label={msg('user.userDetails.form.monthlyBudget.storageSpending.label')}
-                            type='number'
-                            value={budgetUpdateRequest.storageSpending}
-                            readOnly
-                            prefix='US$/mo.'
-                        />
-                        {this.renderAcceptDeclineButtons(userRequestStorageSpendingState, storageSpending, budgetUpdateRequest.storageSpending)}
-                    </Layout>
-                    <Layout type='vertical'>
-                        <Input
-                            label={msg('user.userDetails.form.monthlyBudget.storageQuota.label')}
-                            type='number'
-                            value={budgetUpdateRequest.storageQuota}
-                            readOnly
-                            prefix='GB'
-                        />
-                        {this.renderAcceptDeclineButtons(userRequestStorageQuotaState, storageQuota, budgetUpdateRequest.storageQuota)}
-                    </Layout>
-                </Layout>
-            </Form.FieldSet>
-        )
-    }
-
-    renderAcceptDeclineButtons(input, valueInput, userRequestValue) {
-        const options = [{
-            look: 'add',
-            icon: 'check',
-            value: true
-        }, {
-            look: 'cancel',
-            icon: 'times',
-            value: false
-        }]
-        return (
-            <Form.Buttons
-                alignment='distribute'
-                options={options}
-                input={input}
-                disabled={this.isLocked()}
-                onChange={value => value
-                    ? valueInput.set(userRequestValue)
-                    : valueInput.resetValue()
-                }
-            />
-        )
-    }
-
-    isUserRequest() {
-        const {userDetails: {quota: {budgetUpdateRequest}}} = this.props
-        return budgetUpdateRequest
     }
 
     requestPasswordReset(email) {
@@ -416,6 +384,9 @@ class _UserAccount extends React.Component {
         onUnlock(username)
     }
 }
+
+const limitsAndRequest = ({budget, budgetUpdateRequest}) =>
+    [budget, budgetUpdateRequest ?? null]
 
 export const UserAccount = compose(
     _UserAccount,

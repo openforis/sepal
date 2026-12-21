@@ -1,22 +1,17 @@
+import moment from 'moment'
 import PropTypes from 'prop-types'
 import React from 'react'
 
 import api from '~/apiRegistry'
 import {compose} from '~/compose'
 import {connect} from '~/connect'
-import format from '~/format'
 import {msg} from '~/translate'
 import {Icon} from '~/widget/icon'
 import {Widget} from '~/widget/widget'
 
 import styles from './budgetHistory.module.css'
-
-// Exact amounts: rounded ones could make a small change look like none.
-const LIMITS = [
-    {name: 'instanceSpending', toText: amount => `$${amount}`},
-    {name: 'storageSpending', toText: amount => `$${amount}`},
-    {name: 'storageQuota', toText: amount => `${amount} GB`}
-]
+import {BUDGET_LIMITS} from './budgetLimits'
+import {BudgetRequestMessage} from './budgetRequestMessage'
 
 // A user's handled budget requests, and the changes made without one, newest first.
 class _BudgetHistory extends React.Component {
@@ -33,7 +28,7 @@ class _BudgetHistory extends React.Component {
 
     render() {
         return (
-            <Widget label={msg('user.userAccount.budgetHistory.label')}>
+            <Widget label={msg('user.userAccount.budgetHistory.label')} spacing='compact'>
                 {this.renderContent()}
             </Widget>
         )
@@ -54,14 +49,11 @@ class _BudgetHistory extends React.Component {
     }
 
     renderEntry(entry) {
-        const {id, message, requested} = entry
         return (
-            <div key={id} className={styles.entry}>
-                {requested
-                    ? <div className={styles.reason}>{message}</div>
-                    : <div className={styles.note}>{msg('user.userAccount.budgetHistory.noRequest')}</div>}
+            <div key={entry.id} className={styles.entry}>
+                {entry.requested ? <BudgetRequestMessage message={entry.message}/> : null}
                 {this.renderLimits(entry)}
-                <div className={styles.dates}>{this.renderDates(entry)}</div>
+                {this.renderSeparator(entry)}
             </div>
         )
     }
@@ -78,7 +70,7 @@ class _BudgetHistory extends React.Component {
                     </tr>
                 </thead>
                 <tbody>
-                    {LIMITS.map(limit => this.renderLimit(limit, entry))}
+                    {BUDGET_LIMITS.map(limit => this.renderLimit(limit, entry))}
                 </tbody>
             </table>
         )
@@ -91,27 +83,43 @@ class _BudgetHistory extends React.Component {
                 <td>{msg(`user.userDetails.form.monthlyBudget.${name}.label`)}</td>
                 <td>{amount(previous)}</td>
                 {requested ? <td>{amount(requested)}</td> : null}
-                {isRejected(name, {previous, requested, assigned})
-                    ? <td className={styles.rejected}>{msg('user.userAccount.budgetHistory.rejected')}</td>
-                    : <td>{amount(assigned)}</td>}
+                <td className={requested ? styles[outcome(previous[name], requested[name], assigned[name])] : null}>
+                    {amount(assigned)}
+                </td>
             </tr>
         )
     }
 
-    renderDates({requested, closedBy, creationTime, updateTime}) {
-        const handledOn = format.date(updateTime)
-        return [
-            requested ? msg('user.userAccount.budgetHistory.requestedOn', {date: format.date(creationTime)}) : null,
-            closedBy
-                ? msg('user.userAccount.budgetHistory.handledBy', {username: closedBy, date: handledOn})
-                : msg('user.userAccount.budgetHistory.handledByUnknown', {date: handledOn})
-        ].filter(Boolean).join(' · ')
+    renderSeparator({requested, closedBy, creationTime, updateTime}) {
+        const time = toTimestamp(updateTime)
+        return (
+            <div className={styles.separator}>
+                {requested
+                    ? <div>{msg('user.userAccount.budgetHistory.requestedOn', {time: toTimestamp(creationTime)})}</div>
+                    : null}
+                <div className={styles.line}/>
+                <div>
+                    {closedBy
+                        ? msg('user.userAccount.budgetHistory.updatedBy', {username: closedBy, time})
+                        : msg('user.userAccount.budgetHistory.updatedOn', {time})}
+                </div>
+            </div>
+        )
     }
 }
 
-// The backend stores only the resulting limits, so a declined one is a requested change that was not made.
-const isRejected = (name, {previous, requested, assigned}) =>
-    !!requested && requested[name] !== previous[name] && assigned[name] === previous[name]
+const toTimestamp = time => moment(time).format('DD MMM YYYY, HH:mm')
+
+// How much of the requested change was made, whichever its direction. None for a limit the request left alone.
+const outcome = (previous, requested, assigned) => {
+    if (assigned == null || requested === previous) {
+        return null
+    }
+    const granted = (assigned - previous) / (requested - previous)
+    return granted >= 1
+        ? 'satisfied'
+        : granted > 0 ? 'partlySatisfied' : 'refused'
+}
 
 export const BudgetHistory = compose(
     _BudgetHistory,

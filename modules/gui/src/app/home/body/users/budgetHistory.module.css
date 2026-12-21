@@ -1,20 +1,12 @@
 .entry {
     display: flex;
     flex-direction: column;
-    gap: .25rem;
+    gap: .5rem;
 }
 
-.entry + .entry {
-    margin-top: .5rem;
-    padding-top: .75rem;
+.entry:first-child {
+    padding-top: 1rem;
     border-top: 1px solid var(--wireframe-color);
-}
-
-.reason {
-    font-size: .9rem;
-    color: var(--info-color);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
 }
 
 .note {
@@ -22,8 +14,19 @@
     color: var(--text-muted-color);
 }
 
-.dates {
+.separator {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
     font-size: .8rem;
+    color: var(--text-muted-color);
+}
+
+.line {
+    flex-grow: 1;
+    min-width: 1rem;
+    height: 1px;
+    background-color: var(--wireframe-color);
 }
 
 .limits {
@@ -41,7 +44,7 @@
 
 .limits th:first-child,
 .limits td:first-child {
-    padding-left: 0;
+    padding-left: 2rem;
     text-align: left;
 }
 
@@ -50,6 +53,14 @@
     color: var(--text-muted-color);
 }
 
-.limits .rejected {
+.limits .satisfied {
+    color: var(--success-color);
+}
+
+.limits .partlySatisfied {
+    color: var(--warning-color);
+}
+
+.limits .refused {
     color: var(--error-color);
 }

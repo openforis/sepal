@@ -33,7 +33,9 @@ the normal event/hourly rebuild, while live budget checks calculate from usage d
   WorkerSessionRequested event may not have arrived yet.
 - `GET /ws` — gateway virtual-websocket endpoint (module `budget`): pushes
   `{spending, budgetUpdateRequest}` to GUI subscribers on subscribe, on `{refresh: true}`, and on
-  every `spending$` emission (session/storage/budget changes + hourly rebuild)
+  every `spending$` emission (session/storage/budget changes + hourly rebuild).
+  An admin subscription that sends `{watchUsers: true}` also gets `{userBudget: {username, quota}}`, `quota` being
+  the user's `GET /budget/report` entry, whenever any user's budget or budget request changes
 
 ## Events
 - Subscribes: workerSession.WorkerSessionRequested, workerSession.WorkerSessionActivated,

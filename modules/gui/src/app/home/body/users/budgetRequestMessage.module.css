@@ -1,0 +1,8 @@
+.message {
+    padding-left: .75rem;
+    border-left: 2px solid var(--info-color);
+    font-size: .9rem;
+    color: var(--info-color);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}

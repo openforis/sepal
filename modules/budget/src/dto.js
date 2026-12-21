@@ -91,11 +91,28 @@ const budgetHistoryEntry = ({
     updateTime,
 })
 
+// current.storageQuota deliberately carries the storage USAGE, not the quota; the quota is under
+// budget.storageQuota. budgetUpdateRequest is normalised to null so JSON.stringify keeps the key.
+const spendingAsMap = spending => ({
+    current: {
+        instanceSpending: spending.instanceSpending,
+        storageSpending: spending.storageSpending,
+        storageQuota: spending.storageUsage,
+    },
+    budget: {
+        instanceSpending: spending.instanceBudget,
+        storageSpending: spending.storageBudget,
+        storageQuota: spending.storageQuota,
+    },
+    budgetUpdateRequest: spending.budgetUpdateRequest ?? null,
+})
+
 export {
     budget,
     budgetHistoryEntry,
     budgetUpdateRequest,
     instanceUse,
+    spendingAsMap,
     storageUse,
     userInstanceSpending,
     userSpendingReport,

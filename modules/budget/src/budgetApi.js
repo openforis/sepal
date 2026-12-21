@@ -1,20 +1,6 @@
-const isBlank = value => value == null || typeof value !== 'string' || value.trim() === ''
+import {spendingAsMap} from './dto.js'
 
-// current.storageQuota deliberately carries the storage USAGE, not the quota; the quota is under
-// budget.storageQuota. budgetUpdateRequest is normalised to null so JSON.stringify keeps the key.
-const spendingAsMap = spending => ({
-    current: {
-        instanceSpending: spending.instanceSpending,
-        storageSpending: spending.storageSpending,
-        storageQuota: spending.storageUsage,
-    },
-    budget: {
-        instanceSpending: spending.instanceBudget,
-        storageSpending: spending.storageBudget,
-        storageQuota: spending.storageQuota,
-    },
-    budgetUpdateRequest: spending.budgetUpdateRequest ?? null,
-})
+const isBlank = value => value == null || typeof value !== 'string' || value.trim() === ''
 
 const reportToMap = report => {
     const map = {}
@@ -24,7 +10,7 @@ const reportToMap = report => {
     return map
 }
 
-const createBudgetApi = ({budgetManager, openSessionUse, publishSpending = null}) => {
+const createBudgetApi = ({budgetManager, openSessionUse, publishBudgetChange = null}) => {
     const commands = budgetManager.commands
 
     // GET /budget/report [ADMIN] — the cached spending report as the report JSON map.
@@ -57,7 +43,7 @@ const createBudgetApi = ({budgetManager, openSessionUse, publishSpending = null}
             return
         }
         await commands.updateBudget({username, budget, closedBy: ctx.state.currentUser.username})
-        await publishSpending?.(username)
+        await publishBudgetChange?.(username)
         ctx.body = budget
     }
 
@@ -84,7 +70,7 @@ const createBudgetApi = ({budgetManager, openSessionUse, publishSpending = null}
             message,
             budget,
         })
-        await publishSpending?.(ctx.state.currentUser.username)
+        await publishBudgetChange?.(ctx.state.currentUser.username)
         ctx.status = 204
     }
 

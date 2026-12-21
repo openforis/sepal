@@ -29,7 +29,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const CURRENT_USERNAME = 'admin'
 
-let root, container, restoreStore
+let root, container, store, restoreStore
 
 afterEach(async () => {
     await act(async () => root?.unmount())
@@ -56,6 +56,45 @@ describe('the account panel', () => {
         expect(document.body.textContent).toContain('More for bob')
     })
 
+    it('flags no budget request while there is none', async () => {
+        await render(aUser({username: 'bob'}))
+
+        expect(document.body.textContent).toContain('user.userDetails.form.monthlyLimits.label')
+        expect(document.body.textContent).not.toContain('user.userDetails.form.budgetUpdateRequest.label')
+    })
+
+    it('hints at the current limit in a cleared field', async () => {
+        await render(aUser({username: 'bob', budget: {instanceSpending: 5, storageSpending: 6, storageQuota: 0}}))
+
+        await act(async () => typeInto(input('instanceSpending'), ''))
+
+        expect(input('instanceSpending').value).toBe('')
+        expect(input('instanceSpending').placeholder).toBe('5')
+        expect(input('storageQuota').placeholder).toBe('0')
+    })
+
+    it('keeps the current limit of a field left empty', async () => {
+        const onSave = vi.fn()
+        await render(aUser({username: 'bob', budget: {instanceSpending: 5, storageSpending: 6, storageQuota: 0}}), {onSave})
+
+        await act(async () => typeInto(input('instanceSpending'), ''))
+        await act(async () => typeInto(input('storageSpending'), '8'))
+        await act(async () => typeInto(input('storageQuota'), ''))
+        await act(async () => button('button.apply').click())
+
+        expect(onSave).toHaveBeenCalledWith({username: 'bob', instanceSpending: 5, storageSpending: '8', storageQuota: 0})
+    })
+
+    it('requires a limit the user has no current value for', async () => {
+        const onSave = vi.fn()
+        await render(aUser({username: 'bob', budget: {}}), {onSave})
+
+        await act(async () => typeInto(input('instanceSpending'), '1'))
+        await act(async () => typeInto(input('storageSpending'), '1'))
+
+        expect(button('button.apply').disabled).toBe(true)
+    })
+
     it('lets only the budget be edited', async () => {
         await render(aUser({username: 'bob'}))
 
@@ -79,6 +118,102 @@ describe('the account panel', () => {
         await act(async () => button('button.apply').click())
 
         expect(onSave).toHaveBeenCalledWith(expect.objectContaining({username: 'bob', instanceSpending: '7'}))
+    })
+})
+
+describe('a pending budget request', () => {
+    const aRequestingUser = () => aUser({
+        username: 'bob',
+        budget: {instanceSpending: 5, storageSpending: 6, storageQuota: 7},
+        budgetUpdateRequest: {message: 'More, please', instanceSpending: 50, storageSpending: 60, storageQuota: 70}
+    })
+
+    it('is flagged on the limits, which hold the current amounts above the requested ones', async () => {
+        await render(aRequestingUser())
+
+        expect(document.body.textContent).toContain(
+            'user.userDetails.form.monthlyLimits.labeluser.userDetails.form.budgetUpdateRequest.labelMore, please'
+        )
+        expect(editableInputs()).toEqual(['instanceSpending', 'storageQuota', 'storageSpending'])
+        expect(requestedLimit('instanceSpending')).toEqual({current: '5', requested: '50'})
+        expect(requestedLimit('storageSpending')).toEqual({current: '6', requested: '60'})
+        expect(requestedLimit('storageQuota')).toEqual({current: '7', requested: '70'})
+    })
+
+    it('saves the requested amounts accepted and the current ones of those declined', async () => {
+        const onSave = vi.fn()
+        await render(aRequestingUser(), {onSave})
+
+        await decide('instanceSpending', {accept: true})
+        await decide('storageSpending', {accept: false})
+        await decide('storageQuota', {accept: true})
+        await act(async () => button('button.apply').click())
+
+        expect(onSave).toHaveBeenCalledWith({username: 'bob', instanceSpending: 50, storageSpending: 6, storageQuota: 70})
+    })
+
+    it('takes a field left empty for the current amount, declining the requested one', async () => {
+        const onSave = vi.fn()
+        await render(aRequestingUser(), {onSave})
+
+        await decide('instanceSpending', {accept: true})
+        await decide('storageSpending', {accept: true})
+        await act(async () => typeInto(input('storageQuota'), '20'))
+        await act(async () => typeInto(input('storageQuota'), ''))
+        await act(async () => button('button.apply').click())
+
+        expect(onSave).toHaveBeenCalledWith({username: 'bob', instanceSpending: 50, storageSpending: 60, storageQuota: 7})
+    })
+
+    it('saves an amount other than the requested one', async () => {
+        const onSave = vi.fn()
+        await render(aRequestingUser(), {onSave})
+
+        await decide('instanceSpending', {accept: false})
+        await decide('storageSpending', {accept: false})
+        await act(async () => typeInto(input('storageQuota'), '20'))
+        await act(async () => button('button.apply').click())
+
+        expect(onSave).toHaveBeenCalledWith({username: 'bob', instanceSpending: 5, storageSpending: 6, storageQuota: '20'})
+    })
+})
+
+describe('a budget request received while the panel is open', () => {
+    const budget = {instanceSpending: 5, storageSpending: 6, storageQuota: 7}
+    const aRequest = instanceSpending => ({message: 'More, please', instanceSpending, storageSpending: 60, storageQuota: 70})
+    const noRequest = aUser({username: 'bob', budget})
+    const requesting = instanceSpending => aUser({username: 'bob', budget, budgetUpdateRequest: aRequest(instanceSpending)})
+
+    it('replaces the edits in progress, leaving nothing to apply until it is decided on', async () => {
+        await render(noRequest)
+        await act(async () => typeInto(input('instanceSpending'), '9'))
+
+        await update(requesting(50))
+
+        expect(input('instanceSpending').value).toBe('5')
+        expect(requestedLimit('instanceSpending')).toEqual({current: '5', requested: '50'})
+        expect(button('button.apply')).toBeUndefined()
+    })
+
+    it('asks again for the decisions made on the amounts it replaces', async () => {
+        await render(requesting(50))
+        await decide('instanceSpending', {accept: true})
+        await decide('storageSpending', {accept: true})
+        await decide('storageQuota', {accept: true})
+
+        await update(requesting(80))
+
+        expect(input('instanceSpending').value).toBe('5')
+        expect(button('button.apply')).toBeUndefined()
+    })
+
+    it('keeps the edits when only the spending changed', async () => {
+        await render(noRequest)
+        await act(async () => typeInto(input('instanceSpending'), '9'))
+
+        await update({...noRequest, quota: {...noRequest.quota, budget: {...budget}, current: {instanceSpending: 3}}})
+
+        expect(input('instanceSpending').value).toBe('9')
     })
 })
 
@@ -126,7 +261,7 @@ describe('a locked account panel', () => {
 })
 
 const render = async (userDetails, props = {}) => {
-    const store = createStore(
+    store = createStore(
         (state = {dimensions: {width: 1024, height: 768}, user: {currentUser: {username: CURRENT_USERNAME}}}, action) =>
             action.reduce ? action.reduce(state) : state
     )
@@ -134,7 +269,11 @@ const render = async (userDetails, props = {}) => {
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
-    await act(async () => root.render(
+    await update(userDetails, props)
+}
+
+const update = (userDetails, props = {}) =>
+    act(async () => root.render(
         <Provider store={store}>
             <EventShield>
                 <PortalContainer/>
@@ -150,6 +289,25 @@ const render = async (userDetails, props = {}) => {
             </EventShield>
         </Provider>
     ))
+
+const requestedLimit = name => ({
+    current: input(name).value,
+    requested: limitGroup(name).querySelector('dl').textContent.replace('user.userAccount.budgetRequest.requested', '')
+})
+
+const decide = (name, {accept}) => act(async () => {
+    const [acceptButton, declineButton] = limitGroup(name).querySelectorAll('button')
+    const chosen = accept ? acceptButton : declineButton
+    chosen.click()
+})
+
+// A limit's field with its amounts and buttons.
+const limitGroup = name => {
+    let element = input(name)
+    while (!element.querySelector('dl')) {
+        element = element.parentElement
+    }
+    return element
 }
 
 const input = name => document.querySelector(`input[name="${name}"]`)
@@ -161,7 +319,9 @@ const editableInputs = () => [...document.querySelectorAll('input')]
 
 const button = label => [...document.querySelectorAll('button')].find(button => button.textContent === label)
 
-const aUser = ({username, status = 'ACTIVE'}) => ({
+const aUser = ({
+    username, status = 'ACTIVE', budget = {instanceSpending: 1, storageSpending: 1, storageQuota: 1}, budgetUpdateRequest
+}) => ({
     id: 1,
     username,
     name: 'A User',
@@ -170,7 +330,7 @@ const aUser = ({username, status = 'ACTIVE'}) => ({
     intendedUse: 'Mapping forests',
     activity: {event: 'ACTIVE'},
     status,
-    quota: {budget: {instanceSpending: 1, storageSpending: 1, storageQuota: 1}}
+    quota: {budget, budgetUpdateRequest}
 })
 
 const aBudgetChange = ({message}) => {

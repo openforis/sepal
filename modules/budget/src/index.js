@@ -16,7 +16,7 @@ const scheduleFixedDelay = (name, fn, intervalMs) => {
     return setInterval(run, intervalMs)
 }
 
-const createBudgetComponent = ({budgetManager, handlers, enforcement, reconciler, spending$ = null}) => {
+const createBudgetComponent = ({budgetManager, handlers, enforcement, reconciler, spending$ = null, budgetChange$ = null}) => {
     const commands = budgetManager.commands
 
     let timers = []
@@ -29,6 +29,17 @@ const createBudgetComponent = ({budgetManager, handlers, enforcement, reconciler
             spending$.next({username, spending: await budgetManager.userSpending(username)})
         } catch (error) {
             log.error(`Failed to publish spending for ${username}`, error)
+        }
+    }
+
+    // A changed budget or budget request concerns its user and the admins watching all users.
+    const publishBudgetChange = async username => {
+        try {
+            const report = await commands.generateUserSpendingReport(username)
+            spending$?.next({username, spending: budgetManager.asSpending(report)})
+            budgetChange$?.next({username, report})
+        } catch (error) {
+            log.error(`Failed to publish the budget change of ${username}`, error)
         }
     }
 
@@ -132,7 +143,7 @@ const createBudgetComponent = ({budgetManager, handlers, enforcement, reconciler
             workerSessionClosedSubscriber,
             storageSubscriber,
         ],
-        publishSpending,
+        publishBudgetChange,
         BUDGET_PUBLISHERS,
     }
 }

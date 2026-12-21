@@ -6944,14 +6944,15 @@
         "assigned": "Assigned",
         "empty": "No budget changes recorded",
         "error": "Could not load the budget history",
-        "handledBy": "Handled by {username}, {date}",
-        "handledByUnknown": "Handled {date} (admin not recorded)",
         "label": "Budget history",
-        "noRequest": "Changed without a request",
         "previous": "Previous",
-        "rejected": "Rejected",
         "requested": "Requested",
-        "requestedOn": "Requested {date}"
+        "requestedOn": "Requested {time}",
+        "updatedBy": "Updated by {username}, {time}",
+        "updatedOn": "Updated {time}"
+      },
+      "budgetRequest": {
+        "requested": "Requested"
       },
       "editDetails": {
         "label": "User details",

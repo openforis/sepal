@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest'
 
-import {conflictingRecord, createUserWsHandler, newerRows, withoutStale, withPending, withRows} from '~/app/home/body/users/userListLive'
+import {conflictingRecord, createBudgetWsHandler, createUserWsHandler, newerRows, withoutStale, withPending, withRows} from '~/app/home/body/users/userListLive'
 
 describe('user ws handler', () => {
     it('applies a pushed user', () => {
@@ -29,6 +29,29 @@ describe('user ws handler', () => {
         handler({ready: true})
 
         expect(reloads()).toBe(0)
+    })
+})
+
+describe('budget ws handler', () => {
+    it('applies the budget pushed for a user, but not the admin\'s own spending', () => {
+        const {handler, applied} = connectBudget()
+        const userBudget = {username: 'bob', quota: {budgetUpdateRequest: {message: 'More, please'}}}
+
+        handler({data: {spending: {}, budgetUpdateRequest: null}})
+        handler({data: {userBudget}})
+
+        expect(applied).toEqual([userBudget])
+    })
+
+    it('asks to watch all users on every connection, and reloads the budgets after a lost one', () => {
+        const {handler, readies, reloads} = connectBudget()
+
+        handler({ready: true})
+        expect([readies(), reloads()]).toEqual([1, 0])
+
+        handler({ready: false})
+        handler({ready: true})
+        expect([readies(), reloads()]).toEqual([2, 1])
     })
 })
 
@@ -104,4 +127,16 @@ const connect = () => {
         onReconnect: () => reloadCount++
     })
     return {handler, applied, reloads: () => reloadCount}
+}
+
+const connectBudget = () => {
+    const applied = []
+    let readyCount = 0
+    let reloadCount = 0
+    const handler = createBudgetWsHandler({
+        onBudget: budget => applied.push(budget),
+        onReady: () => readyCount++,
+        onReconnect: () => reloadCount++
+    })
+    return {handler, applied, readies: () => readyCount, reloads: () => reloadCount}
 }

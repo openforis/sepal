@@ -6,6 +6,7 @@ import {of, throwError} from 'rxjs'
 import {afterEach, describe, expect, it, vi} from 'vitest'
 
 import {BudgetHistory} from '~/app/home/body/users/budgetHistory'
+import styles from '~/app/home/body/users/budgetHistory.module.css'
 import {initStore} from '~/store'
 import {stubPanelApi} from '~test/app/home/body/process/recipeSession/panelDependencies.test.fixtures'
 import {useEnglishCatalog} from '~test/scopedCatalog.test.fixtures'
@@ -29,82 +30,86 @@ afterEach(async () => {
 })
 
 describe('the budget history', () => {
-    it('shows the reason, limits, admin and dates of a handled request', async () => {
+    it('shows a handled request together with the change that answered it', async () => {
         await renderHistory([aRequest({
             message: 'National mosaics',
             previous: limits({instanceSpending: 10}),
             requested: limits({instanceSpending: 50}),
             assigned: limits({instanceSpending: 1234}),
             closedBy: 'admin',
-            creationTime: '2026-12-12T12:00:00.000Z',
-            updateTime: '2026-12-13T12:00:00.000Z'
+            creationTime: new Date(2026, 11, 12, 9, 30).toISOString(),
+            updateTime: new Date(2026, 11, 13, 14, 5).toISOString()
         })])
 
-        expect(text()).toContain('National mosaics')
-        expect(columns()).toEqual(['', 'Previous', 'Requested', 'Assigned'])
-        expect(limitRow('Instance spending')).toEqual(['$10', '$50', '$1234'])
-        expect(text()).toContain('Requested 12 Dec 2026')
-        expect(text()).toContain('Handled by admin, 13 Dec 2026')
+        const [item, ...others] = items()
+        expect(others).toEqual([])
+        expect(item.text).toContain('National mosaics')
+        expect(item.columns).toEqual(['', 'Previous', 'Requested', 'Assigned'])
+        expect(item.limits['Instance spending']).toEqual(['$10', '$50', '$1234'])
+        expect(item.text).toMatch(/Requested 12 Dec 2026, 09:30Updated by admin, 13 Dec 2026, 14:05$/)
     })
 
     it('shows storage space in GB', async () => {
         await renderHistory([aRequest({
             previous: limits({storageQuota: 100}),
             requested: limits({storageQuota: 500}),
-            assigned: limits({storageQuota: 500})
+            assigned: limits({storageQuota: 400})
         })])
 
-        expect(limitRow('Storage space')).toEqual(['100 GB', '500 GB', '500 GB'])
+        const [item] = items()
+        expect(item.limits['Storage space']).toEqual(['100 GB', '500 GB', '400 GB'])
     })
 
-    it('marks a requested limit left as it was as rejected', async () => {
+    it.each([
+        {outcome: 'satisfied', previous: 5, requested: 9, assigned: 9},
+        {outcome: 'satisfied', previous: 5, requested: 9, assigned: 12},
+        {outcome: 'partlySatisfied', previous: 5, requested: 9, assigned: 7},
+        {outcome: 'refused', previous: 5, requested: 9, assigned: 5},
+        {outcome: 'refused', previous: 5, requested: 9, assigned: 3},
+        {outcome: 'satisfied', previous: 9, requested: 5, assigned: 5},
+        {outcome: 'partlySatisfied', previous: 9, requested: 5, assigned: 7},
+        {outcome: 'refused', previous: 9, requested: 5, assigned: 9}
+    ])('shows $assigned as $outcome when asked to go from $previous to $requested', async ({outcome, previous, requested, assigned}) => {
         await renderHistory([aRequest({
-            previous: limits({storageSpending: 5}),
-            requested: limits({storageSpending: 9}),
-            assigned: limits({storageSpending: 5})
+            previous: limits({storageSpending: previous}),
+            requested: limits({storageSpending: requested}),
+            assigned: limits({storageSpending: assigned})
         })])
 
-        expect(limitRow('Storage spending')).toEqual(['$5', '$9', 'Rejected'])
+        const [item] = items()
+        expect(item.limits['Storage spending']).toEqual([`$${previous}`, `$${requested}`, `$${assigned}`])
+        expect(outcomes()).toEqual([outcome])
     })
 
-    it('shows the assigned amount when it differs from the requested one', async () => {
-        await renderHistory([aRequest({
-            previous: limits({storageSpending: 5}),
-            requested: limits({storageSpending: 9}),
-            assigned: limits({storageSpending: 7})
-        })])
+    it('shows no outcome for a limit the request left alone, nor for a change made without a request', async () => {
+        await renderHistory([
+            aRequest({id: 'request'}),
+            aRequest({id: 'change', message: null, requested: null, assigned: limits({storageQuota: 9})})
+        ])
 
-        expect(limitRow('Storage spending')).toEqual(['$5', '$9', '$7'])
+        expect(outcomes()).toEqual([])
     })
 
-    it('does not mark a limit the request left alone as rejected', async () => {
-        await renderHistory([aRequest({previous: limits(), requested: limits(), assigned: limits()})])
-
-        expect(text()).not.toContain('Rejected')
-    })
-
-    it('shows a change made without a request', async () => {
+    it('shows only the limits and the update for a change made without a request', async () => {
         await renderHistory([aRequest({
             message: null,
             previous: limits({instanceSpending: 5}),
             requested: null,
-            assigned: limits({instanceSpending: 9}),
-            creationTime: '2026-12-13T12:00:00.000Z',
-            updateTime: '2026-12-13T12:00:00.000Z'
+            assigned: limits({instanceSpending: 9})
         })])
 
-        expect(text()).toContain('Changed without a request')
-        expect(columns()).toEqual(['', 'Previous', 'Assigned'])
-        expect(limitRow('Instance spending')).toEqual(['$5', '$9'])
-        expect(limitRow('Storage spending')).toEqual(['$1', '$1'])
-        expect(text()).not.toContain('Requested 13 Dec 2026')
+        const [item] = items()
+        expect(item.text).toMatch(/^PreviousAssigned/)
+        expect(item.text).not.toContain('Requested')
+        expect(item.columns).toEqual(['', 'Previous', 'Assigned'])
+        expect(item.limits['Instance spending']).toEqual(['$5', '$9'])
+        expect(item.limits['Storage spending']).toEqual(['$1', '$1'])
     })
 
-    it('says so when no admin was recorded', async () => {
-        await renderHistory([aRequest({closedBy: null, updateTime: '2026-12-13T12:00:00.000Z'})])
+    it('leaves out the admin when none was recorded', async () => {
+        await renderHistory([aRequest({closedBy: null, updateTime: new Date(2026, 11, 13, 14, 5).toISOString()})])
 
-        expect(text()).toContain('Handled 13 Dec 2026 (admin not recorded)')
-        expect(text()).not.toContain('Handled by')
+        expect(text()).toMatch(/Updated 13 Dec 2026, 14:05$/)
     })
 
     it('says so when there is no history', async () => {
@@ -140,12 +145,21 @@ const render = async history$ => {
 
 const text = () => container.textContent
 
-const columns = () => [...container.querySelectorAll('thead th')].map(({textContent}) => textContent)
+const items = () => [...container.querySelectorAll('table')].map(table => ({
+    text: table.parentElement.textContent,
+    columns: texts(table.querySelectorAll('thead th')),
+    limits: Object.fromEntries([...table.querySelectorAll('tbody tr')].map(row => {
+        const [label, ...amounts] = texts(row.children)
+        return [label, amounts]
+    }))
+}))
 
-const limitRow = label => {
-    const row = [...container.querySelectorAll('tbody tr')].find(row => row.firstChild.textContent === label)
-    return [...row.children].slice(1).map(({textContent}) => textContent)
-}
+// The outcomes the coloured amounts stand for.
+const outcomes = () => [...container.querySelectorAll('td')].flatMap(cell =>
+    ['satisfied', 'partlySatisfied', 'refused'].filter(outcome => cell.classList.contains(styles[outcome]))
+)
+
+const texts = elements => [...elements].map(({textContent}) => textContent)
 
 const limits = values => ({instanceSpending: 1, storageSpending: 1, storageQuota: 1, ...values})
 
