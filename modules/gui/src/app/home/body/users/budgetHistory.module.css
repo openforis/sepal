@@ -1,0 +1,50 @@
+.entry {
+    display: flex;
+    flex-direction: column;
+    gap: .25rem;
+}
+
+.entry + .entry {
+    margin-top: .5rem;
+    padding-top: .75rem;
+    border-top: 1px solid var(--wireframe-color);
+}
+
+.reason {
+    font-size: .9rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.note {
+    font-size: .8rem;
+    color: var(--text-muted-color);
+}
+
+.limits {
+    border-collapse: collapse;
+    font-size: .8rem;
+    width: 100%;
+}
+
+.limits th,
+.limits td {
+    padding: .1rem .5rem;
+    text-align: right;
+    white-space: nowrap;
+}
+
+.limits th:first-child,
+.limits td:first-child {
+    padding-left: 0;
+    text-align: left;
+}
+
+.limits th {
+    font-weight: normal;
+    color: var(--text-muted-color);
+}
+
+.limits .rejected {
+    color: var(--error-color);
+}

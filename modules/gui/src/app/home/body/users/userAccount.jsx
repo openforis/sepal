@@ -15,6 +15,7 @@ import {Notifications} from '~/widget/notifications'
 import {Panel} from '~/widget/panel/panel'
 import {Tag} from '~/widget/tag'
 
+import {BudgetHistory} from './budgetHistory'
 import styles from './userAccount.module.css'
 import {UserActivity} from './userActivity'
 import {UserStatus} from './userStatus'
@@ -101,6 +102,7 @@ class _UserAccount extends React.Component {
                         {this.renderLimits()}
                         {this.renderUsage()}
                         {this.isUserRequest() ? this.renderUserRequest() : null}
+                        {this.renderBudgetHistory()}
                     </Layout>
                 </Panel.Content>
                 <Form.PanelButtons>
@@ -155,6 +157,13 @@ class _UserAccount extends React.Component {
         const {userDetails: {username}} = this.props
         return (
             <UsageStatistics username={username}/>
+        )
+    }
+
+    renderBudgetHistory() {
+        const {userDetails: {username}} = this.props
+        return (
+            <BudgetHistory username={username}/>
         )
     }
 

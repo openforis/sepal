@@ -2,7 +2,7 @@ import {act} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Provider} from 'react-redux'
 import {legacy_createStore as createStore} from 'redux'
-import {NEVER} from 'rxjs'
+import {NEVER, of} from 'rxjs'
 import {afterEach, describe, expect, it, vi} from 'vitest'
 
 import {UserAccount} from '~/app/home/body/users/userAccount'
@@ -14,13 +14,15 @@ import {stubPanelApi} from '~test/app/home/body/process/recipeSession/panelDepen
 import {stubMessages} from '~test/stubMessages.test.fixtures'
 
 // What the account panel lets an admin change, and which account actions it offers, over the real form, panel and
-// inputs. Only the usage and activity services answer from here, and never finish.
+// inputs. Only the usage, activity and budget services answer from here, the first two
+// never finishing.
 
 stubMessages(key => key)
 
 stubPanelApi(() => ({
     sessions: {userUsage$: () => NEVER},
-    storage: {getUserEvents$: () => NEVER}
+    storage: {getUserEvents$: () => NEVER},
+    user: {getBudgetHistory$: username => of([aBudgetChange({message: `More for ${username}`})])}
 }))
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -46,6 +48,12 @@ describe('the account panel', () => {
         for (const value of [user.username, user.name, user.email, user.organization, user.intendedUse]) {
             expect(document.body.textContent).toContain(value)
         }
+    })
+
+    it('shows the budget history of the user', async () => {
+        await render(aUser({username: 'bob'}))
+
+        expect(document.body.textContent).toContain('More for bob')
     })
 
     it('lets only the budget be edited', async () => {
@@ -164,3 +172,11 @@ const aUser = ({username, status = 'ACTIVE'}) => ({
     status,
     quota: {budget: {instanceSpending: 1, storageSpending: 1, storageQuota: 1}}
 })
+
+const aBudgetChange = ({message}) => {
+    const limits = {instanceSpending: 1, storageSpending: 1, storageQuota: 1}
+    return {
+        id: 'change-1', message, previous: limits, requested: limits, assigned: limits, closedBy: 'admin',
+        creationTime: '2026-12-01T12:00:00.000Z', updateTime: '2026-12-02T12:00:00.000Z'
+    }
+}

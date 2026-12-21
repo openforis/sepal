@@ -6940,6 +6940,19 @@
       "title": "SSH keys"
     },
     "userAccount": {
+      "budgetHistory": {
+        "assigned": "Assigned",
+        "empty": "No budget changes recorded",
+        "error": "Could not load the budget history",
+        "handledBy": "Handled by {username}, {date}",
+        "handledOn": "Handled {date}",
+        "label": "Budget history",
+        "noRequest": "Changed without a request",
+        "previous": "Previous",
+        "rejected": "Rejected",
+        "requested": "Requested",
+        "requestedOn": "Requested {date}"
+      },
       "editDetails": {
         "label": "User details",
         "tooltip": "Edit the user's details and role"
