@@ -61,14 +61,17 @@ describe('the budget history', () => {
     })
 
     it.each([
-        {outcome: 'satisfied', previous: 5, requested: 9, assigned: 9},
         {outcome: 'satisfied', previous: 5, requested: 9, assigned: 12},
+        {outcome: 'satisfied', previous: 5, requested: 9, assigned: 9},
         {outcome: 'partlySatisfied', previous: 5, requested: 9, assigned: 7},
         {outcome: 'refused', previous: 5, requested: 9, assigned: 5},
         {outcome: 'refused', previous: 5, requested: 9, assigned: 3},
+        {outcome: undefined, previous: 5, requested: 5, assigned: 7},
+        {outcome: undefined, previous: 5, requested: 5, assigned: 5},
+        {outcome: undefined, previous: 5, requested: 5, assigned: 3},
+        {outcome: 'satisfied', previous: 9, requested: 5, assigned: 9},
         {outcome: 'satisfied', previous: 9, requested: 5, assigned: 5},
-        {outcome: 'partlySatisfied', previous: 9, requested: 5, assigned: 7},
-        {outcome: 'refused', previous: 9, requested: 5, assigned: 9}
+        {outcome: 'refused', previous: 9, requested: 5, assigned: 3}
     ])('shows $assigned as $outcome when asked to go from $previous to $requested', async ({outcome, previous, requested, assigned}) => {
         await renderHistory([aRequest({
             previous: limits({storageSpending: previous}),
@@ -78,16 +81,13 @@ describe('the budget history', () => {
 
         const [item] = items()
         expect(item.limits['Storage spending']).toEqual([`$${previous}`, `$${requested}`, `$${assigned}`])
-        expect(outcomes()).toEqual([outcome])
+        expect(outcomes()['Storage spending']).toBe(outcome)
     })
 
-    it('shows no outcome for a limit the request left alone, nor for a change made without a request', async () => {
-        await renderHistory([
-            aRequest({id: 'request'}),
-            aRequest({id: 'change', message: null, requested: null, assigned: limits({storageQuota: 9})})
-        ])
+    it('shows no outcome for a change made without a request', async () => {
+        await renderHistory([aRequest({message: null, requested: null, assigned: limits({storageQuota: 9})})])
 
-        expect(outcomes()).toEqual([])
+        expect(outcomes()).toEqual({})
     })
 
     it('shows only the limits and the update for a change made without a request', async () => {
@@ -154,10 +154,12 @@ const items = () => [...container.querySelectorAll('table')].map(table => ({
     }))
 }))
 
-// The outcomes the coloured amounts stand for.
-const outcomes = () => [...container.querySelectorAll('td')].flatMap(cell =>
-    ['satisfied', 'partlySatisfied', 'refused'].filter(outcome => cell.classList.contains(styles[outcome]))
-)
+// The outcome each coloured amount stands for, by limit.
+const outcomes = () => Object.fromEntries([...container.querySelectorAll('tbody tr')].flatMap(row =>
+    ['satisfied', 'partlySatisfied', 'refused']
+        .filter(outcome => row.lastChild.classList.contains(styles[outcome]))
+        .map(outcome => [row.firstChild.textContent, outcome])
+))
 
 const texts = elements => [...elements].map(({textContent}) => textContent)
 

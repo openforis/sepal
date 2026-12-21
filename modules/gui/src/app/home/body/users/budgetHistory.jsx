@@ -110,15 +110,14 @@ class _BudgetHistory extends React.Component {
 
 const toTimestamp = time => moment(time).format('DD MMM YYYY, HH:mm')
 
-// How much of the requested change was made, whichever its direction. None for a limit the request left alone.
+// None for a limit the request left as it was.
 const outcome = (previous, requested, assigned) => {
     if (assigned == null || requested === previous) {
         return null
     }
-    const granted = (assigned - previous) / (requested - previous)
-    return granted >= 1
+    return assigned >= requested
         ? 'satisfied'
-        : granted > 0 ? 'partlySatisfied' : 'refused'
+        : assigned > previous ? 'partlySatisfied' : 'refused'
 }
 
 export const BudgetHistory = compose(
