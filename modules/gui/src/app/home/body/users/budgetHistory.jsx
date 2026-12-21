@@ -61,7 +61,7 @@ class _BudgetHistory extends React.Component {
                     ? <div className={styles.reason}>{message}</div>
                     : <div className={styles.note}>{msg('user.userAccount.budgetHistory.noRequest')}</div>}
                 {this.renderLimits(entry)}
-                <div className={styles.note}>{this.renderDates(entry)}</div>
+                <div className={styles.dates}>{this.renderDates(entry)}</div>
             </div>
         )
     }
@@ -104,7 +104,7 @@ class _BudgetHistory extends React.Component {
             requested ? msg('user.userAccount.budgetHistory.requestedOn', {date: format.date(creationTime)}) : null,
             closedBy
                 ? msg('user.userAccount.budgetHistory.handledBy', {username: closedBy, date: handledOn})
-                : msg('user.userAccount.budgetHistory.handledOn', {date: handledOn})
+                : msg('user.userAccount.budgetHistory.handledByUnknown', {date: handledOn})
         ].filter(Boolean).join(' · ')
     }
 }

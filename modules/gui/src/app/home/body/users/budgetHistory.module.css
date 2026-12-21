@@ -12,6 +12,7 @@
 
 .reason {
     font-size: .9rem;
+    color: var(--info-color);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
@@ -19,6 +20,10 @@
 .note {
     font-size: .8rem;
     color: var(--text-muted-color);
+}
+
+.dates {
+    font-size: .8rem;
 }
 
 .limits {

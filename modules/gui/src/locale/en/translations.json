@@ -6945,7 +6945,7 @@
         "empty": "No budget changes recorded",
         "error": "Could not load the budget history",
         "handledBy": "Handled by {username}, {date}",
-        "handledOn": "Handled {date}",
+        "handledByUnknown": "Handled {date} (admin not recorded)",
         "label": "Budget history",
         "noRequest": "Changed without a request",
         "previous": "Previous",

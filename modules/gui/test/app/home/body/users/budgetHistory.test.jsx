@@ -100,10 +100,10 @@ describe('the budget history', () => {
         expect(text()).not.toContain('Requested 13 Dec 2026')
     })
 
-    it('leaves out the admin when none was recorded', async () => {
+    it('says so when no admin was recorded', async () => {
         await renderHistory([aRequest({closedBy: null, updateTime: '2026-12-13T12:00:00.000Z'})])
 
-        expect(text()).toContain('Handled 13 Dec 2026')
+        expect(text()).toContain('Handled 13 Dec 2026 (admin not recorded)')
         expect(text()).not.toContain('Handled by')
     })
 
