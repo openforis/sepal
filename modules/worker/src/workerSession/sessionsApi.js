@@ -23,6 +23,9 @@ import {AdviceState, State} from './workerSession.js'
 
 const SANDBOX = 'sandbox'
 
+// Matches the top tick of the GUI's keep-alive slider (userSession.jsx).
+const MAX_KEEP_ALIVE_HOURS = 24
+
 // ── serialization helpers ──────────────────────────────────────────────────────
 
 // sessionStatus — PENDING → 'STARTING', else 'ACTIVE'.
@@ -470,6 +473,11 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
         if (hoursRaw == null || hoursRaw === '' || !Number.isFinite(hours)) {
             ctx.status = 400
             ctx.body = {error: 'hours required'}
+            return
+        }
+        if (hours > MAX_KEEP_ALIVE_HOURS) {
+            ctx.status = 400
+            ctx.body = {error: `hours must not exceed ${MAX_KEEP_ALIVE_HOURS}`}
             return
         }
         await sessionManager.setSessionTimeoutHours({sessionId: ctx.params.sessionId, hours, username})

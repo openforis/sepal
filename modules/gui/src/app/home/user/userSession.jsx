@@ -89,7 +89,7 @@ class _UserSession extends React.Component {
                         <Form.Slider
                             input={keepAlive}
                             decimals={2}
-                            ticks={[0, 1, 3, 6, 12, 24, 36, 48, 72]}
+                            ticks={[0, 1, 3, 6, 12, 24]}
                             scale='log'
                             info={sliderMessage}
                         />

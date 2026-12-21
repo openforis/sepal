@@ -38,8 +38,8 @@ SEPAL worker service (Node.js). Provisions worker instances and manages sandbox 
     up on (FATAL). **Servers are never stopped**; they live until the container does.
   - The session ws protocol (`/session/ws`) handles `clientDown` by dissociating every
     association owned by that client (its tabs died with it), one event per app.
-  - `POST /sessions/session/:sessionId/extend` — the Usage-panel keepAlive slider, body/query
-    `{hours}`. A RATCHET, not an override: it can only move the deadline further out.
+  - `POST /sessions/session/:sessionId/keep-alive` — the Usage-panel keepAlive slider, body/query
+    `{hours}`, at most 24 (400 above that). REPLACES the deadline, so it can also shorten it.
   - `POST /sessions/session/:sessionId/extend-now` — the Keep-it-running button on the expiry
     notification. 200 `{extended: true}`, or 409 when no ACTIVE session matched.
   - `POST /sessions/session/:sessionId/opened` — the one-shot "terminal opened" extension

@@ -190,6 +190,29 @@ test('extendSession → 400 when hours missing', async () => {
     assert.equal(sessionManager.setSessionTimeoutHours.mock.callCount(), 0)
 })
 
+test('keep-alive accepts the 24 hour maximum', async () => {
+    const c = ctx({params: {sessionId: 's1'}, request: {body: {hours: 24}}})
+    await api.setKeepAlive(c)
+    assert.equal(c.status, 204)
+    assert.deepEqual(
+        callsOf(sessionManager.setSessionTimeoutHours),
+        [[{sessionId: 's1', hours: 24, username: 'alice'}]]
+    )
+})
+
+test('keep-alive above 24 hours → 400 and leaves the deadline alone, in query or body', async () => {
+    const requests = [
+        {query: {hours: '24.01'}},
+        {request: {body: {hours: 100000}}}
+    ]
+    for (const request of requests) {
+        const c = ctx({params: {sessionId: 's1'}, ...request})
+        await api.setKeepAlive(c)
+        assert.equal(c.status, 400)
+    }
+    assert.equal(sessionManager.setSessionTimeoutHours.mock.callCount(), 0)
+})
+
 // One-shots are acknowledged rather than fire-and-forget: a button that appears to work while
 // doing nothing is the worst available outcome.
 test('the Extend button reports whether the extension landed', async () => {
