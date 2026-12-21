@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
+set -e
 
-apt-get update && apt-get install -y software-properties-common
-
+apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -qq -y \
     supervisor \
     openssh-server \
     curl \
     jq \
     libnss-extrausers \
-    gettext
+    gettext-base \
+    locales
+rm -rf /var/lib/apt/lists/*
 
 sed -i -E 's/^passwd:.*/passwd:         files extrausers/' /etc/nsswitch.conf
 sed -i -E 's/^group:.*/group:          files extrausers/' /etc/nsswitch.conf
@@ -66,7 +68,6 @@ printf '%s\n' \
 
 # Configure locale
 echo "en_US.UTF-8 UTF-8" >> /etc/locale.gen
-apt-get install -y locales
 locale-gen en_US.utf8
 update-locale LC_ALL=en_US.UTF-8
 update-locale LANG=en_US.UTF-8

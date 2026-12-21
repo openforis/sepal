@@ -34,13 +34,13 @@ Wand
 PyPDF2 # more recent version are avaiable (PyPDF4)
 rasterio
 openpyxl
-pre-commit
 
 
 ########  web api  ########
 falcon
 gunicorn
-awscli==1.11.18 # Pinned to prevent backtracking
+awscli>=1.46.3 # Keep the resolver from searching older AWS CLI releases.
+rsa>=4.7.2 # [SECURITY] CVE-2020-13757 and CVE-2020-25658
 
 ########  other deps  ########
 xarray
@@ -49,6 +49,7 @@ dask-geopandas
 nrt
 seaborn
 requests
+urllib3>=2.8.0 # [SECURITY] CVE-2026-97687 and CVE-2026-97689
 coverage
 geetools
 geeadd
@@ -75,5 +76,5 @@ nosexcover
 pylint
 click
 dateutils
-boto3==1.4.3 # Pinned to prevent backtracking
+boto3
 

@@ -6,6 +6,7 @@ import {configureNoLogging} from '#sepal/log'
 import {dirName} from '#sepal/path'
 import {createTestDb} from '#sepal/testSupport/db/testDb'
 
+import {bucketIndex, CORES_EDGES, GPU_EDGES, RAM_EDGES_GIB} from './usageBuckets.js'
 import {UsageRepository} from './usageRepository.js'
 
 // The clock is pinned, so the rollup and retention windows are exact. Hourly rows are written directly
@@ -22,7 +23,7 @@ describe('UsageRepository', () => {
 
     beforeEach(async () => {
         await testDb.reset()
-        repository = new UsageRepository(testDb.db, () => NOW)
+        repository = new UsageRepository(testDb.db, () => NOW, {cpuCountByType: CPU_COUNT_BY_TYPE})
     })
 
     after(() => testDb?.remove())
@@ -97,6 +98,15 @@ describe('UsageRepository', () => {
             assert.equal(bucket.netBytesPerS, 1.6667)
         })
 
+        test('averages the GPU memory used per bucket', async () => {
+            await repository.insertSample(gpuSample({sampleTime: at('09:00'), gpuPct: 10, gpuRamBytes: 2 * GIB}))
+            await repository.insertSample(gpuSample({sampleTime: at('09:01'), gpuPct: 20, gpuRamBytes: 4 * GIB}))
+
+            const [bucket] = await repository.sessionHistory(GPU_SESSION_ID, {fromTime: at('09:00'), bucketSeconds: 120})
+
+            assert.equal(bucket.gpuRamBytes, 3 * GIB)
+        })
+
         test('sums the network counters, and reports no GPU where none was measured', async () => {
             await repository.insertSample(aSample({netRxBytesPerS: 100, netTxBytesPerS: 200, gpuPct: null}))
 
@@ -137,6 +147,122 @@ describe('UsageRepository', () => {
                 rows.map(row => new Date(row.hour).toISOString()),
                 [at('09:00').toISOString()]
             )
+        })
+
+        test('buckets each minute by absolute cores, RAM GiB and GPU percent', async () => {
+            await repository.insertSample(aSample({
+                instanceType: SIXTEEN_CORE_TYPE, sampleTime: at('09:10'), cpuPct: 50, ramBytes: 3 * GIB,
+            }))
+            await repository.insertSample(aSample({
+                instanceType: SIXTEEN_CORE_TYPE, sampleTime: at('09:20'), cpuPct: 0, ramBytes: Math.round(0.2 * GIB),
+            }))
+
+            await repository.rollupHours(2)
+
+            const [row] = await storedHourlyRows()
+            assert.equal(row.cores_hist[bucketIndex(8, CORES_EDGES)], 1)
+            assert.equal(row.cores_hist[0], 1)
+            assert.equal(row.ram_hist[bucketIndex(3, RAM_EDGES_GIB)], 1)
+            assert.equal(row.ram_hist[0], 1)
+            assert.equal(row.gpu_hist, null)
+            assert.equal(row.active_minutes, 1)
+            assert.equal(row.gpu_active_minutes, 0)
+        })
+
+        test('counts a minute active on network alone', async () => {
+            await repository.insertSample(aSample({cpuPct: 0, netRxBytesPerS: 60000, netTxBytesPerS: 0}))
+
+            await repository.rollupHours(2)
+
+            const [row] = await storedHourlyRows()
+            assert.equal(row.active_minutes, 1)
+        })
+
+        test('buckets GPU percent and counts the minutes the GPU was used', async () => {
+            await repository.insertSample(gpuSample({sampleTime: at('09:10'), cpuPct: 0, gpuPct: 40}))
+            await repository.insertSample(gpuSample({sampleTime: at('09:20'), cpuPct: 0, gpuPct: 0}))
+
+            await repository.rollupHours(2)
+
+            const [row] = await storedHourlyRows()
+            assert.equal(row.gpu_hist.length, GPU_EDGES.length + 1)
+            assert.equal(row.gpu_hist[bucketIndex(40, GPU_EDGES)], 1)
+            assert.equal(row.gpu_hist[0], 1)
+            assert.equal(row.gpu_active_minutes, 1)
+        })
+
+        test('leaves the cores histogram out for an instance type it does not know', async () => {
+            await repository.insertSample(aSample({instanceType: 'Retired', cpuPct: 50}))
+
+            await repository.rollupHours(2)
+
+            const [row] = await storedHourlyRows()
+            assert.equal(row.cores_hist, null)
+            assert.notEqual(row.active_minutes, null)
+        })
+    })
+
+    describe('sessionUsages', () => {
+        test('reports each session\'s minutes since activation, bucketed', async () => {
+            await repository.insertSample(aSample({sampleTime: at('08:59'), cpuPct: 100}))
+            await repository.insertSample(aSample({sampleTime: at('09:10'), cpuPct: 50, ramBytes: 3 * GIB}))
+            await repository.insertSample(aSample({sampleTime: at('09:11'), cpuPct: null, ramBytes: GIB, netRxBytesPerS: 0, netTxBytesPerS: 0}))
+            await repository.insertSample(aSample({sessionId: ANOTHER_SESSION_ID, sampleTime: at('09:10')}))
+
+            const usages = await repository.sessionUsages([
+                {id: SESSION_ID, instanceType: INSTANCE_TYPE, activeTime: at('09:00')},
+            ])
+
+            assert.deepEqual([...usages.keys()], [SESSION_ID])
+            const usage = usages.get(SESSION_ID)
+            assert.partialDeepStrictEqual(usage, {
+                instanceType: INSTANCE_TYPE, minutes: 2, samples: 1, gpuSamples: 0,
+                peakRamGiB: 3, activeMinutes: 1, gpuActiveMinutes: 0,
+            })
+            assert.equal(usage.coresHist[bucketIndex(1, CORES_EDGES)], 1)
+        })
+    })
+
+    describe('recentSessionUsages', () => {
+        test('merges each session\'s hourly histograms and leaves out hours without them', async () => {
+            await repository.insertSample(aSample({sampleTime: at('08:10'), cpuPct: 50, ramPct: 30}))
+            await repository.insertSample(aSample({sampleTime: at('09:10'), cpuPct: 0, ramPct: 60}))
+            await repository.rollupHours(2)
+            await givenRolledUpHour({sessionId: SESSION_ID, hour: at('07:00'), ramMax: 99})
+            await repository.insertSample(aSample({sessionId: ANOTHER_SESSION_ID, username: ANOTHER_USERNAME}))
+            await repository.rollupHours(2)
+
+            const usages = await repository.recentSessionUsages(USERNAME, FROM_TIME)
+
+            assert.equal(usages.length, 1)
+            assert.partialDeepStrictEqual(usages[0], {
+                sessionId: SESSION_ID, instanceType: INSTANCE_TYPE, minutes: 2, samples: 2,
+                ramMaxPct: 60, activeMinutes: 1, lastHour: at('09:00'),
+            })
+            assert.equal(usages[0].coresHist[bucketIndex(1, CORES_EDGES)], 1)
+            assert.equal(usages[0].coresHist[0], 1)
+        })
+    })
+
+    describe('rollupMissingHistograms', () => {
+        test('re-rolls the hours rolled up before histograms existed, once', async () => {
+            await repository.insertSample(aSample({sampleTime: at('09:10'), cpuPct: 0}))
+            await givenRolledUpHour({sessionId: SESSION_ID, hour: at('09:00')})
+
+            const first = await repository.rollupMissingHistograms(30)
+            const second = await repository.rollupMissingHistograms(30)
+
+            const [row] = await storedHourlyRows()
+            assert.equal(first, 1)
+            assert.equal(second, 0)
+            assert.equal(row.active_minutes, 0)
+            assert.equal(row.cores_hist.length, CORES_EDGES.length + 1)
+        })
+
+        test('leaves alone hours whose samples are gone', async () => {
+            await givenRolledUpHour({sessionId: SESSION_ID, hour: at('09:00')})
+
+            assert.equal(await repository.rollupMissingHistograms(30), 0)
         })
     })
 
@@ -193,6 +319,67 @@ describe('UsageRepository', () => {
 
             assert.deepEqual(rollup, [])
         })
+    })
+
+    describe('topUsersRollup', () => {
+        test('ranks each type\'s users by hours and keeps the top ones', async () => {
+            await givenHours({sessionId: 'a', username: 'alice', hours: ['07:00', '08:00', '09:00']})
+            await givenHours({sessionId: 'b', username: 'bob', hours: ['08:00', '09:00']})
+            await givenHours({sessionId: 'c', username: 'carol', hours: ['08:00']})
+            await givenHours({sessionId: 'g', username: 'carol', instanceType: GPU_INSTANCE_TYPE, hours: ['08:00']})
+
+            const rows = await repository.topUsersRollup(FROM_TIME, TO_TIME, 2)
+
+            const usersOf = type => rows
+                .filter(({instanceType}) => instanceType === type)
+                .map(({username, hours}) => [username, hours])
+            assert.deepEqual(usersOf(INSTANCE_TYPE), [['alice', 3], ['bob', 2]])
+            assert.deepEqual(usersOf(GPU_INSTANCE_TYPE), [['carol', 1]])
+        })
+
+        test('sums a user\'s hours across their sessions', async () => {
+            await givenHours({sessionId: SESSION_ID, hours: ['09:00']})
+            await givenHours({sessionId: ANOTHER_SESSION_ID, hours: ['08:00', '09:00']})
+
+            const rows = await repository.topUsersRollup(FROM_TIME, TO_TIME, 10)
+
+            assert.equal(rows.length, 1)
+            assert.partialDeepStrictEqual(rows[0], {instanceType: INSTANCE_TYPE, username: USERNAME, hours: 3})
+        })
+
+        test('weights each metric by sample count', async () => {
+            await givenRolledUpHour({hour: at('08:00'), sampleCount: 60, cpuAvg: 10})
+            await givenRolledUpHour({hour: at('09:00'), sampleCount: 30, cpuAvg: 40})
+
+            const [row] = await repository.topUsersRollup(FROM_TIME, TO_TIME, 10)
+
+            assert.equal(row.cpuWeight, 90)
+            assert.equal(row.cpuSum, 60 * 10 + 30 * 40)
+            assert.equal(row.gpuWeight, 0)
+            assert.equal(row.gpuMax, null)
+        })
+
+        test('breaks ties by username', async () => {
+            await givenHours({sessionId: 'b', username: 'bob', hours: ['09:00']})
+            await givenHours({sessionId: 'a', username: 'alice', hours: ['09:00']})
+
+            const rows = await repository.topUsersRollup(FROM_TIME, TO_TIME, 1)
+
+            assert.deepEqual(rows.map(({username}) => username), ['alice'])
+        })
+
+        test('leaves out hours outside the window', async () => {
+            await givenRolledUpHour({sessionId: 'early', hour: new Date(FROM_TIME.getTime() - 3600_000)})
+            await givenRolledUpHour({sessionId: 'later', hour: TO_TIME})
+
+            assert.deepEqual(await repository.topUsersRollup(FROM_TIME, TO_TIME, 10), [])
+        })
+
+        const givenHours = async ({hours, ...over}) => {
+            for (const hour of hours) {
+                await givenRolledUpHour({...over, hour: at(hour)})
+            }
+        }
     })
 
     describe('busyWindowStats', () => {
@@ -300,6 +487,9 @@ describe('UsageRepository', () => {
     const ANOTHER_USERNAME = 'bob'
     const INSTANCE_TYPE = 'T3aSmall'
     const GPU_INSTANCE_TYPE = 'G5Xlarge'
+    const SIXTEEN_CORE_TYPE = 'M6a4xlarge'
+    const CPU_COUNT_BY_TYPE = {[INSTANCE_TYPE]: 2, [GPU_INSTANCE_TYPE]: 4, [SIXTEEN_CORE_TYPE]: 16}
+    const GIB = 2 ** 30
 
     const MIGRATIONS_PATH = join(dirName(import.meta.url), '../../migrations')
 })

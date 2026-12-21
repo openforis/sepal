@@ -23,6 +23,7 @@ ADD lib/js/shared/src ${SHARED}/src
 
 # Test stage: the tests and the linter
 FROM source AS test
+ADD modules/${MODULE_NAME}/test ./test
 ADD modules/${MODULE_NAME}/eslint.config.js ./eslint.config.js
 # Use Vitest's CPU-based default except on two-CPU hosts, where the GUI already uses both CPUs.
 ENV CI=true
@@ -44,7 +45,7 @@ EXPOSE 80
 CMD ["/usr/local/bin/start.sh"]
 
 # Runtime stage: serve the static dist with unprivileged nginx
-FROM nginxinc/nginx-unprivileged:alpine
+FROM nginx/nginx-unprivileged:alpine
 
 ENV MODULE_NAME=gui
 ENV MODULE=/usr/local/src/sepal/modules/gui
@@ -55,5 +56,4 @@ COPY --chmod=0755 modules/gui/template-html.sh /docker-entrypoint.d/90-template-
 COPY --chmod=0755 modules/gui/notify-gateway.sh /docker-entrypoint.d/95-notify-gateway.sh
 
 EXPOSE 80
-# Inherits ENTRYPOINT and CMD from nginxinc/nginx-unprivileged:alpine:
-# /docker-entrypoint.sh runs /docker-entrypoint.d/*.sh, then execs nginx -g 'daemon off;'
+# The base entrypoint runs /docker-entrypoint.d/*.sh, then execs nginx in the foreground.

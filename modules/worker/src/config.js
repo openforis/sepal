@@ -176,6 +176,40 @@ program
             .argParser(v => parseInt(v))
             .default(10)
     )
+    // ─── Usage advice (docs/superpowers/specs/2026-12-15-instance-usage-advice-design.md) ──────
+    // log computes and counts the advice without telling anyone, for calibrating the thresholds
+    // against production; notify also tells users, and turns on the instance picker's hint.
+    .addOption(
+        new Option('--advice-mode <mode>', 'off | log | notify')
+            .env('ADVICE_MODE')
+            .choices(['off', 'log', 'notify'])
+            .default('off')
+    )
+    .addOption(
+        new Option('--advice-min-observation-minutes <number>', 'Minutes of readings before a session is judged (default 20)')
+            .env('ADVICE_MIN_OBSERVATION_MINUTES')
+            .argParser(v => parseInt(v))
+            .default(20)
+    )
+    .addOption(
+        // Dollars, not a percentage: an idle x128 crosses it within minutes, an idle t1 never does.
+        new Option('--advice-waste-threshold-usd <number>', 'Accumulated waste before a session is advised (USD, default 1)')
+            .env('ADVICE_WASTE_THRESHOLD_USD')
+            .argParser(v => parseFloat(v))
+            .default(1)
+    )
+    .addOption(
+        new Option('--advice-email-minutes <number>', 'Unacknowledged advice → email (default 60)')
+            .env('ADVICE_EMAIL_MINUTES')
+            .argParser(v => parseInt(v))
+            .default(60)
+    )
+    .addOption(
+        new Option('--advice-picker-min-saving-usd-per-hour <number>', 'Smallest saving the picker hints at (USD/h, default 0.10)')
+            .env('ADVICE_PICKER_MIN_SAVING_USD_PER_HOUR')
+            .argParser(v => parseFloat(v))
+            .default(0.1)
+    )
     .addOption(
         // ABSOLUTE cores, not percent of instance. Percent-of-instance fails in both directions at
         // once: enough idle app tabs pin a small instance busy, while a real one-core job on a
@@ -337,6 +371,11 @@ const {
     busyCpuCores,
     busyGpuThresholdPct,
     busyNetworkThresholdKbps,
+    adviceMode,
+    adviceMinObservationMinutes,
+    adviceWasteThresholdUsd,
+    adviceEmailMinutes,
+    advicePickerMinSavingUsdPerHour,
     sessionExpirySecret,
     sepalEndpoint,
     dockerPort,
@@ -363,6 +402,11 @@ log.info('Configuration loaded')
 
 export {
     accessKey,
+    adviceEmailMinutes,
+    adviceMinObservationMinutes,
+    adviceMode,
+    advicePickerMinSavingUsdPerHour,
+    adviceWasteThresholdUsd,
     availabilityZone,
     budgetUrl,
     busyCpuCores,

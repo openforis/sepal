@@ -19,9 +19,12 @@ import {storedUsername} from '#sepal/username'
 import {launchFailureCode} from '../hostingService/instanceLaunchErrors.js'
 import {instanceName} from '../instanceName.js'
 import {round2} from '../round.js'
-import {State} from './workerSession.js'
+import {AdviceState, State} from './workerSession.js'
 
 const SANDBOX = 'sandbox'
+
+// Matches the top tick of the GUI's keep-alive slider (userSession.jsx).
+const MAX_KEEP_ALIVE_HOURS = 24
 
 // ── serialization helpers ──────────────────────────────────────────────────────
 
@@ -167,13 +170,28 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
             : null,
     })
 
+    // adviceAsMap — the usage advice while it stands: raised, emailed or acknowledged. Resolved advice
+    // no longer applies, and advice naming a type the catalog has dropped cannot be acted on.
+    const adviceAsMap = (session, instanceType, suggestedType) => {
+        const standing = [AdviceState.NOTIFIED, AdviceState.EMAILED, AdviceState.DISMISSED]
+        if (!standing.includes(session.adviceState) || !suggestedType) {
+            return null
+        }
+        const {id, tag, name, description, hourlyCost} = suggestedType
+        return {
+            state: session.adviceState,
+            suggestedType: {id, tag, name, description, hourlyCost},
+            currentHourlyCost: instanceType.hourlyCost,
+        }
+    }
+
     // sshLogin — `alice+humble-robin@ssh.sepal.io`, which the ssh-gateway routes straight to this
     // instance's sandbox. The gateway has its own address, not the web one; where none is
     // configured, only the part before the @ can be given.
     const sshLogin = (username, name) =>
         `${username}+${name}${sshHost ? `@${sshHost}` : ''}`
 
-    const sessionAsMap = (session, instanceType, username, forCurrentUser) => {
+    const sessionAsMap = (session, instanceType, suggestedType, username, forCurrentUser) => {
         const name = instanceName(session.id)
         return {
             id: session.id,
@@ -198,6 +216,7 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
             verdict: session.verdict ?? 'unknown',
             usage: usageAsMap(session.usage),
             expiry: expiryAsMap(session),
+            advice: adviceAsMap(session, instanceType, suggestedType),
         }
     }
 
@@ -207,7 +226,13 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
         )
         return {
             sessions: report.sessions.map(session =>
-                sessionAsMap(session, instanceTypeById[session.instanceType], username ?? session.username, forCurrentUser)),
+                sessionAsMap(
+                    session,
+                    instanceTypeById[session.instanceType],
+                    instanceTypeById[session.adviceInstanceType],
+                    username ?? session.username,
+                    forCurrentUser
+                )),
             instanceTypes: report.instanceTypes.map(it => instanceTypeAsMap(it, username, forCurrentUser)),
         }
     }
@@ -268,6 +293,16 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
         const {username} = resolve(ctx)
         const {samples} = await sessionManager.sessionUsageHistory({sessionId: ctx.params.sessionId, username})
         ctx.body = {samples: samples.map(({sampleTime, ...sample}) => ({time: sampleTime.toISOString(), ...sample}))}
+    }
+
+    // The picker passes the app's requirements, which the suggested type must also meet.
+    const instanceTypeAdvice = async ctx => {
+        const {username} = selfUser(ctx)
+        const {minCpuCount, minRamGiB, minGpuCount} = ctx.query
+        ctx.body = await sessionManager.instanceTypeAdvice({
+            username,
+            requirements: {minCpuCount: count(minCpuCount), minRamGiB: count(minRamGiB), minGpuCount: count(minGpuCount)},
+        })
     }
 
     const globalUsage = async ctx => {
@@ -440,6 +475,11 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
             ctx.body = {error: 'hours required'}
             return
         }
+        if (hours > MAX_KEEP_ALIVE_HOURS) {
+            ctx.status = 400
+            ctx.body = {error: `hours must not exceed ${MAX_KEEP_ALIVE_HOURS}`}
+            return
+        }
         await sessionManager.setSessionTimeoutHours({sessionId: ctx.params.sessionId, hours, username})
         ctx.status = 204
     }
@@ -467,6 +507,12 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
     const dismissExpiry = async ctx => {
         const {username} = selfUser(ctx)
         await sessionManager.dismissExpiryNotification({sessionId: ctx.params.sessionId, username})
+        ctx.status = 204
+    }
+
+    const dismissAdvice = async ctx => {
+        const {username} = selfUser(ctx)
+        await sessionManager.dismissUsageAdvice({sessionId: ctx.params.sessionId, username})
         ctx.status = 204
     }
 
@@ -572,6 +618,7 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
         sessionUsageSelf: sessionUsage(selfUser),
         sessionUsageOther: sessionUsage(pathUser),
         globalUsage,
+        instanceTypeAdvice,
         globalSessions,
         userSessions,
         mostRecentlyClosedByUser,
@@ -596,6 +643,7 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
         extendNow,
         openExtension,
         dismissExpiry,
+        dismissAdvice,
         expiryPage,
         redeemExpiryToken,
         // close
@@ -607,5 +655,8 @@ const createSessionsApi = ({sessionManager, sandboxServers, clock = () => new Da
         _internal: {reportAsMap, sessionResponse, round2},
     }
 }
+
+// A requirement from the query string: a missing or unreadable value sets no floor.
+const count = value => Number(value) || 0
 
 export {createSessionsApi}

@@ -69,8 +69,8 @@ const createDockerInstanceProvisioner = ({
         if (!apiKey) {
             throw new DockerProvisionerError(instance, `No session api key for instance: ${instance.id}`)
         }
-        const {publicKey: userPublicKey, googleProjectId} = await sandboxUsers.sandboxUser(instance.reservation.username)
-        const {images} = createWorkerType(instance.reservation.workerType, instance, config, {apiKey, userPublicKey, googleProjectId})
+        const {publicKey: userPublicKey} = await sandboxUsers.sandboxUser(instance.reservation.username)
+        const {images} = createWorkerType(instance.reservation.workerType, instance, config, {apiKey, userPublicKey})
         return {instanceType, images}
     }
 

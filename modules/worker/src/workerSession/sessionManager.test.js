@@ -750,6 +750,29 @@ describe('extensions', () => {
         assert.equal(repo.extendSession.mock.callCount(), 0)
     })
 
+    test('dismissing usage advice tells the user\'s other tabs', async () => {
+        const repo = activeRepo()
+        const events = makeEvents()
+        const {mgr} = build({repo, events})
+
+        const dismissed = await mgr.dismissUsageAdvice({sessionId: 's-1', username: 'alice'})
+
+        assert.equal(dismissed, true)
+        assert.deepEqual(callsOf(repo.dismissAdvice), [['s-1', 'alice']])
+        assert.deepEqual(callsOf(events.emitSessionChanged), [[{username: 'alice'}]])
+    })
+
+    test('dismissing advice that is not there changes nothing', async () => {
+        const repo = makeRepo({dismissAdvice: () => false})
+        const events = makeEvents()
+        const {mgr} = build({repo, events})
+
+        const dismissed = await mgr.dismissUsageAdvice({sessionId: 's-1', username: 'alice'})
+
+        assert.equal(dismissed, false)
+        assert.equal(events.emitSessionChanged.mock.callCount(), 0)
+    })
+
     // The mail's terminate link is the [Terminate now] button, reached without a SEPAL session.
     // It must do the whole close — a row marked CLOSED with the instance still running is a
     // machine nobody owns and nobody stops paying for.
@@ -1197,6 +1220,7 @@ const makeRepo = (canned = {}) => {
         dismissNotification: mock.fn(
             async (...args) => canned.dismissNotification ? canned.dismissNotification(...args) : true
         ),
+        dismissAdvice: mock.fn(async (...args) => canned.dismissAdvice ? canned.dismissAdvice(...args) : true),
         restartExpiryCycle: mock.fn(
             async (...args) => canned.restartExpiryCycle ? canned.restartExpiryCycle(...args) : true
         ),

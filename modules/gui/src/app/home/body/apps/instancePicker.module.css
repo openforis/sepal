@@ -27,3 +27,8 @@
     opacity: .75;
     line-height: 1.5;
 }
+
+.advice {
+    align-items: center;
+    justify-content: space-between;
+}

@@ -1,6 +1,9 @@
 import _ from 'lodash'
 import moment from 'moment'
 
+import {collectionType, OPTICAL, radarCollectionSensor} from '#sepal/recipe/collectionType'
+import {RADAR_BACKSCATTER_SCALE, RADAR_RATIO_SCALE} from '#sepal/recipe/radar/collectionMeasures'
+import {ALOS_2, radarPolarisations, radarRatioBand} from '#sepal/recipe/radar/sensors'
 import {ccdcMeasures, dataSetPeriod} from '#sepal/recipe/type/ccdc'
 import api from '~/apiRegistry'
 import {recipeActionBuilder} from '~/app/home/body/process/recipe'
@@ -17,38 +20,10 @@ import {publishEvent} from '~/eventPublisher'
 import {selectFrom} from '~/stateUtils'
 import {msg} from '~/translate'
 
+import {breakDetectionPresets} from './breakDetection'
 import {toHarmonicVisualization} from './harmonicVisualizations'
 
 const DATE_FORMAT = 'YYYY-MM-DD'
-
-export const breakDetectionOptions = {
-    conservative: {
-        dateFormat: 1,
-        minObservations: 6,
-        chiSquareProbability: 0.99,
-        minNumOfYearsScaler: 1.33,
-        lambda: 20,
-        maxIterations: 25000
-    },
-
-    moderate: {
-        dateFormat: 1,
-        minObservations: 6,
-        chiSquareProbability: 0.9,
-        minNumOfYearsScaler: 1.33,
-        lambda: 20,
-        maxIterations: 25000
-    },
-
-    aggressive: {
-        dateFormat: 1,
-        minObservations: 4,
-        chiSquareProbability: 0.75,
-        minNumOfYearsScaler: 1.33,
-        lambda: 20,
-        maxIterations: 25000
-    }
-}
 
 // The data sets a new recipe's Sources start with, as far as the years it reads let them contribute (initialSources.js).
 export const initialSources = {dataSets: ['LANDSAT_9', 'LANDSAT_8', 'LANDSAT_7', 'LANDSAT_TM'], period: dataSetPeriod}
@@ -68,13 +43,14 @@ export const defaultModel = {
         ...defaultPlanetModel.options,
         corrections: [],
         orbits: ['ASCENDING', 'DESCENDING'],
+        orbitNumbers: 'DOMINANT',
         geometricCorrection: 'ELLIPSOID',
         spatialSpeckleFilter: 'NONE',
         outlierRemoval: 'NONE',
         orbitOverlap: 'KEEP',
         tileOverlap: 'QUICK_REMOVE',
     },
-    ccdcOptions: breakDetectionOptions.moderate
+    ccdcOptions: breakDetectionPresets().moderate
 }
 
 export const RecipeActions = id => {
@@ -90,9 +66,11 @@ export const RecipeActions = id => {
 }
 
 export const getAllVisualizations = recipe => {
-    return !_.isEmpty(selectFrom(recipe, ['model.sources.dataSets.SENTINEL_1']))
-        ? allRadarMosaicVisualizations()
-        : Object.keys(selectFrom(recipe, ['model.sources.dataSets']) || {}).find(source => ['LANDSAT', 'SENTINEL_2'].includes(source))
+    const dataSets = recipe.model?.sources?.dataSets
+    const sensor = radarCollectionSensor(dataSets)
+    return sensor
+        ? allRadarMosaicVisualizations(sensor)
+        : collectionType(dataSets) === OPTICAL
             ? allOpticalMosaicVisualizations(recipe)
             : allPlanetMosaicVisualizations(recipe)
 }
@@ -119,19 +97,19 @@ const allOpticalMosaicVisualizations = recipe => {
     ]
 }
 
-const RADAR_BAND_SCALE = 100
-const allRadarMosaicVisualizations = () => {
+const allRadarMosaicVisualizations = sensor => {
+    const [co, cross] = radarPolarisations(sensor)
+    const ratio = radarRatioBand(co, cross)
+    const scale = band => sensor === ALOS_2 && band === ratio ? RADAR_RATIO_SCALE : RADAR_BACKSCATTER_SCALE
     return [
-        ...pointInTimeVisualizations()
+        ...pointInTimeVisualizations(sensor)
             .map(visParams => ({
                 ...visParams,
-                min: visParams.min.map(min => min * RADAR_BAND_SCALE),
-                max: visParams.max.map(max => max * RADAR_BAND_SCALE),
+                min: visParams.min.map((min, index) => min * scale(visParams.bands[index])),
+                max: visParams.max.map((max, index) => max * scale(visParams.bands[index])),
                 baseBands: [...new Set(visParams.bands)]
             })),
-        toHarmonicVisualization('VV'),
-        toHarmonicVisualization('VH'),
-        toHarmonicVisualization('ratio_VV_VH'),
+        ...[co, cross, ratio].map(toHarmonicVisualization)
     ]
 }
 

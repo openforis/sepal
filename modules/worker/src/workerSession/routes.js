@@ -44,6 +44,9 @@ const registerSessionRoutes = (router, api) => router
     // GET /sessions/usage — the current user's own aggregate resource usage, for the Usage panel.
     // Literal, BEFORE the :username wildcard routes.
     .get('/sessions/usage', requireAuth, api.userUsageSelf)
+    // GET /sessions/instance-type-advice — the instance picker's hint, from the current user's own
+    // recent sessions. Literal, BEFORE the :username wildcard routes.
+    .get('/sessions/instance-type-advice', requireAuth, api.instanceTypeAdvice)
     // GET /sessions/global-usage (admin) — every user's usage summed, for the admin Global usage panel.
     .get('/sessions/global-usage', requireAdmin, api.globalUsage)
     // GET /sessions/global-sessions (admin) — every user's open sessions, for the admin Global sessions panel.
@@ -67,6 +70,8 @@ const registerSessionRoutes = (router, api) => router
     .post('/sessions/session/:sessionId/extend-now', requireAuth, api.extendNow)
     .post('/sessions/session/:sessionId/opened', requireAuth, api.openExtension)
     .post('/sessions/session/:sessionId/dismiss-expiry', requireAuth, api.dismissExpiry)
+    // "Got it" on the usage advice — no email follows.
+    .post('/sessions/session/:sessionId/dismiss-advice', requireAuth, api.dismissAdvice)
     // POST app association — BEFORE the bare heartbeat route so /app isn't swallowed.
     .post('/sessions/session/:sessionId/app', requireAuth, api.associateApp)
     // POST start an on-demand sandbox server — BEFORE the bare heartbeat route, for the same

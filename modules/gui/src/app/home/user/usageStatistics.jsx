@@ -7,7 +7,9 @@ import {compose} from '~/compose'
 import {connect} from '~/connect'
 import format from '~/format'
 import {msg} from '~/translate'
+import {BlurDetector} from '~/widget/blurDetector'
 import {Icon} from '~/widget/icon'
+import {Keybinding} from '~/widget/keybinding'
 import {Scrollable} from '~/widget/scrollable'
 import {Tooltip} from '~/widget/tooltip'
 import {Widget} from '~/widget/widget'
@@ -18,13 +20,26 @@ import styles from './usageStatistics.module.css'
 
 const COST_PREFIX = '$ '
 const METER_EXAMPLE = {avg: 40, max: 90}
+// How long the pointer may be outside an open breakdown before it closes: long enough to cross the gap
+// between a month's row and its tooltip.
+const POINTER_GRACE_MS = 250
 
 // Resource usage month by month, newest first: every user's summed (admin, global), the given
 // user's (admin), or the current user's own when no username is given. Months are UTC calendar months, the ones the budget limits run on;
-// hovering one shows its usage per instance type in a tooltip. Types go by their tag ("t1"), as
-// everywhere else a user picks one; a type without a tag by its name.
+// clicking one shows its usage per instance type in a tooltip, until the pointer leaves it. Types go by their
+// tag ("t1"), as everywhere else a user picks one; a type without a tag by its name. Where the types list
+// their top users (global), clicking a type lists them under it.
 class _UsageStatistics extends React.Component {
-    state = {usage: null, failed: false}
+    // popups: each month's tooltip, once shown. Clicking the open month's tooltip, its edges included, or its
+    // row must not count as a click outside the breakdown: the row toggles it.
+    state = {usage: null, failed: false, openMonth: null, popups: {}, expanded: []}
+
+    openRow = null
+
+    constructor(props) {
+        super(props)
+        this.close = this.close.bind(this)
+    }
 
     componentDidMount() {
         const {global, username, stream} = this.props
@@ -91,28 +106,61 @@ class _UsageStatistics extends React.Component {
     }
 
     renderMonth({month, overall, byInstanceType}) {
+        const open = month === this.state.openMonth
         return (
             <Tooltip
                 key={month}
-                msg={this.renderMonthBreeakdown(byInstanceType)}
+                msg={this.renderMonthBreakdown(byInstanceType)}
                 placement='bottom'
-                delay={250}
                 allowFullWidth
-                pointerPassThrough>
-                {this.renderRow(moment.utc(month, 'YYYY-MM').format('MMM YYYY'), overall, {className: styles.month})}
+                visible={open}
+                onPopupAlign={popup => this.setPopup(month, popup)}>
+                {this.renderRow(moment.utc(month, 'YYYY-MM').format('MMM YYYY'), overall, {
+                    className: [styles.month, open ? styles.open : null].join(' '),
+                    onClick: e => this.toggleMonth(month, e.currentTarget)
+                })}
             </Tooltip>
         )
     }
 
-    renderMonthBreeakdown(byInstanceType) {
+    renderMonthBreakdown(byInstanceType) {
+        const {openMonth, popups} = this.state
+        // Without a box of its own, the detector leaves a table wider than the tooltip to scroll as the tooltip's
+        // content, its padding included on both sides.
         return (
-            <table className={styles.table}>
-                {this.renderHeader(msg('user.userDetails.form.usage.instanceType'))}
-                <tbody>
-                    {byInstanceType.map(row => this.renderRow(row.tag ?? row.name, row))}
-                </tbody>
-            </table>
+            <BlurDetector
+                exclude={[this.openRow, popups[openMonth]]}
+                autoBlurTimeout={POINTER_GRACE_MS}
+                onBlur={this.close}
+                style={{display: 'contents'}}>
+                <Keybinding keymap={{Escape: this.close}}>
+                    <table className={styles.table}>
+                        {this.renderHeader(msg('user.userDetails.form.usage.instanceType'))}
+                        <tbody>
+                            {byInstanceType.map(row => this.renderInstanceType(row))}
+                        </tbody>
+                    </table>
+                </Keybinding>
+            </BlurDetector>
         )
+    }
+
+    // A type that lists top users expands to a row per user under it.
+    renderInstanceType(row) {
+        const label = row.tag ?? row.name
+        if (!row.topUsers?.length) {
+            return this.renderRow(label, row)
+        }
+        const expanded = this.state.expanded.includes(label)
+        return [
+            this.renderRow(label, row, {
+                className: [styles.expandable, expanded ? styles.expanded : null].join(' '),
+                onClick: () => this.toggleExpanded(label)
+            }),
+            ...(expanded
+                ? row.topUsers.map(user => this.renderRow(user.username, user, {key: `${label}/${user.username}`, className: styles.user}))
+                : [])
+        ]
     }
 
     renderHeader(label) {
@@ -131,9 +179,9 @@ class _UsageStatistics extends React.Component {
         )
     }
 
-    renderRow(label, {hours, cost, cpu, ram, gpu, netBytesPerS}, rowProps) {
+    renderRow(label, {hours, cost, cpu, ram, gpu, netBytesPerS}, {key = label, ...rowProps} = {}) {
         return (
-            <tr key={label} {...rowProps}>
+            <tr key={key} {...rowProps}>
                 <td>{label}</td>
                 <td>{hours}</td>
                 <td>{cost != null ? format.dollars(cost, {prefix: COST_PREFIX}) : '—'}</td>
@@ -143,6 +191,29 @@ class _UsageStatistics extends React.Component {
                 <td>{netBytesPerS !== null ? `${format.fileSize(netBytesPerS)}/s` : '—'}</td>
             </tr>
         )
+    }
+
+    toggleMonth(month, row) {
+        const open = month !== this.state.openMonth
+        this.openRow = open ? row : null
+        this.setState({openMonth: open ? month : null, expanded: []})
+    }
+
+    toggleExpanded(label) {
+        this.setState(({expanded}) => ({
+            expanded: expanded.includes(label) ? expanded.filter(other => other !== label) : [...expanded, label]
+        }))
+    }
+
+    setPopup(month, popup) {
+        if (popup !== this.state.popups[month]) {
+            this.setState(({popups}) => ({popups: {...popups, [month]: popup}}))
+        }
+    }
+
+    close() {
+        this.openRow = null
+        this.setState({openMonth: null, expanded: []})
     }
 
     // Average and maximum on one line. A metric that was not measured leaves the bare line.

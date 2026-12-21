@@ -1,11 +1,11 @@
-import Papa from 'papaparse'
 import PropTypes from 'prop-types'
 import React from 'react'
-import {Subject, toArray, zip} from 'rxjs'
 
+import {parseCsv$} from '~/csv'
 import {msg} from '~/translate'
 import {FileSelect} from '~/widget/fileSelect'
 import {Icon} from '~/widget/icon'
+import {Notifications} from '~/widget/notifications'
 import {Widget} from '~/widget/widget'
 
 import styles from './csvUploadSection.module.css'
@@ -37,41 +37,15 @@ export class CsvUploadSection extends React.Component {
         name.set(file.name)
         inputData.set(null)
         columns.set(null)
-        const {row$, columns$} = this.parse(file)
         stream('LOAD_CSV_ROWS',
-            zip(
-                row$.pipe(toArray()),
-                columns$
-            ),
-            ([data, csvColumns]) => {
-                inputData.set(data)
+            parseCsv$(file),
+            ({rows, columns: csvColumns}) => {
+                inputData.set(rows)
                 columns.set(csvColumns)
-            }
+            },
+            error => Notifications.error({message: error.message})
         )
     }
-
-    parse(file) {
-        const row$ = new Subject()
-        const columns$ = new Subject()
-        let first = true
-        Papa.parse(file, {
-            worker: true,
-            header: true,
-            dynamicTyping: true,
-            skipEmptyLines: 'greedy',
-            step: ({data, meta: {fields}}) => {
-                row$.next(data)
-                if (first) {
-                    columns$.next(fields)
-                    columns$.complete()
-                    first = false
-                }
-            },
-            complete: () => row$.complete()
-        })
-        return {row$, columns$}
-    }
-
 }
 
 CsvUploadSection.propTypes = {

@@ -1,7 +1,13 @@
 .name {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: .5rem;
+}
+
+/* The session's tag, and the usage advice after it, centred on one line */
+.title {
+    display: inline-flex;
+    align-items: center;
 }
 
 .user {
@@ -45,4 +51,18 @@
 
 .warning > :last-child {
     color: var(--warning-color);
+}
+
+/* The suggested type, after the session's own tag: an arrow, its tag, and a warning icon */
+.advice {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
+    margin-left: .5rem;
+    white-space: nowrap;
+}
+
+/* Rows such as CrudItem turn pointer events off for their content, which would disable the tooltip. */
+.adviceIcon {
+    pointer-events: auto;
 }

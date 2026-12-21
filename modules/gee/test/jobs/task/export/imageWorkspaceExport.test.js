@@ -8,6 +8,7 @@ import {lastValueFrom, of, throwError} from 'rxjs'
 // export is held to are the real ones.
 
 const state = {}
+const MARKER = 65535
 
 // The Classification's input is observed holding what it selects (`state.inputBands`), to judge its training.
 mock.module('#sepal/ee/bandEvidence', {
@@ -28,6 +29,7 @@ mock.module('#sepal/ee/imageFactory', {
     exports: {
         default: recipe => ({
             getBands$: () => of(['ndvi', 'swir1']),
+            getBandTypes: () => state.bandTypes,
             getImage$: () => {
                 state.built.push(recipe.id)
                 return of({geometry: () => ({bounds: () => 'bounds'})})
@@ -39,9 +41,12 @@ mock.module('#sepal/ee/imageFactory', {
         })
     }
 })
-mock.module('#gee/jobs/task/export/castToLargest', {
+// The image is prepared for its file as geoTiff.js prepares it: marked where its producer declares its band types.
+mock.module('#gee/jobs/task/export/geoTiff', {
     exports: {
-        castToLargest: image => image
+        prepareGeoTiff: ({image, region, bandTypes}) => bandTypes
+            ? {image, region, fileFormat: 'GeoTIFF', formatOptions: {noData: MARKER}, noData: MARKER}
+            : {image, region, noData: null}
     }
 })
 mock.module('#gee/jobs/task/storage/destination', {
@@ -94,6 +99,7 @@ beforeEach(() => {
     state.prepared = []
     state.started = []
     state.regionError = null
+    state.bandTypes = undefined
 })
 
 // Held to what the recipe's image output requires (imageOutput.js): one that cannot run, or that runs one that cannot,
@@ -181,11 +187,27 @@ test('a user with a Google account exports to a Drive folder named for the expor
 
     const {folder} = result.destination
     assert.match(folder, /^My mosaic_\d{4}-\d{2}-\d{2}_/)
-    assert.deepEqual(result, {eeTaskId: 'T9', destination: {type: 'drive', folder}})
+    assert.deepEqual(result, {eeTaskId: 'T9', destination: {type: 'drive', folder}, noData: null})
     assert.partialDeepStrictEqual(
         state.started[0],
         {destination: 'DRIVE', config: {fileNamePrefix: 'prefix', folder: result.destination.folder}}
     )
+})
+
+test('an image whose producer declares its band types is tagged with a marker the start answers', async () => {
+    state.bandTypes = [{precision: 'int', min: 0, max: 255}]
+
+    const result = await lastValueFrom(inEEContext(context('serviceAccount'), startImageWorkspaceExport$(PARAMS, {sepalUser: ALICE})))
+
+    assert.equal(result.noData, MARKER)
+    assert.partialDeepStrictEqual(state.started[0], {config: {fileFormat: 'GeoTIFF', formatOptions: {noData: result.noData}}})
+})
+
+test('an image whose producer declares no band types is exported unmarked', async () => {
+    const result = await lastValueFrom(inEEContext(context('serviceAccount'), startImageWorkspaceExport$(PARAMS, {sepalUser: ALICE})))
+
+    assert.strictEqual(result.noData, null)
+    assert.equal(state.started[0].config.formatOptions, undefined)
 })
 
 test('a user without one exports to their bucket, under the export\'s folder', async () => {

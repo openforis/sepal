@@ -1,5 +1,6 @@
 #   {$OPS_DOMAIN}:{$JENKINS_PORT}  -> jenkins:8080
 #   {$OPS_DOMAIN}:443              -> docker-registry:5000  (basic-auth gated, pulls only)
+#   POST /github-webhook/ on 443   -> jenkins:8080 (Jenkins verifies signatures)
 {
 	email {$LETSENCRYPT_EMAIL}
 	admin off
@@ -39,21 +40,9 @@
 	}
 }
 
-# --- Docker registry ----------------------------------------------------------
+# --- Public registry and GitHub webhook ---------------------------------------
 {$OPS_DOMAIN}:443 {
 	encode gzip
-
-	# Caddy is the registry's only authentication; otherwise the registry is
-	# reachable only from the ops host's loopback and the ops network.
-	# basic_auth needs a bcrypt hash, computed in start-caddy.sh from
-	# DOCKER_REGISTRY_PASSWORD at container start.
-	basic_auth {
-		{$DOCKER_REGISTRY_USERNAME} {$DOCKER_REGISTRY_PASSWORD_HASH}
-	}
-
-	# Jenkins pushes over the ops host's loopback; this site only serves pulls.
-	@write not method GET HEAD
-	respond @write 405
 
 	# Strip headers that leak server identity / proxy chain.
 	header {
@@ -62,14 +51,42 @@
 		-X-Powered-By
 	}
 
-	reverse_proxy docker-registry:5000 {
-		lb_retries 3
-		header_up X-Forwarded-Proto https
-		header_up X-Forwarded-Host {$OPS_DOMAIN}
-		header_up X-Forwarded-Port 443
-		transport http {
-			dial_timeout 5s
-			response_header_timeout 60s
+	@githubWebhook {
+		method POST
+		expression `{http.request.uri} == '/github-webhook/'`
+	}
+	handle @githubWebhook {
+		reverse_proxy jenkins:8080 {
+			header_up X-Forwarded-Port 443
+			header_up -Authorization
+			header_up -Cookie
+			# The plugin's internal URL check runs before signature verification.
+			header_up -X-Jenkins-Validation
+		}
+	}
+
+	handle {
+		# Caddy is the registry's only authentication; otherwise the registry is
+		# reachable only from the ops host's loopback and the ops network.
+		# basic_auth needs a bcrypt hash, computed in start-caddy.sh from
+		# DOCKER_REGISTRY_PASSWORD at container start.
+		basic_auth {
+			{$DOCKER_REGISTRY_USERNAME} {$DOCKER_REGISTRY_PASSWORD_HASH}
+		}
+
+		# Jenkins pushes over the ops host's loopback; this route only serves pulls.
+		@write not method GET HEAD
+		respond @write 405
+
+		reverse_proxy docker-registry:5000 {
+			lb_retries 3
+			header_up X-Forwarded-Proto https
+			header_up X-Forwarded-Host {$OPS_DOMAIN}
+			header_up X-Forwarded-Port 443
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 60s
+			}
 		}
 	}
 }

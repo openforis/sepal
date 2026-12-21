@@ -5,6 +5,7 @@ import React from 'react'
 import {msg} from '~/translate'
 import {CrudItem} from '~/widget/crudItem'
 import {FastList} from '~/widget/fastList'
+import {Keybinding} from '~/widget/keybinding'
 import {Layout} from '~/widget/layout'
 import {ListItem} from '~/widget/listItem'
 import {NoData} from '~/widget/noData'
@@ -16,7 +17,7 @@ import {getRecipeTypeName} from '../recipeTypeRegistry'
 import {Breadcrumb} from './breadcrumb'
 import styles from './recipeBrowser.module.css'
 import {PATH_SEPARATOR} from './recipeListConstants'
-import {at, folderPathLabel, navigatorItems, searchFolderId, searchHighlight, searchValues} from './recipeTree'
+import {at, folderPathLabel, navigatorItems, parentFolderId, searchFolderId, searchHighlight, searchValues} from './recipeTree'
 
 const getItems = memoizeOne((folders, recipes, folderId, filterValues) =>
     navigatorItems({folders, recipes, folderId, filterValues})
@@ -32,11 +33,14 @@ export class RecipeBrowser extends React.Component {
         super(props)
         this.renderItem = this.renderItem.bind(this)
         this.setFilter = this.setFilter.bind(this)
+        this.openParentFolder = this.openParentFolder.bind(this)
+        this.openFolderRow = this.openFolderRow.bind(this)
         this.state = {
             folderId: at(props.folderId),
             filterValue: '',
             filterValues: [],
-            navigationCount: 0
+            navigationCount: 0,
+            keyboardStart: null
         }
     }
 
@@ -54,6 +58,7 @@ export class RecipeBrowser extends React.Component {
                     icon='folder-open'
                     title={msg('widget.recipeInput.browse.title')}/>
                 <Panel.Content scrollable={false}>
+                    <Keybinding keymap={{ArrowLeft: this.openParentFolder}}/>
                     <div className={styles.header}>
                         {this.renderHeader()}
                     </div>
@@ -80,6 +85,7 @@ export class RecipeBrowser extends React.Component {
                     key={navigationCount}
                     value={filterValue}
                     placeholder={msg('process.recipeList.search.placeholder')}
+                    typeToSearch
                     onSearchValue={this.setFilter}
                 />
                 <Breadcrumb
@@ -93,7 +99,7 @@ export class RecipeBrowser extends React.Component {
 
     renderItems() {
         const {onSelect} = this.props
-        const {filterValue, filterValues} = this.state
+        const {filterValue, filterValues, keyboardStart} = this.state
         const items = this.getItems()
         const highlightKey = getHighlight(filterValues).toString()
         return items.length
@@ -107,6 +113,8 @@ export class RecipeBrowser extends React.Component {
                     onEnter={item => item.kind === 'folder'
                         ? this.navigateTo(item.folder.id)
                         : onSelect(item.recipe.id)}
+                    onRight={this.openFolderRow}
+                    startKeyboardAt={keyboardStart}
                 />
             )
             : (
@@ -173,18 +181,42 @@ export class RecipeBrowser extends React.Component {
         return searchFolderId(filterValue, folderId)
     }
 
+    // The list starts on the folder left, so Right goes straight back in.
+    openParentFolder() {
+        const {folders} = this.props
+        const {folderId} = this.state
+        if (folderId && this.canNavigateByKey()) {
+            this.navigateTo(parentFolderId(folders, folderId), {
+                keyboardStart: item => item.kind === 'folder' && item.id === folderId
+            })
+        }
+    }
+
+    openFolderRow(item) {
+        if (item.kind === 'folder' && this.canNavigateByKey()) {
+            this.navigateTo(item.folder.id)
+        }
+    }
+
+    // A search lists what it finds in every folder below this one, so the arrow keys leave it to the text.
+    canNavigateByKey() {
+        const {filterValues} = this.state
+        return !filterValues.length
+    }
+
     // SearchBox seeds its value on mount only, so a navigation that clears the search remounts it.
-    navigateTo(folderId) {
+    navigateTo(folderId, {keyboardStart = null} = {}) {
         this.setState(({navigationCount}) => ({
             folderId: at(folderId),
             filterValue: '',
             filterValues: [],
-            navigationCount: navigationCount + 1
+            navigationCount: navigationCount + 1,
+            keyboardStart
         }))
     }
 
     setFilter(filterValue) {
-        this.setState({filterValue, filterValues: searchValues(filterValue)})
+        this.setState({filterValue, filterValues: searchValues(filterValue), keyboardStart: null})
     }
 }
 

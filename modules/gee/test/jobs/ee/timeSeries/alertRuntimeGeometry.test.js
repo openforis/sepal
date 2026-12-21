@@ -54,6 +54,12 @@ await import('#sepal/recipe/type/ccdc')
 const {default: changeAlerts} = await import('#sepal/ee/timeSeries/changeAlerts')
 const {default: baytsAlerts} = await import('#sepal/ee/bayts/baytsAlerts')
 
+const dataSetsByType = {
+    OPTICAL: {LANDSAT: ['LANDSAT_8']},
+    RADAR: {SENTINEL_1: ['SENTINEL_1']},
+    PLANET: {PLANET: ['DAILY']}
+}
+
 const changeRecipe = dataSetType => ({
     type: 'CHANGE_ALERTS',
     model: {
@@ -61,11 +67,7 @@ const changeRecipe = dataSetType => ({
         sources: {
             band: 'ndvi',
             dataSetType,
-            dataSets: {
-                LANDSAT: ['LANDSAT_8'],
-                SENTINEL_1: ['SENTINEL_1'],
-                PLANET: ['planet-source']
-            },
+            dataSets: dataSetsByType[dataSetType],
             assets: ['projects/project/assets/planet-image']
         },
         options: {corrections: []},

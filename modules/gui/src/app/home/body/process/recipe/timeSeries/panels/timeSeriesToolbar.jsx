@@ -1,6 +1,7 @@
 import _ from 'lodash'
 import React from 'react'
 
+import {radarCollectionSensor} from '#sepal/recipe/collectionType'
 import {setInitialized} from '~/app/home/body/process/recipe'
 import {ChartPixelButton} from '~/app/home/body/process/recipe/charts/chartPixelButton'
 import {Aoi} from '~/app/home/body/process/recipe/mosaic/panels/aoi/aoi'
@@ -37,7 +38,8 @@ class _TimeSeriesToolbar extends React.Component {
 
     render() {
         const {recipeId, initialized, sources} = this.props
-        const dataSets = Object.keys(sources.dataSets || {})
+        const dataSets = sources.dataSets || {}
+        const radarSensor = radarCollectionSensor(dataSets)
         return (
             <PanelWizard
                 panels={['aoi', 'dates', 'sources']}
@@ -48,12 +50,12 @@ class _TimeSeriesToolbar extends React.Component {
                 <Aoi/>
                 <Dates/>
                 <Sources/>
-                {dataSets.includes('SENTINEL_1')
-                    ? <RadarOptions/>
-                    : dataSets.includes('PLANET')
+                {radarSensor
+                    ? <RadarOptions sensor={radarSensor}/>
+                    : dataSets.PLANET
                         ? <PlanetOptions
                             title={msg('process.timeSeries.panel.preprocess.title')}
-                            source={sources.dataSets['PLANET'][0]}
+                            source={dataSets.PLANET[0]}
                             forCollection
                         />
                         : <OpticalOptions

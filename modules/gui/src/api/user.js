@@ -148,6 +148,9 @@ export default {
             body: {username}
         }),
 
+    getBudgetHistory$: username =>
+        get$(`/api/budget/history/${encodeURIComponent(username)}`),
+
     updateUserBudget$: budget =>
         post$('/api/budget', {
             body: budget

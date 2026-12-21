@@ -17,6 +17,7 @@ import {themeManager} from '~/theme'
 import {loadUser$, startLoggedOff$} from '~/user'
 import {EventShield} from '~/widget/eventShield'
 import {Notifications} from '~/widget/notifications'
+import {ApplicationDialogs} from '~/widget/panel/applicationDialogs'
 import {ViewportResizeSensor} from '~/widget/viewportResizeSensor'
 
 themeManager.apply()
@@ -34,7 +35,9 @@ class _App extends React.Component {
             <div className='app'>
                 <EventShield>
                     <ViewportResizeSensor/>
-                    {hasDimensions ? this.renderBody() : null}
+                    <ApplicationDialogs>
+                        {hasDimensions ? this.renderBody() : null}
+                    </ApplicationDialogs>
                     <Notifications/>
                 </EventShield>
             </div>

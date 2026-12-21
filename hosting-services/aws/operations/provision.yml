@@ -1,7 +1,10 @@
-- name: Setup AWS
+- name: Configure Operations ingress
   hosts: localhost
   connection: local
   gather_facts: false
+  tags: [ops-ingress]
+  vars:
+    fao_cidr: 168.202.0.0/16
 
   tasks:
     - name: Create Operations security group
@@ -9,11 +12,12 @@
         name: Operations
         description: The Sepal Security Group
         region: "{{ lookup('env', 'AWS_REGION') }}"
+        purge_rules: true
         rules:
           - proto: tcp
             from_port: 22
             to_port: 22
-            cidr_ip: 168.202.0.0/16
+            cidr_ip: "{{ fao_cidr }}"
           - proto: tcp
             from_port: 80
             to_port: 80
@@ -21,10 +25,6 @@
           - proto: tcp
             from_port: 443
             to_port: 443
-            cidr_ip: 0.0.0.0/0
-          - proto: tcp
-            from_port: 8443
-            to_port: 8443
             cidr_ip: 0.0.0.0/0
           - proto: tcp
             from_port: 22
@@ -36,8 +36,23 @@
             from_port: 0
             to_port: 65535
             cidr_ip: 0.0.0.0/0
+      register: operations_group
 
-    # An existing host is only started: its type and volumes are changed by hand
+    - name: Configure the Jenkins access group
+      ec2_group:
+        name: Operations-Jenkins
+        description: Jenkins access to the Operations host
+        region: "{{ lookup('env', 'AWS_REGION') }}"
+        vpc_id: "{{ operations_group.vpc_id }}"
+        purge_rules: false
+        rules:
+          - proto: tcp
+            from_port: 8443
+            to_port: 8443
+            cidr_ip: "{{ fao_cidr }}"
+            rule_desc: 'FAO'
+      register: jenkins_group
+
     - name: Find the Operations instance
       ec2_instance_info:
         region: "{{ lookup('env', 'AWS_REGION') }}"
@@ -47,6 +62,23 @@
           instance-state-name: [pending, running, stopping, stopped]
       register: existing_ops
 
+    - name: Add Jenkins access to the existing Operations network interface
+      amazon.aws.ec2_eni:
+        region: "{{ lookup('env', 'AWS_REGION') }}"
+        eni_id: "{{ primary_interface.network_interface_id }}"
+        security_groups: "{{ (primary_interface.groups | map(attribute='group_id') | list + [jenkins_group.group_id]) | unique }}"
+      vars:
+        primary_interface: "{{ item.network_interfaces | selectattr('attachment.device_index', 'equalto', 0) | first }}"
+      loop: "{{ existing_ops.instances }}"
+      loop_control:
+        label: "{{ item.instance_id }}"
+
+- name: Setup AWS
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
     # Only instance_ids and state: any other option would be enforced on the existing host
     - name: Start the Operations instance
       when: existing_ops.instances | length > 0
@@ -61,7 +93,8 @@
       ec2_instance:
         key_name: "{{ lookup('env', 'AWS_REGION') }}"
         security_groups:
-          - "Operations"
+          - "{{ operations_group.group_id }}"
+          - "{{ jenkins_group.group_id }}"
         instance_type: t3a.xlarge
         image_id: "{{ lookup('env', 'AWS_AMI') }}"
         region: "{{ lookup('env', 'AWS_REGION') }}"

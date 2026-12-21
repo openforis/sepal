@@ -51,6 +51,26 @@ describe('the bands a Radar Mosaic reports', () => {
         )
     })
 
+    it('reports the ALOS-2 backscatter and ratio for a point in time', async () => {
+        assert.deepEqual(
+            await reportedBands(radar({targetDate: '2024-06-01'}, 'ALOS_2')),
+            ['HH', 'HV', 'ratio_HH_HV', 'orbit', 'dayOfYear', 'daysFromTarget']
+        )
+    })
+
+    it('reports ALOS-2 statistics and harmonics for a time scan', async () => {
+        assert.deepEqual(
+            await reportedBands(radar({fromDate: '2024-01-01', toDate: '2025-01-01'}, 'ALOS_2')),
+            [
+                'HH_min', 'HH_max', 'HH_mean', 'HH_std', 'HH_med',
+                'HV_min', 'HV_max', 'HV_mean', 'HV_std', 'HV_med',
+                'ratio_HH_med_HV_med', 'HH_cv', 'HV_cv', 'NDCV', 'orbit',
+                'HH_phase', 'HH_amp', 'HH_res', 'HH_const', 'HH_t',
+                'HV_phase', 'HV_amp', 'HV_res', 'HV_const', 'HV_t'
+            ]
+        )
+    })
+
     it('are a time scan\'s for a recipe stating no dates, which fails only when run', async () => {
         assert.deepEqual(await reportedBands(radar({})), TIME_SCAN)
     })
@@ -64,6 +84,6 @@ it('accepts an operation that states no selection', async () => {
     )
 })
 
-const radar = dates => ({model: {aoi: {}, dates, options: {}}})
+const radar = (dates, sensor) => ({model: {aoi: {}, dates, options: {}, ...sensor && {sources: {sensor}}}})
 
 const reportedBands = (recipe, args) => firstValueFrom(mosaic(recipe, args).getBands$())

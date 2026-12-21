@@ -4,6 +4,7 @@ import PropTypes from 'prop-types'
 import React from 'react'
 
 import {actionBuilder} from '~/action-builder'
+import {usageHint} from '~/app/home/user/usage'
 import {userDetailsHint} from '~/app/home/user/userDetailsHint'
 import {isAppListed, unavailableReason} from '~/appAvailability'
 import {loadApps$} from '~/apps'
@@ -42,6 +43,7 @@ const mapStateToProps = () => ({
     filterValue: select('apps.filterValue'),
     filterValues: select('apps.filterValues') || [],
     tagFilter: select('apps.tagFilter') || IGNORE,
+    budgetExceeded: select('user.budgetExceeded'),
     user: currentUser()
 })
 
@@ -165,6 +167,7 @@ class _AppList extends React.Component {
             <SearchBox
                 value={filterValue}
                 placeholder={msg('apps.filter.search.placeholder')}
+                typeToSearch
                 onSearchValue={this.setFilter}
             />
         )
@@ -222,6 +225,12 @@ class _AppList extends React.Component {
                     iconType: 'brands',
                     label: msg('apps.googleAccount.label'),
                     tooltipOnVisible: this.userDetailsHint
+                })
+            case 'budgetExceeded':
+                return this.renderReasonChip(app, {
+                    icon: 'dollar-sign',
+                    label: msg('apps.budgetExceeded.label'),
+                    tooltipOnVisible: usageHint
                 })
             default:
                 return null
@@ -349,7 +358,8 @@ class _AppList extends React.Component {
     }
 
     unavailableReason(app) {
-        return unavailableReason(app, {serviceAccount: isServiceAccount()})
+        const {budgetExceeded} = this.props
+        return unavailableReason(app, {serviceAccount: isServiceAccount(), budgetExceeded})
     }
 
     unavailableMessage(app) {
@@ -360,6 +370,8 @@ class _AppList extends React.Component {
                 return msg('apps.unavailable.disabled')
             case 'googleAccountRequired':
                 return msg('apps.unavailable.googleAccountRequired')
+            case 'budgetExceeded':
+                return msg('user.quotaUpdate.info')
             default:
                 return null
         }

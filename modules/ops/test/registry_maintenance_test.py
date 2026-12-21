@@ -52,6 +52,38 @@ class CoordinationTest(unittest.TestCase):
         self.assertEqual(protect_run(self.tags, 'test', '2', False, self.command), 0)
         self.assertEqual(self.tags.read(), {'build-2': self.sha})
 
+    def test_a_recorded_deploy_releases_earlier_markers_of_its_environment(self):
+        earlier = ['deploying/prod/20261201T000000.000000Z/2/old', 'deploying/prod/20261201T000000Z/2']
+        kept = ['deploying/test/20261201T000000.000000Z/2/other', 'deploying/prod/unknown/2',
+            'deploying/prod/20991231T000000.000000Z/2/later']
+        for marker in earlier + kept:
+            self.tags.create(marker, self.sha)
+        self.assertEqual(protect_run(self.tags, 'prod', '2', True, self.command), 0)
+        self.assertEqual({t for t in self.tags.read() if t.startswith('deploying/')}, set(kept))
+
+    def test_a_legacy_launchers_own_record_also_releases_earlier_markers(self):
+        earlier = 'deploying/prod/20261201T000000.000000Z/2/old'
+        self.tags.create(earlier, self.sha)
+        record = ['sh', '-c', 'git -C "$1" push --quiet origin "$2:refs/tags/deployed/prod/$(date -u +%Y%m%dT%H%M%SZ)/2"',
+            'sh', str(self.repo), self.sha]
+        self.assertEqual(protect_run(self.tags, 'prod', '2', True, record, legacy=True), 0)
+        self.assertFalse(any(t.startswith('deploying/') for t in self.tags.read()))
+
+    def test_failing_to_release_earlier_markers_keeps_the_deploy_recorded(self):
+        earlier = 'deploying/prod/20261201T000000.000000Z/2/old'
+        self.tags.create(earlier, self.sha)
+        with patch.object(self.tags, 'expire', side_effect=CleanupError('stale lease')):
+            self.assertEqual(protect_run(self.tags, 'prod', '2', True, self.command), 0)
+        refs = self.tags.read()
+        self.assertTrue(any(t.startswith('deployed/prod/') for t in refs))
+        self.assertEqual({t for t in refs if t.startswith('deploying/')}, {earlier})
+
+    def test_a_pull_only_success_keeps_earlier_markers(self):
+        earlier = 'deploying/test/20261201T000000.000000Z/2/old'
+        self.tags.create(earlier, self.sha)
+        self.assertEqual(protect_run(self.tags, 'test', '2', False, self.command), 0)
+        self.assertEqual({t for t in self.tags.read() if t.startswith('deploying/')}, {earlier})
+
     def test_consumers_at_the_same_instant_keep_independent_protection(self):
         fixed = datetime(2026, 11, 23, tzinfo=timezone.utc)
 
@@ -79,6 +111,12 @@ class CoordinationTest(unittest.TestCase):
     def test_failed_child_leaves_its_marker(self):
         self.assertEqual(protect_run(self.tags, 'prod', '2', True, ['sh', '-c', 'exit 7']), 7)
         self.assertTrue(any(t.startswith('deploying/') for t in self.tags.read()))
+
+    def test_a_failed_deploy_keeps_earlier_markers(self):
+        earlier = 'deploying/prod/20261201T000000.000000Z/2/old'
+        self.tags.create(earlier, self.sha)
+        self.assertEqual(protect_run(self.tags, 'prod', '2', True, ['sh', '-c', 'exit 7']), 7)
+        self.assertIn(earlier, self.tags.read())
 
     def test_legacy_timeout_stops_a_waiting_launcher_and_keeps_protection(self):
         start = datetime.now(timezone.utc)
@@ -352,7 +390,7 @@ fi
         result = deploy('y', '--wait')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('bin/publish --key', result.stdout, result.stderr)
-        self.assertNotIn('Protection retained', result.stderr)
+        self.assertNotIn('Deployment failed', result.stderr)
         self.assertEqual(trace.read_text().splitlines(), ['confirm', 'missing', 'ready', 'guarded', 'build', 'run', 'publish'])
         result = deploy('y', PUBLISH_STATUS='0')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

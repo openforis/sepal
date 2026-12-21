@@ -16,6 +16,9 @@ export const at = folderId => folderId || ROOT
 export const childFolders = (folders, folderId) =>
     _.sortBy(folders.filter(folder => at(folder.parentId) === at(folderId)), byName)
 
+export const parentFolderId = (folders, folderId) =>
+    at(folders.find(({id}) => id === folderId)?.parentId)
+
 export const folderRecipes = (recipes, folderId) =>
     recipes.filter(recipe => at(recipe.folderId) === at(folderId))
 

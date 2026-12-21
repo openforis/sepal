@@ -58,9 +58,10 @@ const main = async () => {
     }
 
     const spending$ = new Subject()
-    component = createBudgetComponent({budgetManager, handlers, enforcement, reconciler, spending$})
-    const budgetApi = createBudgetApi({budgetManager, openSessionUse, publishSpending: component.publishSpending})
-    const budgetWs$ = createBudgetWs({budgetManager, spending$})
+    const budgetChange$ = new Subject()
+    component = createBudgetComponent({budgetManager, handlers, enforcement, reconciler, spending$, budgetChange$})
+    const budgetApi = createBudgetApi({budgetManager, openSessionUse, publishBudgetChange: component.publishBudgetChange})
+    const budgetWs$ = createBudgetWs({budgetManager, spending$, budgetChange$})
 
     await initMessageQueue(amqpUri, {
         publishers: [...budgetEvents.BUDGET_PUBLISHERS],

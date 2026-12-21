@@ -1,6 +1,7 @@
 import _ from 'lodash'
 import React from 'react'
 
+import {radarCollectionSensor} from '#sepal/recipe/collectionType'
 import {setInitialized} from '~/app/home/body/process/recipe'
 import {Dates} from '~/app/home/body/process/recipe/ccdc/panels/dates/dates'
 import {Retrieve} from '~/app/home/body/process/recipe/ccdc/panels/retrieve/retrieve'
@@ -38,7 +39,8 @@ class _CcdcToolbar extends React.Component {
 
     render() {
         const {recipeId, initialized, sources} = this.props
-        const dataSets = Object.keys(sources.dataSets || {})
+        const dataSets = sources.dataSets || {}
+        const radarSensor = radarCollectionSensor(dataSets)
         return (
             <PanelWizard
                 panels={['aoi', 'dates', 'sources']}
@@ -49,9 +51,9 @@ class _CcdcToolbar extends React.Component {
                 <Aoi layerIndex={2}/>
                 <Dates/>
                 <Sources/>
-                {dataSets.includes('SENTINEL_1')
-                    ? <RadarOptions/>
-                    : dataSets.includes('PLANET')
+                {radarSensor
+                    ? <RadarOptions sensor={radarSensor}/>
+                    : dataSets.PLANET
                         ? <PlanetOptions
                             title={msg('process.timeSeries.panel.preprocess.title')}
                             source={sources.dataSets['PLANET'][0]}

@@ -38,8 +38,8 @@ SEPAL worker service (Node.js). Provisions worker instances and manages sandbox 
     up on (FATAL). **Servers are never stopped**; they live until the container does.
   - The session ws protocol (`/session/ws`) handles `clientDown` by dissociating every
     association owned by that client (its tabs died with it), one event per app.
-  - `POST /sessions/session/:sessionId/extend` — the Usage-panel keepAlive slider, body/query
-    `{hours}`. A RATCHET, not an override: it can only move the deadline further out.
+  - `POST /sessions/session/:sessionId/keep-alive` — the Usage-panel keepAlive slider, body/query
+    `{hours}`, at most 24 (400 above that). REPLACES the deadline, so it can also shorten it.
   - `POST /sessions/session/:sessionId/extend-now` — the Keep-it-running button on the expiry
     notification. 200 `{extended: true}`, or 409 when no ACTIVE session matched.
   - `POST /sessions/session/:sessionId/opened` — the one-shot "terminal opened" extension
@@ -69,9 +69,9 @@ injects the session as `sepal-session`.
 Keys resolve only while the session is PENDING or ACTIVE; closing a session clears `api_key`, so the
 last terminal callback of a session revokes its own credential.
 
-Sandboxes also use the key as the refresh token of their Google Application Default Credentials, exchanged at the
-gateway's `/api/google/token`. The provisioner passes the Google project selected at start as
-`SEPAL_GOOGLE_PROJECT_ID`, from the user module's `/sandbox-user`. See
+Sandboxes use the key as the subject token in the Gateway's Google token exchange. Worker asks User to publish
+shared Google Application Default Credentials through `/sandbox-user` before provisioning. Each sandbox reads the
+same account file from its existing home mount and uses its own key. See
 [sandbox Earth Engine credentials](../../docs/design/sandbox-earth-engine-credentials.md).
 
 ## Session expiration

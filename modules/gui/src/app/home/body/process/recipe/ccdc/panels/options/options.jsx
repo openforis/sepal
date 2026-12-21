@@ -1,7 +1,7 @@
 import _ from 'lodash'
 import React from 'react'
 
-import {breakDetectionOptions, RecipeActions} from '~/app/home/body/process/recipe/ccdc/ccdcRecipe'
+import {breakDetectionPresets, selectedBreakDetectionPreset} from '~/app/home/body/process/recipe/ccdc/breakDetection'
 import {withSelectedClassification} from '~/app/home/body/process/recipe/collections/selectedClassification'
 import {RecipeFormPanel, recipeFormPanel} from '~/app/home/body/process/recipeFormPanel'
 import {compose} from '~/compose'
@@ -33,15 +33,11 @@ const fields = {
 }
 
 const mapRecipeToProps = recipe => ({
-    breakpointBands: selectFrom(recipe, 'model.sources.breakpointBands') || []
+    breakpointBands: selectFrom(recipe, 'model.sources.breakpointBands') || [],
+    dataSets: recipe.model?.sources?.dataSets
 })
 
 class _Options extends React.Component {
-    constructor(props) {
-        super(props)
-        this.recipeActions = RecipeActions(props.recipeId)
-    }
-
     render() {
         const {inputs: {advanced}} = this.props
         return (
@@ -159,8 +155,8 @@ class _Options extends React.Component {
     }
 
     setAdvanced(enabled) {
-        const {inputs: {advanced, breakDetection}} = this.props
-        const values = breakDetectionOptions[breakDetection.value]
+        const {dataSets, inputs: {advanced, breakDetection}} = this.props
+        const values = breakDetectionPresets(dataSets)[breakDetection.value]
         if (values) {
             Object.keys(values).forEach(field => this.props.inputs[field].set(values[field]))
         }
@@ -168,7 +164,7 @@ class _Options extends React.Component {
     }
 }
 
-const valuesToModel = values => {
+const valuesToModel = (values, {dataSets}) => {
     if (values.advanced) {
         return {
             dateFormat: values.dateFormat,
@@ -180,24 +176,18 @@ const valuesToModel = values => {
             maxIterations: parseInt(values.maxIterations)
         }
     } else {
-        return {...breakDetectionOptions[values.breakDetection], dateFormat: FRACTIONAL_YEARS}
+        return {...breakDetectionPresets(dataSets)[values.breakDetection], dateFormat: FRACTIONAL_YEARS}
     }
 }
 
-const modelToValues = model => {
-    const breakDetection = modelToBreakDetection(model)
+const modelToValues = (model, {dataSets}) => {
+    const breakDetection = selectedBreakDetectionPreset(model, dataSets)
     return ({
         advanced: !breakDetection,
         breakDetection,
         ...model
     })
 }
-
-const modelToBreakDetection = model =>
-    _.isEmpty(model.tmaskBands) && Object.keys(breakDetectionOptions)
-        .find(breakDetection =>
-            _.isEqual(breakDetectionOptions[breakDetection], _.omit(model, 'tmaskBands'))
-        )
 
 export const Options = compose(
     _Options,

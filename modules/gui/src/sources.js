@@ -1,16 +1,14 @@
+import {collectionMeasures} from '#sepal/recipe/collectionBands'
 import {dataSetDates, excludedDataSets} from '#sepal/recipe/dataSetAvailability'
-import {RADAR_MEASURES} from '#sepal/recipe/radar/collectionMeasures'
+import {radarMeasures} from '#sepal/recipe/radar/collectionMeasures'
+import {RADAR_SENSORS, SENTINEL_1} from '#sepal/recipe/radar/sensors'
 import {supportProbability, supportRegression} from '#sepal/recipe/type/classification'
+import {PLANET_SOURCES} from '#sepal/recipe/type/planetMosaic'
 import {getAvailableBands as getAvailableOpticalBands, getGroupedBandOptions as getGroupedOpticalBandOptions} from '~/app/home/body/process/recipe/opticalMosaic/bands'
-import {getDataSetOptions as opticalDataSetOptions, isOpticalDataSet, toSources as toOpticalSources} from '~/app/home/body/process/recipe/opticalMosaic/sources'
+import {getDataSetIds as opticalDataSetIds, getDataSetOptions as opticalDataSetOptions, isOpticalDataSet, toSources as toOpticalSources} from '~/app/home/body/process/recipe/opticalMosaic/sources'
 import {TEMPORAL_PLANET_BANDS, temporalPlanetBandOptions} from '~/app/home/body/process/recipe/planetMosaic/bands'
 import {getDataSetOptions as planetDataSetOptions, toSources as toPlanetSources} from '~/app/home/body/process/recipe/planetMosaic/sources'
-import {
-    getDataSetOptions as radarDataSetOptions,
-    groupedMeasureOptions as groupedRadarMeasureOptions,
-    isRadarDataSet,
-    toSources as toRadarSources
-} from '~/app/home/body/process/recipe/radarMosaic/sources'
+import {radarBandPresentation} from '~/app/home/body/process/recipe/radarMosaic/bands'
 import format from '~/format'
 
 import {msg} from './translate'
@@ -22,9 +20,9 @@ import {msg} from './translate'
 // again only by a period it may hold imagery in.
 // What a selection none of which may contribute needs is said beside the data sets (dataSetPeriodRequirement.js).
 // Without a period, none is judged.
-export const dataSetOptions = ({type, period, chosen}) => {
+export const dataSetOptions = ({type, period, chosen, radarSensors}) => {
     const kept = asList(chosen)
-    return typeDataSetOptions(type).map(option => {
+    return typeDataSetOptions(type, radarSensors).map(option => {
         if (!excludedDataSets([option.value], period).length) {
             return option
         }
@@ -35,9 +33,52 @@ export const dataSetOptions = ({type, period, chosen}) => {
 }
 
 // What Sources start a collection type with when the type changes: its first data set that may hold imagery in `period`.
-export const defaultDataSet = (type, period) => typeDataSetOptions(type)
-    .map(({value}) => value)
-    .find(dataSet => !excludedDataSets([dataSet], period).length)
+export const defaultDataSet = (type, period, radarSensors = [SENTINEL_1]) =>
+    dataSetIdsOf(type, radarSensors)
+        .find(dataSet => !excludedDataSets([dataSet], period).length)
+
+const dataSetIdsOf = (type, radarSensors) => {
+    switch (type) {
+        case 'OPTICAL': return opticalDataSetIds()
+        case 'RADAR': return radarSensors
+        case 'PLANET': return PLANET_SOURCES
+        default: return []
+    }
+}
+
+// Save the outgoing selection only on a source switch. Ordinary dataset, processing and evidence changes keep their bands.
+export const switchCollectionSource = ({current, target, draft = {selections: {}}, defaults, period, options}) => {
+    const radar = current.type === 'RADAR' && current.dataSets[0]
+    const currentSource = current.type === 'RADAR' ? radar : current.type
+    // An unavailable source displays a blank form without replacing its remembered selection.
+    const selections = currentSource && (draft.source !== null || current.dataSets.length)
+        ? {...draft.selections, [currentSource]: current}
+        : draft.selections
+    const lastRadar = radar || draft.lastRadar
+    const type = isRadarDataSet(target) ? 'RADAR' : target
+    const radarSensors = (target === 'RADAR' ? [lastRadar, ...Object.keys(defaults.RADAR)] : [target])
+        .filter(sensor => Object.hasOwn(defaults.RADAR, sensor))
+    const first = Object.hasOwn(defaults, type)
+        ? defaultDataSet(type, period, radarSensors)
+        : undefined
+    const source = type === 'RADAR' ? first : type
+    const band = type === 'RADAR' ? defaults.RADAR[first] : defaults[type]
+    const selection = first
+        ? selections[source] ?? initialSourceSelection({type, first, band, options})
+        : {type, dataSets: [], bands: []}
+    return {
+        selection,
+        draft: {selections, source: first ? source : null, lastRadar}
+    }
+}
+
+const initialSourceSelection = ({type, first, band, options}) => {
+    const dataSets = [first]
+    const bands = band && collectionMeasures({sources: {dataSets: toSources(dataSets)}, options}).includes(band)
+        ? [band]
+        : []
+    return {type, dataSets, bands}
+}
 
 // What Sources propose of the data sets `preferred`, for `period`: each that may hold imagery in it, or else the first
 // data set of their collection type that may (defaultDataSet), or else none, to be chosen.
@@ -53,8 +94,13 @@ export const dataSetTypeOf = dataSetIds => dataSetIds.some(isOpticalDataSet)
     ? 'OPTICAL'
     : dataSetIds.some(isRadarDataSet) ? 'RADAR' : 'PLANET'
 
-export const toSources = dataSetIds =>
-    ({...toOpticalSources(dataSetIds), ...toRadarSources(dataSetIds), ...toPlanetSources(dataSetIds)})
+const isRadarDataSet = dataSetId => RADAR_SENSORS.includes(dataSetId)
+
+export const toSources = dataSetIds => ({
+    ...toOpticalSources(dataSetIds),
+    ...Object.fromEntries(dataSetIds.filter(isRadarDataSet).map(sensor => [sensor, [sensor]])),
+    ...toPlanetSources(dataSetIds)
+})
 
 // The data sets a recipe's Sources choose, by identifier: none where it holds no data sets - a recipe whose Sources the
 // set-up wizard has not yet committed (initialSources.js), or one saved without them.
@@ -73,13 +119,14 @@ export const getAvailableBands = ({
     } = {}
 }) => {
     const dataSetIds = dataSets || (dataSetId ? [dataSetId] : [])
+    const radarSensor = dataSetIds.find(isRadarDataSet)
     const dataSetBands = dataSetIds.find(dataSetId => isOpticalDataSet(dataSetId))
         ? Object.keys(getAvailableOpticalBands(
             toOpticalRecipe({dataSetIds, corrections}),
             ['indexes', 'dataSetBands']
         ))
-        : dataSetIds.find(dataSetId => isRadarDataSet(dataSetId))
-            ? RADAR_MEASURES
+        : radarSensor
+            ? radarMeasures(radarSensor)
             : TEMPORAL_PLANET_BANDS.flat()
     const classificationBands = getClassificationBands(classifier || classifierType, classificationLegend, include)
     return [...dataSetBands, ...classificationBands]
@@ -99,7 +146,7 @@ export const groupedBandOptions = ({
     const dataSetIds = dataSets || (dataSetId ? [dataSetId] : [])
     
     const isOptical = () => dataSetIds.find(dataSetId => isOpticalDataSet(dataSetId))
-    const isRadar = () => dataSetIds.find(dataSetId => isRadarDataSet(dataSetId))
+    const radarSensor = dataSetIds.find(isRadarDataSet)
 
     const getOpticalOptions = () =>
         getGroupedOpticalBandOptions(
@@ -107,8 +154,11 @@ export const groupedBandOptions = ({
             ['dataSetBands', 'indexes']
         )
 
-    const getRadarOptions = () =>
-        groupedRadarMeasureOptions()
+    const getRadarOptions = () => {
+        const measures = radarMeasures(radarSensor)
+        return [measures.filter(band => band !== 'orbit'), ['orbit']]
+            .map(group => group.map(band => ({value: band, label: band, ...radarBandPresentation(band)})))
+    }
 
     const getPlanetOptions = () =>
         temporalPlanetBandOptions()
@@ -116,7 +166,7 @@ export const groupedBandOptions = ({
     const classificationOptions =
         getClassificationOptions(classifier || classifierType, classificationLegend, include)
 
-    const dataSetOptions = (isOptical() && getOpticalOptions() || isRadar() && getRadarOptions() || getPlanetOptions())
+    const dataSetOptions = (isOptical() && getOpticalOptions() || radarSensor && getRadarOptions() || getPlanetOptions())
     
     return [...dataSetOptions, classificationOptions]
 }
@@ -155,10 +205,14 @@ export const withChosenBands = (groupedOptions, chosen, labelOf) => {
         : groupedOptions
 }
 
-const typeDataSetOptions = type => {
+const typeDataSetOptions = (type, radarSensors = [SENTINEL_1]) => {
     switch (type) {
         case 'OPTICAL': return opticalDataSetOptions()
-        case 'RADAR': return radarDataSetOptions()
+        case 'RADAR': return radarSensors.map(value => ({
+            value,
+            label: msg(['sources.dataSets', value, 'label']),
+            tooltip: msg(['sources.dataSets', value, 'tooltip'])
+        }))
         case 'PLANET': return planetDataSetOptions()
         default: return []
     }

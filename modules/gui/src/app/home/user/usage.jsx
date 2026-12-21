@@ -191,6 +191,7 @@ class _UsageButton extends React.Component {
         return (
             <UsageMenuButton
                 className={className}
+                budgetExceeded={budgetExceeded}
                 label={label}
                 hint={hint}
             />

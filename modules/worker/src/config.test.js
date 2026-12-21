@@ -19,6 +19,18 @@ describe('config', () => {
         assert.ok(!('sessionExpirySecret' in Object(config)))
     })
 
+    test('usage advice is off by default, with its documented thresholds', async () => {
+        const config = await loadConfig({})
+
+        assert.partialDeepStrictEqual(config, {
+            adviceMode: 'off',
+            adviceMinObservationMinutes: 20,
+            adviceWasteThresholdUsd: 1,
+            adviceEmailMinutes: 60,
+            advicePickerMinSavingUsdPerHour: 0.1,
+        })
+    })
+
     test('parses a variable that has a value', async () => {
         const config = await loadConfig({USAGE_SAMPLING_INTERVAL_SECONDS: '30', SESSION_EXPIRY_SECRET: 'secret'})
 

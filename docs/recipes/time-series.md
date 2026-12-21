@@ -8,7 +8,16 @@ Retrieve downloads one to SEPAL, and its map shows how many observations each pi
 
 `aoi` bounds the collection, `dates` its period, and `sources` - the submodel every collection-backed recipe shares -
 its data sets and an optional Classification (`sources.classification`). `options` configure how each image is
-processed. The AOI, when taken from a recipe or an asset, and the Classification are its dependencies.
+processed. Radar Sources selects one sensor. Sentinel-1 offers `VV`, `VH`, and `ratio_VV_VH`. ALOS-2 offers
+`HH`, `HV`, and `ratio_HH_HV`. Both offer orbit number and use the selected sensor for charting and export.
+ALOS-2 imagery is already terrain-flattened, so the Sentinel-1 geometric and border corrections are unavailable.
+The ALOS-2 ratio uses a 32-bit integer so the existing 1,000× encoding preserves values outside the 16-bit range.
+
+Optical Sources offers **Max cloud cover %**. Scenes above the threshold are excluded from the count map, pixel
+chart and workspace export. New recipes default to 75%. Existing recipes keep their saved threshold, and a
+recipe without one displays 100% and includes scenes regardless of scene cloud cover.
+
+The AOI, when taken from a recipe or an asset, and the Classification are its dependencies.
 
 Its data sets, like CCDC's and Phenology's, are judged against the days its dates read, under the correction its options
 select, as the shared [data-set availability](../design/recipes/data-sources.md#data-set-availability) describes: one
@@ -18,7 +27,7 @@ contribute its image and pixel observations are held.
 A selected Classification must be one the collection's images can feed. Its classifier reads the features its input's
 band sets include, and readiness requires each image to carry them where `lib/js/ee/src/timeSeries/collection.js`
 classifies it (`collectionClassifierRequirement` in `lib/js/shared/src/recipe/source/collectionSources.js`, the rule in
-`classifierInputs.js`): an optical scene's common bands, tasseled cap and indexes; a radar scene's `VV`, `VH` and
+`classifierInputs.js`): an optical scene's common bands, tasseled cap and indexes; a radar scene's two polarisations and
 `orbit`, the ratio derived only afterwards; a Planet image's renamed bands, with the `dayOfYear`, `daysFromTarget`,
 `targetDayCloseness` and `unixTimeDays` its collection adds to every image (`PLANET_DATE_BANDS`) - and any index the
 classifier computes from them. The RGB `brightness` a Planet collection also adds is an internal working band, not the
@@ -241,7 +250,11 @@ required to be its bands. Then an indicator the Classification computes must be 
 (`modules/gee/src/jobs/task/export/timeSeries.js`) check independently: the tile ids before the AOI is tiled, a tile's
 date ranges before any imagery check, and each chunk's export before its collection is built, a destination prepared or
 the export submitted. Planning judges every indicator the download names (`indicators`, or the single `indicator` a
-task from an earlier release names), and each chunk its own.
+task from an earlier release names), and each chunk its own. A date range is exported only when it holds a scene
+the collection includes by date, tile and, for optical sources, the scene cloud-cover threshold; other ranges are
+skipped, and a tile without any is left empty. A download in which no tile has a range to export fails with the
+`process.mosaic.error.noImages` message before publishing and preserves any previous output. A collection holding
+no scenes over its period also reports that message.
 
 Retrieve uses the [shared lifecycle and acceptance boundary](../design/recipes/gui-source-runtime.md#retrieve-integration)
 with type-owned indicator choices (`requestGate`). It watches `IMAGE_OUTPUT` for readiness and current listing,
@@ -268,6 +281,47 @@ downloads is pointed at that folder. The `sits/` folder is written only when the
 additional output is chosen: thin VRTs over each indicator's `stack.vrt`, through relative paths so the export can
 move, named for a sits `local_cube` with `parse_info = c("X1", "tile", "band", "date")`. It has a folder per tile
 because chip names repeat across tiles; load one tile folder as a cube.
+
+Indicators stored as signed 16-bit integers use `-32769` for NoData: every optical, Sentinel-1 and Planet indicator
+and every ALOS-2 indicator but the wide `ratio_HH_HV`, which uses `-2147483648`
+(`lib/js/shared/src/recipe/timeSeriesChunkNoData.js`). gee fills a chunk's missing pixels with the marker over the
+chunk's own region and declares it in the GeoTIFF. The stacker requires it in every band of every chunk
+(`--expected-nodata`), so a chunk without it stops publication. The chip stacks, `stack.vrt` and the SITS files carry
+the marker: valid zeros stay valid, fractional medians are kept, and each date masks only its own missing pixels.
+The runner asks for the signed 16-bit marker with each chunk request (`int16NoData`), and gee marks those chunks only
+when asked. The previous release's runner asks with `opticalNoData` and gets optical chunks marked alone, and the
+one before asks for neither, so a run still downloading while gee is redeployed keeps one encoding throughout. The
+runner sends `opticalNoData` too, so optical exports keep working if gee is rolled back to the previous release;
+the indicators only `int16NoData` marks then fail at stacking.
+Regression chunks get the marker GeoTIFF file exports choose for the Float32 the collection stores regression as
+(`modules/gee/src/jobs/task/export/geoTiff.js`), without building the chunk first: each date's median lies within
+Float32's range, widens to Float64 exactly, and missing pixels are `-1e39`, below every Float32. The runner asks for it with `regressionNoData`; gee answers each chunk export with
+the marker its files carry, and the stacker requires that one. Chunks of one stack answering different markers, as
+when gee is redeployed during a run, are refused before anything is stacked or published. An earlier gee answers
+none and an earlier runner does not ask, so their regression chunks stay unmarked. TIFFs without a marker,
+including earlier downloads, still fall back to 0.
+
+A run downloads and stacks the whole export in a private `.time-series-staging-*` folder of the destination, laid
+out like the export, and publishes nothing until every tile is stacked. The stacker therefore reads only that run's
+chunks, even when an earlier or overlapping run uses the same chunk paths. A stacker that exits with an error or is
+killed fails the run. Publishing renames each folder of the run into place. That covers `<indicator>/<tile>` for
+every indicator and tile of the run, including tiles without imagery. It also covers every `sits/<tile>` folder, even
+without SITS output, since those read the replaced stacks. Earlier tiles beyond the run's tile count are replaced by
+nothing. A `sits/<tile>` folder being replaced takes along the indicator folders its files read, including
+indicators the run does not export, so the backup stays readable. The first file of each band that names a stack
+gives its folder, so a damaged file does not hide it. A file that cannot be read stops publication before any folder
+moves.
+
+One run publishes to a destination at a time, holding the `.time-series-publishing` folder as a lock. A run that
+finds the lock older than a minute fails, naming the folder to remove. A failed move, or a cancellation before the
+last folder is in place, moves every folder back. A run that has published completes even if canceled afterwards. A
+failed or canceled run removes its staging folder and leaves the destination as it was. A staging folder or lock that
+cannot be removed is logged with its path and does not change how the run ended; a lock left behind stops the next
+publication to that destination until the user removes it.
+
+Folders a run replaces are kept, in the same layout, in a `replaced-<time>-*` folder of the destination, and the
+task log names it. Their VRTs still read, and files users added to them are kept. They use disk until the user
+removes them. Indicators the run does not export, and that no replaced SITS folder reads, stay in place.
 
 The GUI registration states a time series is no image source (`imageSource: false`), which keeps it out of other
 recipes' source pickers; declaring the image does not make it an input. Reached through the API or a saved model anyway,
@@ -323,11 +377,26 @@ regression chunk exports from runners that have not acknowledged destination res
 must be restarted with the updated runner and a fresh destination. Submitted numeric metadata is not compatibility
 evidence. Stacking these regression downloads checks every TIFF band/chip/chunk for one floating type
 (`--require-floating-point`); mixed types or integer chunks fail before VRTs are written. Existing files are never
-removed by these guards. The VRTs declare 0 as NoData, including a legitimate regression zero, and do not declare the
-NaN Earth Engine writes for masked floating pixels; see
-[time-series download NoData](../design/workplan.md#time-series-download-nodata).
+removed by these guards. New regression downloads mark missing pixels with `-1e39` ([output](#output)).
+Regression TIFFs without a marker, from earlier downloads or from a run whose runner or gee predates the marker,
+still fall back to 0: that masks legitimate zeros and leaves the NaN Earth Engine writes for missing pixels unmasked.
 
 Known limitations and follow-ups are tracked in the [workplan](../design/workplan.md#time-series).
+
+## ALOS-2 in CCDC and CCDC Slice
+
+CCDC can fit the ALOS-2 collection over the dates selected in the recipe. ALOS-2 uses the same band names and encoding
+as Time Series. Its Moderate preset uses 3 observations to flag a change, a chi-square probability of 0.95,
+a minimum-years scaler of 1, fractional-year dates and 10,000 iterations. Lambda is 30 in the stored backscatter
+units, equivalent to 0.3 for unscaled dB backscatter. The settings are based on the Global Wetland Watch ScanSAR
+CCDC product. Changing sensors carries the selected preset across and leaves custom settings intact.
+
+New radar CCDC recipes default to Dominant under Orbit overlap for both Sentinel-1 and ALOS-2. The fit uses the
+most frequent eligible path at each pixel to reduce breaks caused by changes in viewing geometry. The Preprocess
+panel still offers All and Adjacent, and saved orbit choices are preserved.
+
+CCDC Slice takes the sensor and fitted bands from its segments source. ALOS-2 previews use HH, HV and the ratio
+with their respective scales. Change Alerts continues to refuse ALOS-2 as a monitoring sensor or reference.
 
 ## Verification
 
@@ -336,36 +405,42 @@ Known limitations and follow-ups are tracked in the [workplan](../design/workpla
 - `modules/gee/test/jobs/task/export/timeSeries.test.js`, `jobs/ee/timeSeries/loadObservations.test.js` and
   `test/ee/timeSeries/classifiedOutputs.test.js`: planning/chunk/observation guards, native versus classified
   construction, unsupported output and repair across collection families.
-- `modules/gui/src/app/home/body/process/recipe/timeSeries/` and `recipe/collections/selectedClassificationChart.test.jsx`:
+- `modules/gui/test/app/home/body/process/recipe/timeSeries/` and `recipe/collections/selectedClassificationChart.test.jsx`:
   indicator requests, feedback, submission races, chart/Retrieve withdrawal, pending states and recovery, and the
   chart's bands of the images under the corrections applied.
-- `modules/gui/src/app/home/body/process/recipe/collections/selectedClassification.test.jsx`: the shared UI read through real roots,
+- `modules/gui/test/app/home/body/process/recipe/collections/selectedClassification.test.jsx`: the shared UI read through real roots,
   panels and runtime (CCDC and Time Series) - one request for the root and Sources, independent runtime reads, release,
   supersession, teardown, pending and failed reads, recovery, and labels in Sources, OPT and Retrieve.
-- `modules/gui/src/app/home/body/process/recipe/collections/classifiedOutputSources.test.jsx`: CCDC's and Phenology's retained
+- `modules/gui/test/app/home/body/process/recipe/collections/classifiedOutputSources.test.jsx`: CCDC's and Phenology's retained
   classified outputs named in their choice and refusal - the label of the Classification selected before, the class
   fallback, the current label winning - with Apply refused, and while the Classification is read and after repair.
-- `modules/gui/src/app/home/body/process/recipe/timeSeries/panels/retrieve/retrieveClassifiedOutputs.test.jsx`:
+- `modules/gui/test/app/home/body/process/recipe/timeSeries/panels/retrieve/retrieveClassifiedOutputs.test.jsx`:
   the retained indicator is named and held while its Classification is read, and is submitted once ready.
 - `lib/js/shared/test/recipe/output/type/ccdc.test.js`, `modules/gee/test/jobs/ee/ccdc/loadSegmentsReadiness.test.js`
-  and `modules/gui/src/app/home/body/process/recipe/ccdc/tmaskRequirement.test.jsx`: the TMask rule per operation,
+  and `modules/gui/test/app/home/body/process/recipe/ccdc/tmaskRequirement.test.jsx`: the TMask rule per operation,
   presets and selections execution does not pass, the server refusal and the pair Earth Engine is given, and through
   CCDC's root, toolbar, Sources and OPT the allowed Sources Apply, OPT's mark, held operations, retained choices,
   refused drafts and each repair.
 - `lib/js/shared/test/recipe/collectionBands.test.js`, `modules/gee/test/jobs/ee/ccdc/loadSegmentsReadiness.test.js`,
-  `modules/gee/test/jobs/task/export/imageAssetExport.test.js`, `modules/gui/src/sources.test.js` and
-  `modules/gui/src/app/home/body/process/recipe/collections/collectionBands.test.jsx`: the collection-band rule per operation and
+  `modules/gee/test/jobs/task/export/imageAssetExport.test.js`, `modules/gui/test/sources.test.js` and
+  `modules/gui/test/app/home/body/process/recipe/collections/collectionBands.test.jsx`: the collection-band rule per operation and
   family, Planet's boundary, empty data sets, the server refusal, offered bands agreeing with the catalogue, and,
   through CCDC's and Phenology's roots, toolbars, Sources and PRC, retained choices, refused drafts and submissions,
   the allowed PRC Apply, held operations and each repair.
-- `modules/gui/src/app/home/body/process/recipe/charts/pixelChartExport.test.jsx`: each pixel chart's Export CSV through its
+- `modules/gui/test/app/home/body/process/recipe/charts/pixelChartExport.test.jsx`: each pixel chart's Export CSV through its
   panel - when it is enabled, a new band or pixel, zoom, empty results and an unchanged recipe.
   `ccdc/ccdcChart.test.js`, `landTrendr/panels/landTrendrChart.test.js` and `pixelChartCsv.test.js`: the prepared
   model's methods, RMSE and drawn bounds, segment edges, timezones and leap days, annual rows, and CSV order, blanks,
   quoting, Unicode and applicable columns for each chart family.
   `ccdc/ccdcGraph.test.jsx`: readout placement, extrapolated values and their segment details, and masked days.
 - `modules/task/src/runner/operations/timeSeriesExport.test.js` and `lib/python/shared/test_stack_time_series.py`:
-  band-first download layout, chunk stacking, relative SITS VRTs and relocation.
+  band-first download layout, chunk stacking, relative SITS VRTs and relocation, staging, the backup of replaced
+  folders, fewer tiles, a failing stacker, failed, canceled, overlapping and locked publication, and a staging
+  folder or lock that cannot be removed once published, and a SITS file that cannot be read.
+  `timeSeriesExport.integration.test.js`: reruns to the same destination through the real stacker. One reuses and
+  drops date ranges and reads the stack, SITS files and backup before and after the export moves. The other exports
+  fewer indicators and reads the replaced SITS files in the backup, also with one of them damaged. CI's Task job
+  installs GDAL for them and runs when the stacker changes.
 - `modules/gee/test/ee/timeSeries/regressionPrecision.test.js`: collection values/types/masks, pre-encoding
   prediction features, public units through real file/asset export boundaries, and execution-evidence isolation.
 - [Live count probe](../../modules/gee/verify/README.md): optical/radar schema and valid first-band pixel counts;

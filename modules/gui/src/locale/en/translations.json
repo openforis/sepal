@@ -33,6 +33,9 @@
     }
   },
   "apps": {
+    "budgetExceeded": {
+      "label": "Over budget"
+    },
     "count": "{count} {count, plural, one {app} other {apps}}",
     "developedBy": "Developed by {author}",
     "filter": {
@@ -96,7 +99,9 @@
       "newInstanceTitle": "Start new instance",
       "noInstanceType": "No instance type is available. Contact your administrator.",
       "belowRequirements": "This app recommends an instance with at least {specs}.",
-      "alreadyRunning": "This app was already running on another instance — it opened there."
+      "alreadyRunning": "This app was already running on another instance — it opened there.",
+      "advice": "Your last {sessions} sessions on {type} never needed more than {cores} cores and {ram} GB, so {suggested} would fit at {suggestedCost} instead of {currentCost}",
+      "useSuggested": "Use {suggested}"
     },
     "admin": {
       "title": "{app} management panel",
@@ -462,6 +467,7 @@
       "expand": "Always show menu",
       "help": "Open SEPAL documentation in a new tab/window",
       "logout": "Logout",
+      "pendingBudgetRequests": "{count, plural, one {# pending budget update request} other {# pending budget update requests}}",
       "process": "Process",
       "tasks": "Tasks",
       "terminal": "Terminal",
@@ -2125,7 +2131,8 @@
         "PENDING": "checking reference settings",
         "UNAVAILABLE": "could not read reference settings",
         "unreadable": "The reference’s recorded processing settings cannot be read. Repair the metadata or select another reference.",
-        "dateFormatRequired": "The asset does not record its date format. Select the format used by its segments."
+        "dateFormatRequired": "The asset does not record its date format. Select the format used by its segments.",
+        "unsupportedRadarSource": "Change Alerts cannot monitor the radar data sets used to fit this reference. Select another reference."
       }
     },
     "dias": {
@@ -4524,7 +4531,7 @@
     },
     "radarMosaic": {
       "create": "Radar mosaic",
-      "description": "Create a mosaic using Sentinel 1.",
+      "description": "Create a mosaic using Sentinel-1 or ALOS-2.",
       "panel": {
         "dates": {
           "button": "DAT",
@@ -4741,6 +4748,17 @@
           },
           "title": "Options",
           "tooltip": "Configure mosaic options"
+        },
+        "sources": {
+          "button": "SRC",
+          "form": {
+            "required": "Choose a radar sensor",
+            "sensor": {
+              "label": "Sensor"
+            }
+          },
+          "title": "Sources",
+          "tooltip": "Choose the radar sensor"
         }
       },
       "preview": {
@@ -5478,14 +5496,14 @@
           "tooltip": "The size to tile the images into. If you're running out of memory, try with a smaller value."
         },
         "workspacePath": {
-          "label": "Workspace path",
-          "placeholder": "Enter workspace path...",
-          "tooltip": "Relative path in your workspace home directory where the image should be retrieved to"
+          "label": "Export folder",
+          "placeholder": "Enter export folder...",
+          "tooltip": "Path relative to your Workspace home. SEPAL creates this folder when the export starts. If it already exists, it must be empty."
         },
         "filenamePrefix": {
           "label": "Filename prefix",
           "placeholder": "Enter filename prefix...",
-          "tooltip": "Custom prefix that will be added to exported files"
+          "tooltip": "Names the files inside the export folder."
         }
       },
       "title": "Retrieve",
@@ -5678,6 +5696,10 @@
               "missingInputs": "{index} requires the {bands} {count, plural, one {band} other {bands}}, which {dataSets} {dataSetCount, plural, one {does} other {do}} not provide. Choose another index or data sets that provide {count, plural, one {it} other {them}}.",
               "removeDataSets": "{index} requires the {bands} {count, plural, one {band} other {bands}}, which {dataSets} {dataSetCount, plural, one {does} other {do}} not provide. Remove {removable}, or choose another index.",
               "unsupported": "The selected data sets don't provide {index}. Choose another index."
+            },
+            "radarMeasure": {
+              "label": "Measure",
+              "tooltip": "Radar backscatter or polarization ratio to fit, in decibels."
             }
           }
         },
@@ -5705,6 +5727,26 @@
             "minMagnitude": {
               "label": "Min. magnitude",
               "tooltip": "Minimum absolute change in the index value (on its native, e.g. ×10000, scale) required for a segment to be reported. Pixels whose greatest change falls below this are masked out entirely. 0 disables filtering."
+            },
+            "radarDirection": {
+              "label": "Show",
+              "tooltip": "Which change in the radar measure to report per pixel",
+              "GREATEST": {
+                "label": "Greatest",
+                "tooltip": "Report the largest change in either direction"
+              },
+              "LOSS": {
+                "label": "Decrease only",
+                "tooltip": "Report the largest decrease in the radar measure"
+              },
+              "GAIN": {
+                "label": "Increase only",
+                "tooltip": "Report the largest increase in the radar measure"
+              }
+            },
+            "radarMinMagnitude": {
+              "label": "Min. magnitude (dB)",
+              "tooltip": "Minimum absolute change in decibels to report. Use 0 to disable filtering."
             },
             "maxSegments": {
               "label": "Max segments",
@@ -5754,6 +5796,12 @@
         "postval": "Post-disturbance value",
         "rmse": "Fit RMSE",
         "sig": "Significance (magnitude / RMSE)"
+      },
+      "radarBands": {
+        "mag": "Change (dB)",
+        "preval": "Before change (dB)",
+        "postval": "After change (dB)",
+        "rmse": "Fit RMSE (dB)"
       },
       "imageLayerForm": {
         "visualizationType": {
@@ -6333,6 +6381,8 @@
       },
       "dataSets": {
         "noPeriodOverlap": "None of the selected data sets covers any part of {period}. Select one that does, or change the dates.",
+        "oneRadarSource": "Select one radar sensor for this collection.",
+        "alos2Unavailable": "This recipe does not support ALOS-2. Select another data set.",
         "noWindowOverlap": "None of the selected data sets covers any part of {windows}. Select one that does, or change the dates.",
         "imagery": {
           "from": "Imagery from {from}.",
@@ -6381,6 +6431,10 @@
   },
   "sources": {
     "dataSets": {
+      "ALOS_2": {
+        "label": "ALOS-2",
+        "tooltip": "JAXA PALSAR-2 ScanSAR Level 2.2 (HH/HV)"
+      },
       "LANDSAT_7": {
         "label": "L7",
         "tooltip": "Landsat 7",
@@ -6887,6 +6941,20 @@
       "title": "SSH keys"
     },
     "userAccount": {
+      "budgetHistory": {
+        "assigned": "Assigned",
+        "empty": "No budget changes recorded",
+        "error": "Could not load the budget history",
+        "label": "Budget history",
+        "previous": "Previous",
+        "requested": "Requested",
+        "requestedOn": "Requested {time}",
+        "updatedBy": "Updated by {username}, {time}",
+        "updatedOn": "Updated {time}"
+      },
+      "budgetRequest": {
+        "requested": "Requested"
+      },
       "editDetails": {
         "label": "User details",
         "tooltip": "Edit the user's details and role"
@@ -7045,6 +7113,16 @@
         "runningClosed": "{instance} had not been used for a while and was stopped to avoid unnecessary cost, closing:",
         "terminate": "Terminate now"
       },
+      "advice": {
+        "neverUsed": "Nothing has run on session {instance} since it started",
+        "idle": "Session {instance} has been mostly idle since it started",
+        "oversized": "Session {instance} has needed at most {cores} cores and {ram} GB since it started",
+        "gpuUnused": "The GPU on session {instance} has not been used since it started",
+        "suggestion": "{type} would fit at {suggestedCost} instead of {currentCost}, saving {hourly}",
+        "restart": "Switching means starting a new session, so save your work first",
+        "gotIt": "Got it",
+        "badge": "{type} would fit at {suggestedCost} instead of {currentCost}"
+      },
       "stopAll": {
         "error": "Could not stop all sessions.",
         "label": "Stop all",
@@ -7073,6 +7151,7 @@
       "usage": {
         "cpu": "CPU",
         "gpu": "GPU",
+        "vram": "VRAM",
         "net": "NET",
         "ram": "RAM"
       }
@@ -7215,8 +7294,8 @@
       "loadError": "Unable to load the workspace. Please try again.",
       "browser": {
         "tooltip": "Open workspace browser",
-        "title": "Workspace browser",
-        "path": "Destination",
+        "title": "Choose parent folder",
+        "path": "Export folder",
         "home": "Home",
         "filter.placeholder": "Filter by name",
         "createFolder": {

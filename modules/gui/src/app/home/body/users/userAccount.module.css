@@ -42,7 +42,29 @@
     width: 6rem;
 }
 
-.message {
+.columns {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: 2rem;
+}
+
+.requested {
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: space-between;
+    column-gap: .75rem;
+    margin: 0;
     font-size: .9rem;
+}
+
+.requested dt {
+    font-weight: normal;
+    color: var(--text-muted-color);
+}
+
+.requested dd {
     color: var(--info-color);
+    margin: 0;
+    text-align: right;
+    white-space: nowrap;
 }

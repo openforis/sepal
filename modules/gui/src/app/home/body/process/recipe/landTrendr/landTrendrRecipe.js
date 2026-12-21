@@ -4,9 +4,20 @@ import {dataSetPeriod} from '#sepal/recipe/type/landTrendr'
 import api from '~/apiRegistry'
 import {recipeActionBuilder} from '~/app/home/body/process/recipe'
 import {defaultModel as defaultOpticalModel} from '~/app/home/body/process/recipe/opticalMosaic/opticalMosaicRecipe'
+import {defaultModel as defaultRadarModel} from '~/app/home/body/process/recipe/radarMosaic/radarMosaicRecipe'
 
 // The data sets a new recipe's Sources start with, as far as the years it reads let them contribute (initialSources.js).
 export const initialSources = {dataSets: ['LANDSAT_9', 'LANDSAT_8', 'LANDSAT_7', 'LANDSAT_TM'], period: dataSetPeriod}
+
+const {orbits: _orbits, ...radarOptions} = defaultRadarModel.options
+
+export const radarPreprocessingDefaults = {
+    ...radarOptions,
+    orbitNumbers: 'DOMINANT',
+    geometricCorrection: 'ELLIPSOID',
+    spatialSpeckleFilter: 'NONE',
+    outlierRemoval: 'NONE'
+}
 
 export const defaultModel = {
     dates: {

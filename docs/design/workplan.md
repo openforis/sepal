@@ -111,7 +111,7 @@ explicit and tested. The operation-coverage audit below remains separate work fo
 - **CCDC Slice.** Validate the configured break-analysis band and assess server checks against the segment structure
   actually consumed. Preserve structurally compatible existing assets and legacy templates.
 - **Radar DEM assessment.** The terrain-correction implementation currently reads `COPERNICUS/DEM/GLO30`
-  (`lib/js/ee/src/radar/terrainCorrection.js`). Investigate the suspected outdated DEM against actual coverage,
+  (`lib/js/ee/src/radar/sentinel1TerrainCorrection.js`). Investigate the suspected outdated DEM against actual coverage,
   product/version and correction requirements before selecting a replacement; compare resulting pixels and masks.
   Dataset age alone does not establish that this processing input is wrong.
 
@@ -712,14 +712,8 @@ Stack the GUI creates holds; a model written elsewhere without it should open wi
 
 - **Calibration consistency.** Reproduce the reported difference between Time Series and Optical Mosaic with
   the same optical inputs and calibration settings. Establish the intended behavior before changing either.
-- **Empty periods.** An empty period can fail as `Image.reduce: Unable to reduce an image with 0 bands` before a
-  no-scenes diagnosis. Unknown requested bands still return `count`. Include both cases in operation coverage.
-
-### Time Series cloud cover
-
-- **Scene cloud cover.** Time Series offers no control for `sources.cloudPercentageThreshold`, the percentage of cloud
-  an optical scene may have to be included; a recipe that states none includes every scene. Expose it: new recipes save 75%
-  explicitly, a recipe that states none keeps including every scene and shows 100%, and a saved value is kept.
+- **Unknown requested bands.** The Time Series image still returns `count` for a band it does not build. No supported
+  workflow asks it for another band: the map layer offers `count` alone and Retrieve downloads indicators.
 
 ### Sampling Design deferred scope
 
@@ -802,19 +796,16 @@ already freeze their dependency graph or resume durable steps.
   do not promise added spatial detail from an export-scale change alone. Define validation and compatibility
   before choosing an implementation.
 
-### Time-series download NoData
+### GeoTIFF NoData for undeclared outputs
 
-Pre-existing, outside the regression-precision slice. The workspace stacker (`lib/python/shared/stack_time_series.py`)
-declares NoData 0 on every VRT it writes: each tile's `stack.vrt`, the per-date stacks and the SITS files. A
-legitimate zero, including a regression or index value of exactly 0, therefore reads as missing. Earth Engine writes
-masked Float32 pixels as NaN with no nodata value (seen in a live Float32 Drive export), and the VRTs do not declare
-NaN, so masked floating pixels read as valid NaN values. Reproduce by stacking a floating chunk holding both an exact
-zero and a masked pixel and reading both through the VRT with GDAL.
-
-Decide the NoData policy per data type before changing it: a floating stack could declare NaN, while an integer
-stack needs a value outside its valid range or an explicit mask. Downloads already written, and readers that treat
-0 as missing, keep their interpretation unless they are migrated explicitly. Cover zero, NaN and masked pixels for
-floating and integer chunks through `stack.vrt`, the per-date stacks and SITS.
+GeoTIFF file exports declare a NoData marker only where the producer guarantees its band types
+([output products](recipes/output-products.md)): a Classification without its class probability, Band Math bands cast
+to a data type, and Time Series regression chunks. Other recipe outputs (mosaics, whose median compositing leaves
+their types to Earth Engine, CCDC, change detection, Stack, Masking and the rest) are still exported unmarked: their
+masked pixels read as NaN or 0, and their valid zeros may be masked. Reading the types at submission builds the image
+interactively, so each producer has to state the types it casts to. Double bands without a declared range need more:
+Earth Engine takes the marker as a JSON number, so NaN cannot be stated, and a finite marker needs evidence that no
+value reaches it, or the mask exported as its own band.
 
 ### Task design questions
 

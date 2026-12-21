@@ -1,5 +1,5 @@
 // GenerateUserUsageReport — time-weighted per-instance-type resource usage for one user (every user
-// when username is null), month by month, from the instance_usage_hourly rollups. Months are UTC calendar months ('YYYY-MM'), the
+// when username is null, each type then also listing its top users by hours), month by month, from the instance_usage_hourly rollups. Months are UTC calendar months ('YYYY-MM'), the
 // ones the monthly budgets run on, newest first: the current one so far, back to the oldest one the
 // hourly retention keeps whole. Only months with recorded usage are reported.
 //
@@ -14,6 +14,8 @@
 import {round2} from '../../round.js'
 import {DAY_MS} from '../../time.js'
 
+const TOP_USERS = 10
+
 const generateUserUsageReport = async (
     {username}, {usageRepo, instanceManager, clock, hourlyRetentionDays}
 ) => {
@@ -26,20 +28,32 @@ const generateUserUsageReport = async (
     for (let month = lastMonth; month >= firstMonth; month = previousMonth(month)) {
         const rows = await usageRepo.userUsageRollup(username, monthStart(month), monthStart(nextMonth(month)))
         if (rows.length) {
-            months.push({month, ...monthReport(rows, instanceTypeById)})
+            const topUsers = username == null
+                ? await usageRepo.topUsersRollup(monthStart(month), monthStart(nextMonth(month)), TOP_USERS)
+                : null
+            months.push({month, ...monthReport(rows, topUsers, instanceTypeById)})
         }
     }
     return {months}
 }
 
-const monthReport = (rows, instanceTypeById) => {
-    const byInstanceType = rows.map(row => ({
-        instanceType: row.instanceType,
-        name: instanceTypeById[row.instanceType]?.name ?? row.instanceType,
-        tag: instanceTypeById[row.instanceType]?.tag ?? null,
-        ...asReportRow(row),
-        cost: cost(row.hours, instanceTypeById[row.instanceType]?.hourlyCost),
-    }))
+// topUsers is null for a single user's report, which then lists none.
+const monthReport = (rows, topUsers, instanceTypeById) => {
+    const byInstanceType = rows.map(row => {
+        const hourlyCost = instanceTypeById[row.instanceType]?.hourlyCost
+        return {
+            instanceType: row.instanceType,
+            name: instanceTypeById[row.instanceType]?.name ?? row.instanceType,
+            tag: instanceTypeById[row.instanceType]?.tag ?? null,
+            ...asReportRow(row),
+            cost: cost(row.hours, hourlyCost),
+            ...(topUsers && {
+                topUsers: topUsers
+                    .filter(({instanceType}) => instanceType === row.instanceType)
+                    .map(user => ({username: user.username, ...asReportRow(user), cost: cost(user.hours, hourlyCost)}))
+            }),
+        }
+    })
     const overall = asReportRow(rows.reduce((acc, row) => ({
         hours: acc.hours + row.hours,
         cpuWeight: acc.cpuWeight + row.cpuWeight, cpuSum: acc.cpuSum + row.cpuSum,

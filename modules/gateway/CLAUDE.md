@@ -38,13 +38,14 @@ Session (Redis-backed) -> User injection -> Auth -> Google token refresh -> Prox
   with error logging owned by SEPAL's callback. Sandbox WebSocket resolution/start failures are logged even after
   the client closes; nothing is written to a closed socket.
 
-### WebSocket Architecture (6 files)
+### WebSocket Architecture (7 files)
 Three-layer WebSocket system:
 1. **Uplink** (`websocket-uplink.js`): Gateway connects TO each module. Heartbeat every 1s. Auto-reconnects.
 2. **Downlink** (`websocket-downlink.js`): Browser clients connect TO gateway. Heartbeat every 10s. Tracks USER_UP/DOWN events.
 3. **Events** (`websocket-events.js`): Routes events between clients and modules (MODULE_UP/DOWN, USER_UP/DOWN, SUBSCRIPTION_UP/DOWN, GOOGLE_ACCESS_TOKEN_*).
 
 Client registry in `websocket-client.js` (in-memory, keyed by clientId). Server registry in `websocket-server.js` (keyed by module name).
+`websocket-user-queue.js` looks up the user and delivers each user's events and messages to modules in order. An item whose lookup fails is skipped; one whose lookup takes over 30 s stops holding back later items and goes out of order once looked up.
 
 **gui version** (`guiVersion.js`, `guiVersionRoute.js`): the gui is not an uplink module, so it gets no user data. The
 gateway reads `http://gui/version.json` once it listens, retrying while the gui cannot answer, and again on each
@@ -140,15 +141,11 @@ it with their own. GUIs from before this report a build number instead, and get 
 - **Metrics are admin-only**: `src/metricsAccess.js` answers 403 to any `/api/<module>/metrics[.json]` request
   from a user without `application_admin` (Prometheus scrapes as `sepaladmin`). Every Koa module serves
   `/metrics` behind its catch-all proxy, so the guard matches the path pattern, case-insensitively, not a list.
-- **Internal user-module endpoints**: `/api/user/auth/*`, `/api/user/nss/*`, `/api/user/google/refresh-access-token` and
-  `/api/user/sandbox-user` (`internalPaths` in `config/endpoints.js`) answer 404; only other modules call them,
-  directly. `proxyEndpoints`
-  registers the block itself, so it always precedes the `/api/user` proxy.
-- **Google token exchange** (`src/googleTokenExchange.js`, `src/googleTokenRoute.js`, `POST /api/google/token`): an OAuth
-  refresh-token grant whose refresh token is any API key `src/apiKeys.js` resolves (worker-session or task key), as
-  google-auth's `external_account_authorized_user` credentials in sandboxes post it. Has the user module refresh the
-  owner's grant, then answers with the token the account holds after it, rechecking the key and `ACTIVE` status. Registered before sessions and
-  authentication: the Basic credentials google-auth sends are placeholders. See
+- **Internal module endpoints** such as `/api/user/sandbox-user`, `/api/user/google/refresh-access-token` and
+  `/api/sessions/api-key-authenticate` answer 404 through the public proxy. Gateway calls internal modules directly.
+- **Google token exchange** (`POST /api/google/token`) accepts the OAuth token-exchange grant. Sandbox
+  `external_account` credentials send their session key. Gateway resolves it through Worker, asks User to refresh
+  the owner's grant, then rechecks the key and the owner's active status before issuing the current token. See
   [sandbox Earth Engine credentials](../../docs/design/sandbox-earth-engine-credentials.md).
 - **Google tokens in forwarded users**: the user cache and the `sepal-user` header keep only `accessToken`,
   `accessTokenExpiryDate` and `projectId` (`forwardableGoogleTokens` in `src/user.js`), also of cache entries and user

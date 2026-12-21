@@ -1,10 +1,11 @@
 import _ from 'lodash'
 import React from 'react'
 
+import {RADAR_SENSORS} from '#sepal/recipe/radar/sensors'
 import {dataSetPeriod} from '#sepal/recipe/type/timeSeries'
+import {CloudCoverSlider} from '~/app/home/body/process/recipe/collections/cloudCoverSlider'
 import {draftSelection, withSelectedClassification} from '~/app/home/body/process/recipe/collections/selectedClassification'
 import {isOpticalDataSet} from '~/app/home/body/process/recipe/opticalMosaic/sources'
-import {isRadarDataSet} from '~/app/home/body/process/recipe/radarMosaic/sources'
 import {RecipeInput} from '~/app/home/body/process/recipe/sources/recipeInput'
 import {RecipeFormPanel, recipeFormPanel} from '~/app/home/body/process/recipeFormPanel'
 import {compose} from '~/compose'
@@ -24,6 +25,7 @@ const fields = {
         .notEmpty(),
     dataSets: new Form.Field()
         .notEmpty(),
+    cloudPercentageThreshold: new Form.Field(),
     asset: new Form.Field()
         .skip((v, {dataSets}) => !['BASEMAPS', 'DAILY'].includes(dataSets))
         .notBlank(),
@@ -48,6 +50,7 @@ class _Sources extends React.Component {
 
     render() {
         const {advanced} = this.state
+        const {inputs: {dataSetType, cloudPercentageThreshold}} = this.props
         return (
             <RecipeFormPanel
                 className={styles.panel}
@@ -56,7 +59,13 @@ class _Sources extends React.Component {
                     icon='cog'
                     title={msg('process.timeSeries.panel.sources.title')}/>
                 <Panel.Content>
-                    {advanced ? this.renderAdvanced() : this.renderSimple()}
+                    <Layout>
+                        {this.renderDataSetTypes()}
+                        {this.renderDataSets()}
+                        {dataSetType.value === 'OPTICAL' ? <CloudCoverSlider input={cloudPercentageThreshold}/> : null}
+                        {this.renderAssetId()}
+                        {advanced || this.classificationProblem() ? this.renderClassification() : null}
+                    </Layout>
                 </Panel.Content>
                 <Form.PanelButtons>
                     <Button
@@ -64,28 +73,6 @@ class _Sources extends React.Component {
                         onClick={() => this.setAdvanced(!advanced)}/>
                 </Form.PanelButtons>
             </RecipeFormPanel>
-        )
-    }
-
-    renderAdvanced() {
-        return (
-            <Layout>
-                {this.renderDataSetTypes()}
-                {this.renderDataSets()}
-                {this.renderAssetId()}
-                {this.renderClassification()}
-            </Layout>
-        )
-    }
-
-    renderSimple() {
-        return (
-            <Layout>
-                {this.renderDataSetTypes()}
-                {this.renderDataSets()}
-                {this.renderAssetId()}
-                {this.classificationProblem() ? this.renderClassification() : null}
-            </Layout>
         )
     }
 
@@ -175,7 +162,7 @@ class _Sources extends React.Component {
             const options = this.dataSetOptions()
             const validDataSets = _.intersection(options.map(({value}) => value), dataSets.value)
             if (!validDataSets.length) {
-                const first = defaultDataSet(dataSetType, this.period())
+                const first = defaultDataSet(dataSetType, this.period(), RADAR_SENSORS)
                 dataSets.set(dataSetType === 'OPTICAL' ? [first].filter(Boolean) : first ?? null)
             }
             if (dataSetType !== 'PLANET') {
@@ -186,7 +173,7 @@ class _Sources extends React.Component {
 
     dataSetOptions() {
         const {inputs: {dataSetType, dataSets}} = this.props
-        return dataSetOptions({type: dataSetType.value, period: this.period(), chosen: dataSets.value})
+        return dataSetOptions({type: dataSetType.value, period: this.period(), chosen: dataSets.value, radarSensors: RADAR_SENSORS})
     }
 
     period() {
@@ -201,27 +188,29 @@ class _Sources extends React.Component {
     }
 }
 
-const valuesToModel = ({dataSetType, asset, dataSets, classification}) => {
+const valuesToModel = ({dataSetType, asset, dataSets, cloudPercentageThreshold, classification}) => {
     return ({
         dataSetType,
         dataSets: toSources(_.isArray(dataSets) ? dataSets : [dataSets]),
+        cloudPercentageThreshold,
         assets: asset ? [asset] : [],
         classification
     })
 }
 
-const modelToValues = ({dataSetType, assets, dataSets, classification}) => {
+const modelToValues = ({dataSetType, assets, dataSets, cloudPercentageThreshold = 100, classification}) => {
     const dataSetIds = _.uniq(Object.values(dataSets || {}).flat())
     const defaultedDataSetType = dataSetType
         ? dataSetType
         : dataSetIds.find(dataSetId => isOpticalDataSet(dataSetId))
             ? 'OPTICAL'
-            : dataSetIds.find(dataSetId => isRadarDataSet(dataSetId))
+            : dataSetIds.some(dataSetId => RADAR_SENSORS.includes(dataSetId))
                 ? 'RADAR'
                 : 'PLANET'
     return ({
         dataSetType: defaultedDataSetType,
         dataSets: defaultedDataSetType === 'OPTICAL' || !dataSetIds.length ? dataSetIds : dataSetIds[0],
+        cloudPercentageThreshold,
         asset: _.isEmpty(assets) ? null : assets[0],
         validAsset: true,
         classification

@@ -38,7 +38,7 @@ describe('loading the observations of a Time Series pixel', () => {
 
         assert.deepEqual(result, {features: OBSERVATIONS.map(([value, date]) => ({properties: {date: {value: date}, value}}))})
         assert.deepEqual(state.pixels, [{type: 'POINT', ...LAT_LNG}])
-        assert.deepEqual(state.collections, [{recipe: classified, bands: ['ndvi'], geometry: PIXEL}])
+        assert.deepEqual(state.collections, [{recipe: classified, bands: ['ndvi'], geometry: PIXEL, allowAlos2: true}])
         assert.deepEqual(state.selected, ['ndvi'])
     })
 
@@ -110,7 +110,7 @@ describe('loading a Time Series pixel\'s observations over a Classification that
         const result = await load({recipe: classified, bands: [CLASSIFIED]})
 
         assert.equal(result.features.length, OBSERVATIONS.length)
-        assert.deepEqual(state.collections, [{recipe: classified, bands: [CLASSIFIED], geometry: PIXEL}])
+        assert.deepEqual(state.collections, [{recipe: classified, bands: [CLASSIFIED], geometry: PIXEL, allowAlos2: true}])
     })
 
     it('fails with what could not be read, as no finding and starting no chart work, where the Classification\'s input cannot be observed', async () => {
@@ -190,9 +190,20 @@ describe('loading the observations of a CCDC pixel', () => {
         const result = await load({recipe: CCDC, bands: ['ndvi']})
 
         assert.deepEqual(result, {features: OBSERVATIONS.map(([value, date]) => ({properties: {date: {value: date}, value}}))})
-        assert.deepEqual(state.collections, [{recipe: CCDC, bands: ['ndvi'], geometry: PIXEL}])
+        assert.deepEqual(state.collections, [{recipe: CCDC, bands: ['ndvi'], geometry: PIXEL, allowAlos2: true}])
         assert.deepEqual(state.recipeImages, [])
         assert.deepEqual(state.recipeReads, [CLASSIFICATION])
+    })
+
+    it('reads the configured ALOS-2 ratio for the chart', async () => {
+        const recipe = {...CCDC, model: {...CCDC.model, sources: {
+            dataSets: {ALOS_2: ['ALOS_2']}, breakpointBands: ['HH']
+        }}}
+
+        const result = await load({recipe, bands: ['ratio_HH_HV']})
+
+        assert.equal(result.features.length, OBSERVATIONS.length)
+        assert.deepEqual(state.collections, [{recipe, bands: ['ratio_HH_HV'], geometry: PIXEL, allowAlos2: true}])
     })
 })
 

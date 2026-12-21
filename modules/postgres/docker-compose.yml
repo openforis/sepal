@@ -42,6 +42,7 @@ services:
     build:
       context: ../..
       dockerfile: ./modules/postgres/Dockerfile.pgadmin
+      pull: true
     image: "${PGADMIN_IMAGE:-${DOCKER_REGISTRY_HOST:-localhost}/openforis/pgadmin:${SEPAL_VERSION:-latest}}"
     container_name: pgadmin
     mem_limit: ${CONTAINER_MEMORY_LIMIT:-0}

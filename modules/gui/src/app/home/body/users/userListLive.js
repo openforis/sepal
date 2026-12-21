@@ -1,13 +1,33 @@
 // Messages from the user module's ws: a pushed user updates the list in place. A ready that
 // follows a lost connection means pushes were missed meanwhile, so the whole list is reloaded.
 export const createUserWsHandler = ({onUser, onReconnect}) => {
-    let connected = false
-    let lost = false
+    const handleReady = createReadyHandler({onReconnect})
     return ({ready, data}) => {
         if (data?.user) {
             onUser(data.user)
         }
+        handleReady(ready)
+    }
+}
+
+// Messages from the budget module's ws, which also carry the admin's own spending: that is for the budget monitor.
+// Watching all users ends with the connection, so it is asked for on every ready.
+export const createBudgetWsHandler = ({onBudget, onReady, onReconnect}) => {
+    const handleReady = createReadyHandler({onReady, onReconnect})
+    return ({ready, data}) => {
+        if (data?.userBudget) {
+            onBudget(data.userBudget)
+        }
+        handleReady(ready)
+    }
+}
+
+const createReadyHandler = ({onReady, onReconnect}) => {
+    let connected = false
+    let lost = false
+    return ready => {
         if (ready === true) {
+            onReady?.()
             lost && onReconnect()
             connected = true
             lost = false

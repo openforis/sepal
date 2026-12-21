@@ -57,13 +57,14 @@ class _WorkspaceDestination extends React.Component {
     }
 
     renderWorkspaceInput() {
-        const {workspacePathInput, label, placeholder, autoFocus} = this.props
+        const {workspacePathInput, label, placeholder, tooltip, autoFocus} = this.props
         const {loading} = this.state
         return (
             <Form.Input
                 input={workspacePathInput}
                 label={label}
                 placeholder={placeholder}
+                tooltip={tooltip}
                 autoFocus={autoFocus}
                 busyMessage={loading && msg('widget.loading')}
                 buttons={[this.renderWorkspaceBrowserButton()]}

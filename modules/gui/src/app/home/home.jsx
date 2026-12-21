@@ -8,6 +8,7 @@ import {LoginSessionMonitor} from '~/app/home/monitoring/loginSessionMonitor'
 import {MessagesMonitor} from '~/app/home/monitoring/messagesMonitor'
 import {SessionExpiryMonitor} from '~/app/home/monitoring/sessionExpiryMonitor'
 import {SessionMonitor} from '~/app/home/monitoring/sessionMonitor'
+import {SessionUsageAdviceMonitor} from '~/app/home/monitoring/sessionUsageAdviceMonitor'
 import {TaskMonitor} from '~/app/home/monitoring/taskMonitor'
 import {User} from '~/app/home/monitoring/user'
 import {VersionCheck} from '~/app/home/monitoring/versionCheck'
@@ -54,6 +55,7 @@ class _Home extends React.Component {
                     <User/>
                     <AppSessionMonitor/>
                     <SessionExpiryMonitor/>
+                    <SessionUsageAdviceMonitor/>
                     <Assets/>
                     <GoogleAccountConnection/>
                     <VersionCheck/>

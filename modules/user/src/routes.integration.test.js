@@ -23,6 +23,7 @@ mock.module('./config.js', {
 
 const server = await import('#sepal/httpServer')
 const {hashPassword} = await import('./crypto.js')
+const {GoogleService} = await import('./googleService.js')
 const {LoginThrottle} = await import('./loginThrottle.js')
 const {createRoutes} = await import('./routes.js')
 const {UserApi} = await import('./userApi.js')
@@ -166,6 +167,37 @@ describe('the user routes', () => {
 
             assert.equal(response.status, 204)
         })
+
+        test('redirects the browser after linking when the ADC write fails', async () => {
+            const response = await request('GET', '/google/associate-account?code=fixture&state=valid', {user: someone('bob')})
+
+            assert.equal(response.status, 302)
+            assert.equal(response.headers.get('location'), '/linked')
+            assert.equal(response.headers.get('sepal-user-updated'), 'bob')
+            assert.deepEqual(users.bob.googleTokens, GOOGLE_TOKENS)
+        })
+
+        test('disconnects successfully when the ADC write fails', async () => {
+            users.bob.googleTokens = GOOGLE_TOKENS
+
+            const response = await request('POST', '/google/revoke-access', {user: someone('bob')})
+
+            assert.equal(response.status, 200)
+            assert.equal(response.headers.get('sepal-user-updated'), 'bob')
+            assert.equal(response.body.googleTokens, null)
+            assert.equal(users.bob.googleTokens, null)
+        })
+
+        test('reports delayed sandbox publication and tells Gateway to reload the saved project', async () => {
+            users.bob.googleTokens = GOOGLE_TOKENS
+
+            const response = await request('POST', '/google/project?projectId=new-project', {user: someone('bob')})
+
+            assert.equal(response.status, 503)
+            assert.equal(response.body.defaultMessage, 'Sandbox update delayed.')
+            assert.equal(response.headers.get('sepal-user-updated'), 'bob')
+            assert.equal(users.bob.googleTokens.projectId, 'new-project')
+        })
     })
 
     describe('for the current user\'s ssh keys', () => {
@@ -200,6 +232,7 @@ describe('the user routes', () => {
     const request = async (method, path, {user, body} = {}) => {
         const response = await fetch(url(path), {
             method,
+            redirect: 'manual',
             headers: {
                 'content-type': 'application/json',
                 ...(user ? {'sepal-user': JSON.stringify(user)} : {})
@@ -208,7 +241,7 @@ describe('the user routes', () => {
         })
         const text = await response.text()
         const json = response.headers.get('content-type')?.includes('application/json')
-        return {status: response.status, body: text && json ? JSON.parse(text) : text || null}
+        return {status: response.status, headers: response.headers, body: text && json ? JSON.parse(text) : text || null}
     }
 
     const failLoginsFrom = async (path, clientIp) => {
@@ -223,12 +256,35 @@ describe('the user routes', () => {
             findByUsername: async username => users[(username || '').toLowerCase()] ?? null,
             listUsers: async () => Object.values(users),
             setLastLoginTime: async () => undefined,
-            updatePassword: async () => undefined
+            updatePassword: async () => undefined,
+            updateGoogleTokens: async (username, googleTokens) => {
+                users[username] = {...users[username], googleTokens}
+            },
+            updateGoogleTokensIfUnchanged: async (username, expected, googleTokens) => {
+                assert.equal(expected, users[username].googleTokens)
+                await repository.updateGoogleTokens(username, googleTokens)
+                return true
+            },
+            updateGoogleProject: async (username, project) => {
+                await repository.updateGoogleTokens(username, {...users[username].googleTokens, ...project})
+                return true
+            }
+        }
+        const googleOAuth = {
+            destinationPath: (_username, state) => state === 'valid' ? '/linked' : null,
+            requestTokens: async () => GOOGLE_TOKENS,
+            revokeTokens: async () => {}
         }
         const api = new UserApi({
             repository,
-            googleService: {refreshGoogleTokens: async () => null, saveTokens: async () => null},
-            googleOAuth: {redirectUrl: () => '', requestTokens: async () => null, revokeTokens: async () => undefined},
+            googleService: new GoogleService({
+                repository, googleOAuth,
+                saveCredentials: async () => {},
+                publishAdc: async () => { throw new Error('home unavailable') },
+                publishUserUpdated: () => {},
+                clock: () => new Date()
+            }),
+            googleOAuth,
             ensureProvisioned: async user => user,
             loginThrottle: new LoginThrottle({maxUsernameFailures: MAX_USERNAME_FAILURES})
         })
@@ -267,6 +323,7 @@ describe('the user routes', () => {
     })
 
     const PASSWORD = 'a-long-enough-password'
+    const GOOGLE_TOKENS = {refreshToken: 'refresh', accessToken: 'access', projectId: 'old-project'}
     const MAX_USERNAME_FAILURES = 10
     const ED25519_LINE = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFTTtG0hPe95rIxeTXi4nSx4CHf59bz6WQ6e8K0fhOWn'
     const ADMIN_ROLES = ['application_admin']

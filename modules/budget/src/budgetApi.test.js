@@ -9,6 +9,7 @@ const makeCommands = () => ({
     loadSpendingReport: mock.fn(),
     updateBudget: mock.fn(async () => undefined),
     requestBudgetUpdate: mock.fn(async () => undefined),
+    budgetHistory: mock.fn(async () => []),
 })
 
 const makeApi = (commands, userSpending = mock.fn(), verdict = mock.fn(), openSessionUse = makeOpenSessionUse()) =>
@@ -95,13 +96,14 @@ describe('GET /budget/report serialization', () => {
 })
 
 describe('POST /budget updateBudget', () => {
-    test('calls updateBudget with the right budget and returns the budget triple', async () => {
+    test('saves the budget on behalf of the current admin and returns the budget triple', async () => {
         const commands = makeCommands()
         const c = ctx({body: {username: 'bob', instanceSpending: 3, storageSpending: 4, storageQuota: 5}})
         await makeApi(commands).updateBudget(c)
         assert.deepEqual(callsOf(commands.updateBudget), [[{
             username: 'bob',
             budget: {instanceSpending: 3, storageSpending: 4, storageQuota: 5},
+            closedBy: 'alice',
         }]])
         assert.deepEqual(c.body, {instanceSpending: 3, storageSpending: 4, storageQuota: 5})
         assert.equal(c.status, undefined)
@@ -137,6 +139,17 @@ describe('POST /budget updateBudget', () => {
         await makeApi(commands).updateBudget(c)
         assert.equal(c.status, 400)
         assert.equal(commands.updateBudget.mock.callCount(), 0)
+    })
+})
+
+describe('GET /budget/history/:username', () => {
+    test('answers the history of the user in the path', async () => {
+        const commands = makeCommands()
+        const history = [{id: '1', message: null, closedBy: 'admin'}]
+        commands.budgetHistory.mock.mockImplementation(async username => username === 'bob' ? history : [])
+        const c = ctx({params: {username: 'bob'}})
+        await makeApi(commands).history(c)
+        assert.deepEqual(c.body, history)
     })
 })
 
@@ -181,15 +194,15 @@ describe('POST /budget/requestUpdate', () => {
     })
 })
 
-describe('publishSpending notifications', () => {
+describe('budget change notifications', () => {
     const makePublishingApi = commands => {
         const published = []
-        const publishSpending = async username => published.push(username)
-        const api = createBudgetApi({budgetManager: {commands, userSpending: mock.fn()}, publishSpending})
+        const publishBudgetChange = async username => published.push(username)
+        const api = createBudgetApi({budgetManager: {commands, userSpending: mock.fn()}, publishBudgetChange})
         return {api, published}
     }
 
-    test('publishes the user\'s spending after a successful POST /budget', async () => {
+    test('publishes the user\'s budget change after a successful POST /budget', async () => {
         const commands = makeCommands()
         const {api, published} = makePublishingApi(commands)
         const c = ctx({body: {username: 'alice', instanceSpending: 1, storageSpending: 1, storageQuota: 1}})
@@ -205,7 +218,7 @@ describe('publishSpending notifications', () => {
         assert.deepEqual(published, [])
     })
 
-    test('publishes the current user\'s spending after a successful POST /budget/requestUpdate', async () => {
+    test('publishes the current user\'s budget change after a successful POST /budget/requestUpdate', async () => {
         const commands = makeCommands()
         const {api, published} = makePublishingApi(commands)
         const c = ctx({

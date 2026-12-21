@@ -10,6 +10,7 @@
 //   idleCount   — target idle pool size (undefined = 0, i.e. 0 warm)
 //   devices     — host device paths to pass through (undefined = none, e.g. GPU)
 //   gpuCount    — GPU count (default 0)
+//   gpuRamGiB   — total GPU memory in gibibytes, across all GPUs (default 0)
 //   performance — CPU throughput relative to t1 (t3a.small = 1): the type's PassMark CPU Mark as
 //                 measured by Spare Cores (sparecores.com) over t3a.small's. t3a.small's figure is
 //                 at full burst; its sustained baseline is 20% of each vCPU.
@@ -20,7 +21,7 @@
 //   description — "$cpuCount CPU, $ramGiB GB" ("$gpuCount GPU" after the CPU count when gpuCount > 0)
 //   ramBytes    — ramGiB * 2^30
 
-const makeInstanceType = ({id, name, tag, cpuCount, ramGiB, hourlyCost, idleCount, devices, gpuCount, performance, ssdGB}) => ({
+const makeInstanceType = ({id, name, tag, cpuCount, ramGiB, hourlyCost, idleCount, devices, gpuCount, gpuRamGiB, performance, ssdGB}) => ({
     id,
     name,
     tag,
@@ -30,6 +31,7 @@ const makeInstanceType = ({id, name, tag, cpuCount, ramGiB, hourlyCost, idleCoun
     idleCount: idleCount ?? 0,
     devices: devices ?? [],
     gpuCount: gpuCount ?? 0,
+    gpuRamGiB: gpuRamGiB ?? 0,
     performance,
     ssdGB: ssdGB ?? 0,
     get description() { return `${cpuCount} CPU, ${gpuCount ? `${gpuCount} GPU, ` : ''}${ramGiB} GB` },
@@ -129,7 +131,7 @@ export const INSTANCE_TYPES = [
     makeInstanceType({id: 'R58xlarge', name: 'r5.8xlarge', hourlyCost: 2.256, cpuCount: 32, ramGiB: 256, performance: 14.2}),
     makeInstanceType({id: 'R516xlarge', name: 'r5.16xlarge', hourlyCost: 4.512, cpuCount: 64, ramGiB: 512, performance: 22.8}),
     // GPU types
-    makeInstanceType({id: 'G5Xlarge', name: 'g5.xlarge', tag: 'g4', hourlyCost: 1.123, cpuCount: 4, gpuCount: 1, ramGiB: 16, performance: 3.0, ssdGB: 250}),
-    makeInstanceType({id: 'G52xlarge', name: 'g5.2xlarge', tag: 'g8', hourlyCost: 1.353, cpuCount: 8, gpuCount: 1, ramGiB: 32, performance: 5.7, ssdGB: 450}),
-    makeInstanceType({id: 'G512xlarge', name: 'g5.12xlarge', tag: 'g48', hourlyCost: 6.332, cpuCount: 48, gpuCount: 4, ramGiB: 192, performance: 24.8, ssdGB: 3800}),
+    makeInstanceType({id: 'G5Xlarge', name: 'g5.xlarge', tag: 'g4', hourlyCost: 1.123, cpuCount: 4, gpuCount: 1, gpuRamGiB: 24, ramGiB: 16, performance: 3.0, ssdGB: 250}),
+    makeInstanceType({id: 'G52xlarge', name: 'g5.2xlarge', tag: 'g8', hourlyCost: 1.353, cpuCount: 8, gpuCount: 1, gpuRamGiB: 24, ramGiB: 32, performance: 5.7, ssdGB: 450}),
+    makeInstanceType({id: 'G512xlarge', name: 'g5.12xlarge', tag: 'g48', hourlyCost: 6.332, cpuCount: 48, gpuCount: 4, gpuRamGiB: 96, ramGiB: 192, performance: 24.8, ssdGB: 3800}),
 ]

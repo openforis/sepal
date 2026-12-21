@@ -45,10 +45,11 @@ chmod -R 770 "$user_home"
 chown -R "$uid:$gid" "$user_home"
 chmod 400 "$user_home"/.ssh/*
 
-# SEPAL data home (group-owned by the sepal group, setgid)
+# Reprovisioning preserves the ADC directory's permissions.
 mkdir -p "$data_home/downloads"
-chown -R "$uid:$sepal_gid" "$data_home"
-chmod -R 770 "$data_home"
-chmod -R g+s "$data_home"
+adc_dir="$data_home/.config/sepal"
+find "$data_home" -path "$adc_dir" -prune -o -exec chown -h "$uid:$sepal_gid" {} +
+find "$data_home" -path "$adc_dir" -prune -o ! -type l -exec chmod 770 {} +
+find "$data_home" -path "$adc_dir" -prune -o ! -type l -exec chmod g+s {} +
 
 cat "$user_home/.ssh/id_rsa.pub"

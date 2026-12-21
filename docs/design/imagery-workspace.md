@@ -160,7 +160,8 @@ route for layers too large to hold in the application.
   reflectance is stored at 10,000 per unit
   (`OPTICAL_STORED_PER_UNIT`, `lib/js/shared/src/recipe/optical/encoding.js`).
 - **GDAL reads return stored values** regardless of a file's scale and offset metadata. So:
-  - **nodata** is compared on stored values, from the image or the user, since SEPAL exports carry none;
+  - **nodata** is compared on stored values, from the file or the user; SEPAL exports declare one only where
+    [What SEPAL exports](#what-sepal-exports) says so;
   - **continuous bands** are reported as `stored × scale + offset` when the encoding is known (from export metadata or
     a user preset). Minimum, maximum, mean and sum are transformed accordingly, and the standard deviation by
     `|scale|`. Otherwise values are reported as stored, and labelled so;
@@ -183,9 +184,12 @@ another coordinate system; a polygon edited after its layer was added.
 Established (`imageSepalExport.js:21-25`, `retrievePanel.jsx`):
 - **Layout:** a folder in `~/downloads/` of GeoTIFF tiles (default at most 2,560 × 2,560 pixels each), and a `.vrt`
   over them built with `gdalbuildvrt`, with band names set.
-- **Data types:** all bands are cast to one type (`castToLargest`).
-- **Not set:** no nodata value. Band encodings and pyramiding policies are known to the gee module but dropped for this
-  destination.
+- **Data types and nodata:** where the producer guarantees its band types (a Classification without its class
+  probability, Band Math bands cast to a data type), one type and one nodata value per file (`modules/gee/src/jobs/task/export/geoTiff.js`,
+  [output products](recipes/output-products.md)); the start answers the value, and the task requires every tile to
+  declare it before building the `.vrt`, which inherits it, so pixels no tile covers read as missing. Other exports
+  are still cast to one type (`castToLargest`) with no nodata value.
+- **Not set:** band encodings and pyramiding policies are known to the gee module but dropped for this destination.
 - **Tiles:** small samples are tiled 256 × 256, LZW, in COG layout.
 - **Experiments:** masked-pixel values, and whether large tiles carry overviews.
 
@@ -266,7 +270,8 @@ A retrieve option, **Cloud-optimized with overviews**, possibly the default for 
 2. **The task post-processes** after download: the per-band chain into one COG (mode for `mode`, average for `mean`,
    nearest for `sample`); nodata, scale, offset and unit set, and recorded as band metadata; tiles kept or replaced as
    chosen.
-3. **Nodata** is set at export (`formatOptions.noData`) or by a mask; the value per data type is still to be designed.
+3. **Nodata** is set at export (`formatOptions.noData`) where the producer guarantees its band types; other outputs
+   still need a value or a mask.
 4. **A task operation** `image.prepare` on a path in home applies the same chain to existing exports.
 5. **One layout for both viewers,** settled by the performance tests:
    - **Constraints:** block size, band interleave and band count. RustGIS `v0.3.0` decodes every band of a

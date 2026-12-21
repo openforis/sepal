@@ -12,7 +12,7 @@ import {storedUsername} from '#sepal/username'
 
 import {instanceName} from '../instanceName.js'
 import {sessionTag} from '../tag.js'
-import {createWorkerSession, NotificationState, State, Timeout} from './workerSession.js'
+import {AdviceState, createWorkerSession, NotificationState, State, Timeout} from './workerSession.js'
 
 // `worker/expiry` spans this file and the sampler on purpose: one switch turns on the signal (pty
 // advance, busy verdict), the ratchet it produced, and the resulting deadline. Keep both ends on
@@ -23,7 +23,7 @@ const {PENDING, ACTIVE, CLOSED} = State
 
 const SESSION_COLUMNS = `id, state, username, worker_type, instance_type, instance_id, host,
     creation_time, update_time, api_key, timeout_time, last_interaction_time, active_time,
-    notification_state, notified_time`
+    notification_state, notified_time, advice_state, advice_time, advice_instance_type`
 
 // unattendedAnchor — the cap's anchor (§2). COALESCE, because last_interaction_time is NULL until
 // the first human event and a busy verdict can be reached without one (a sandbox
@@ -538,6 +538,63 @@ export class WorkerSessionRepository {
         })
     }
 
+    // The usage-advice transitions (instanceUsage/adviseSessions.js). Like the expiry ones, each is a
+    // compare-and-set on what the job observed, so a session is advised and emailed at most once.
+    notifyAdvice(sessionId, instanceType) {
+        return this.#db.withConnection(async connection => {
+            const {rowCount} = await connection.query(
+                `UPDATE worker_session
+                    SET advice_state = 'NOTIFIED', advice_time = now(), advice_instance_type = $2
+                    WHERE id = $1 AND state = 'ACTIVE' AND advice_state = 'NONE'`,
+                [sessionId, instanceType]
+            )
+            return rowCount > 0
+        })
+    }
+
+    // The email names the type that fits when it is sent, which the stored advice then follows, so the
+    // session list's badge never names a different type than the email.
+    markAdviceEmailed(sessionId, adviceTime, instanceType) {
+        return this.#db.withConnection(async connection => {
+            const {rowCount} = await connection.query(
+                `UPDATE worker_session
+                    SET advice_state = 'EMAILED', advice_instance_type = $3
+                    WHERE id = $1 AND advice_state = 'NOTIFIED' AND advice_time = $2`,
+                [sessionId, adviceTime, instanceType]
+            )
+            return rowCount > 0
+        })
+    }
+
+    resolveAdvice(sessionId, adviceTime) {
+        return this.#adviceTransition(sessionId, adviceTime, 'RESOLVED')
+    }
+
+    dismissAdvice(sessionId, username) {
+        return this.#db.withConnection(async connection => {
+            const {rowCount} = await connection.query(
+                `UPDATE worker_session
+                    SET advice_state = 'DISMISSED'
+                    WHERE id = $1 AND username = $2 AND advice_state IN ('NOTIFIED', 'EMAILED')`,
+                [sessionId, username]
+            )
+            return rowCount > 0
+        })
+    }
+
+    adviceDueForEmail(olderThan) {
+        return this.#db.withConnection(async connection => {
+            const {rows} = await connection.query(
+                `SELECT ${SESSION_COLUMNS}
+                    FROM worker_session
+                    WHERE state = 'ACTIVE' AND advice_state = 'NOTIFIED' AND advice_time < $1
+                    ORDER BY advice_time`,
+                [olderThan]
+            )
+            return rows.map(toSession)
+        })
+    }
+
     // restartExpiryCycle — notify mode's answer to "what would have happened". Sessions must not
     // sit in EMAILED for as long as they are expired: switching production from notify to enforce
     // would then close every accumulated session on the first sweep. Resetting to NONE alone would
@@ -584,6 +641,18 @@ export class WorkerSessionRepository {
         await this.#sessionAppRepository.deleteForSession(sessionId)
         return true
     }
+
+    #adviceTransition(sessionId, adviceTime, toState) {
+        return this.#db.withConnection(async connection => {
+            const {rowCount} = await connection.query(
+                `UPDATE worker_session
+                    SET advice_state = $3
+                    WHERE id = $1 AND advice_state = 'NOTIFIED' AND advice_time = $2`,
+                [sessionId, adviceTime, toState]
+            )
+            return rowCount > 0
+        })
+    }
 }
 
 // toSession — maps instance_id/host → instance{id,host}.
@@ -602,6 +671,9 @@ const toSession = row => createWorkerSession({
     activeTime: toDate(row.active_time),
     notificationState: row.notification_state ?? NotificationState.NONE,
     notifiedTime: toDate(row.notified_time),
+    adviceState: row.advice_state ?? AdviceState.NONE,
+    adviceTime: toDate(row.advice_time),
+    adviceInstanceType: row.advice_instance_type ?? null,
 })
 
 const toDate = value => value ? new Date(value) : null

@@ -12,12 +12,13 @@ import {OutputCandidate} from '~/app/home/body/process/recipe/editing/outputCand
 import {SourceCandidate} from '~/app/home/body/process/recipe/editing/sourceCandidate'
 import {feedbackContent, joinFeedbackContent} from '~/app/home/body/process/recipe/requirements/feedbackMessageContent'
 import {sourceInputFeedback} from '~/app/home/body/process/recipe/requirements/sourceInputFeedback'
+import {configurationGate} from '~/app/home/body/process/recipe/requirements/sourceRequirements'
 import {withRecipe} from '~/app/home/body/process/recipeContext'
 import {getRecipeType} from '~/app/home/body/process/recipeTypeRegistry'
 import {withSourceRuntime} from '~/app/home/body/process/sourceRuntime/sourceRuntimeContext'
 import {compose} from '~/compose'
 import {selectFrom} from '~/stateUtils'
-import {select} from '~/store'
+import {select, subscribe} from '~/store'
 import {withActivatable} from '~/widget/activation/activatable'
 import {Form} from '~/widget/form'
 import {FormContext} from '~/widget/form/context'
@@ -66,7 +67,11 @@ export const recipeFormPanel = (
     const valuesSpec = {
         getModel: props => props.model,
         getValues: props => props.values,
-        modelToValues: (model, props) => modelToValues(initialSectionModel(select(['process.loadedRecipes', props.recipeId]), path(props), model), props),
+        modelToValues: (model, props) => {
+            const recipe = select(['process.loadedRecipes', props.recipeId])
+            const {initialSources} = getRecipeType(recipe?.type) || {}
+            return modelToValues(initialSectionModel(recipe, path(props), model, initialSources), props)
+        },
         onInitialized: ({values, props}) => {
             const {recipeStatePath: statePath} = props
             const evaluatedPath = path(props)
@@ -100,10 +105,17 @@ export const recipeFormPanel = (
     // result is not applicable.
     const calculatedResultsOf = (props, onChange) => {
         const {recipeId, sourceRuntime} = props
-        const declarations = getRecipeType(select(['process.loadedRecipes', recipeId, 'type']))?.calculatedResults || []
+        const recipePath = ['process.loadedRecipes', recipeId]
+        const read = () => select(recipePath)
+        const recipe = {
+            read,
+            gate: operation => configurationGate({recipe: read(), operation}),
+            watchEvidence: listener => subscribe([...recipePath, 'ui', 'dependencyEvidence'], listener)
+        }
+        const declarations = getRecipeType(read()?.type)?.calculatedResults || []
         return Object.fromEntries(declarations
             .filter(({panel}) => panel === id)
-            .map(declaration => [declaration.id, new CalculatedResult({sourceRuntime, recipeId, declaration, valuesToModel, onChange})]))
+            .map(declaration => [declaration.id, new CalculatedResult({sourceRuntime, recipe, declaration, valuesToModel, onChange})]))
     }
 
     // A panel requirements over the recipe's own configuration (`localFacts`) name as their editor (`editor.panel`) judges
@@ -233,7 +245,7 @@ export const recipeFormPanel = (
                 // no model yet implies nothing else.
                 submission(values) {
                     const {model, modelToApply} = this.props
-                    const panelModel = valuesToModel(values)
+                    const panelModel = valuesToModel(values, this.props)
                     return {
                         path: path(this.props),
                         model: modelToApply ? modelToApply(panelModel, model) : panelModel,

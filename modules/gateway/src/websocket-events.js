@@ -1,5 +1,3 @@
-import {firstValueFrom} from 'rxjs'
-
 import {
     CLIENT_DOWN,
     CLIENT_UP,
@@ -18,6 +16,7 @@ import {
     WORKER_SESSION_CLOSED,
     WORKER_SESSION_EXPIRY_CLOSED,
     WORKER_SESSION_EXPIRY_NOTIFIED,
+    WORKER_SESSION_USAGE_ADVICE,
 } from '#sepal/event/definitions'
 import {getLogger} from '#sepal/log'
 
@@ -26,23 +25,17 @@ import {clientTag, moduleTag, subscriptionTag, userTag} from './tag.js'
 const log = getLogger('websocket/event')
 
 // const initializeEvents = ({servers, clients, userStore, event$, userUp$, userDown$, clientUp$, clientDown$}) => {
-const initializeEvents = ({servers, clients, userStore, event$}) => {
+const initializeEvents = ({servers, clients, userQueue, event$}) => {
 
     const moduleUp = ({module}) => {
         log.debug(`${moduleTag(module)} up`)
         clients.broadcastEvent(MODULE_UP, {module})
         clients.broadcast({modules: {update: {[module]: true}}})
         clients.forEachUser(username =>
-            firstValueFrom(userStore.getUser$(username)).then(
-                user => servers.sendEvent(module, USER_UP, {user})
-            ).catch(
-                error => log.warn(`${userTag(username)} Failed to get user on module up`, error)
-            )
+            userQueue.sendEvent(username, module, USER_UP)
         )
         clients.forEach(({username, clientId}) =>
-            firstValueFrom(userStore.getUser$(username))
-                .then(user => servers.sendEvent(module, CLIENT_UP, {user, clientId}))
-                .catch(error => log.warn(`${userTag(username)} Failed to get user on module up`, error))
+            userQueue.sendEvent(username, module, CLIENT_UP, {clientId})
         )
     }
 
@@ -74,19 +67,15 @@ const initializeEvents = ({servers, clients, userStore, event$}) => {
         clients.sendEventToUser(user.username, USER_UPDATED)
     }
 
-    const clientUp = ({username, clientId}) => {
+    const clientUp = ({username, clientId, user}) => {
         log.debug(`${clientTag(username, clientId)} up`)
-        firstValueFrom(userStore.getUser$(username))
-            .then(user => servers.broadcastEvent(CLIENT_UP, {user, clientId}))
-            .catch(error => log.warn(`${userTag(username)} Failed to get user on client up`, error))
+        servers.broadcastEvent(CLIENT_UP, {user, clientId})
         // clientUp$.next({username, clientId})
     }
     
-    const clientDown = ({username, clientId}) => {
+    const clientDown = ({username, clientId, user}) => {
         log.debug(`${clientTag(username, clientId)} down`)
-        firstValueFrom(userStore.getUser$(username))
-            .then(user => servers.broadcastEvent(CLIENT_DOWN, {user, clientId}))
-            .catch(error => log.warn(`${userTag(username)} Failed to get user on client down`, error))
+        servers.broadcastEvent(CLIENT_DOWN, {user, clientId})
         // clientDown$.next({username, clientId})
     }
     
@@ -95,18 +84,14 @@ const initializeEvents = ({servers, clients, userStore, event$}) => {
         clients.sendEventToSession(sessionId, LOGIN_SESSION_INVALIDATED, {reason})
     }
 
-    const subscriptionUp = ({module, username, clientId, subscriptionId}) => {
+    const subscriptionUp = ({module, username, clientId, subscriptionId, user}) => {
         log.debug(`${subscriptionTag(username, clientId, subscriptionId)} up`)
-        firstValueFrom(userStore.getUser$(username))
-            .then(user => servers.sendEvent(module, SUBSCRIPTION_UP, {user, clientId, subscriptionId}))
-            .catch(error => log.warn(`${userTag(username)} Failed to get user on subscription up`, error))
+        servers.sendEvent(module, SUBSCRIPTION_UP, {user, clientId, subscriptionId})
     }
     
-    const subscriptionDown = ({module, username, clientId, subscriptionId}) => {
+    const subscriptionDown = ({module, username, clientId, subscriptionId, user}) => {
         log.debug(`${subscriptionTag(username, clientId, subscriptionId)} down`)
-        firstValueFrom(userStore.getUser$(username))
-            .then(user => servers.sendEvent(module, SUBSCRIPTION_DOWN, {user, clientId, subscriptionId}))
-            .catch(error => log.warn(`${userTag(username)} Failed to get user on subscription down`, error))
+        servers.sendEvent(module, SUBSCRIPTION_DOWN, {user, clientId, subscriptionId})
     }
     
     const googleAccesstokenAdded = ({user}) => {
@@ -145,6 +130,11 @@ const initializeEvents = ({servers, clients, userStore, event$}) => {
         log.debug(`${userTag(username)} Worker session expired and closed: ${sessionId}`)
         clients.sendEventToUser(username, WORKER_SESSION_EXPIRY_CLOSED,
             {sessionId, apps, terminals, ordinal, name, typeName})
+    }
+
+    const workerSessionUsageAdvice = ({username, ...advice}) => {
+        log.debug(`${userTag(username)} Worker session usage advice: ${advice.sessionId}`)
+        clients.sendEventToUser(username, WORKER_SESSION_USAGE_ADVICE, advice)
     }
 
     // Unicast to the OWNER of an app association someone else dissociated (another browser's
@@ -189,6 +179,8 @@ const initializeEvents = ({servers, clients, userStore, event$}) => {
                 return workerSessionExpiryNotified(data)
             case WORKER_SESSION_EXPIRY_CLOSED:
                 return workerSessionExpiryClosed(data)
+            case WORKER_SESSION_USAGE_ADVICE:
+                return workerSessionUsageAdvice(data)
             case WORKER_SESSION_APP_DISSOCIATED:
                 return workerSessionAppDissociated(data)
             default:

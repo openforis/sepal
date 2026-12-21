@@ -7,6 +7,7 @@ import {asFunctionalComponent} from '~/classComponent'
 import {compose} from '~/compose'
 import {withSubscriptions} from '~/subscription'
 
+import {isUnderOverlay} from './blurDetector'
 import styles from './fastList.module.css'
 import {Keybinding} from './keybinding'
 import {Layout} from './layout'
@@ -57,7 +58,12 @@ FastList.propTypes = {
     children: PropTypes.func,
     itemRenderer: PropTypes.func,
     overflow: PropTypes.number,
-    spacing: PropTypes.any
+    spacing: PropTypes.any,
+    startKeyboardAt: PropTypes.func,
+    onEnter: PropTypes.func,
+    onRight: PropTypes.func,
+    onSpace: PropTypes.func,
+    onUpFromTop: PropTypes.func
 }
 
 class _FastListContent extends React.PureComponent {
@@ -73,7 +79,8 @@ class _FastListContent extends React.PureComponent {
         lastRenderedItem: 0,
         marginTop: 0,
         marginBottom: 0,
-        keyboardHover: NOT_HOVERED
+        keyboardHover: NOT_HOVERED,
+        keyboardLeft: false
     }
 
     constructor(props) {
@@ -87,6 +94,8 @@ class _FastListContent extends React.PureComponent {
         this.handleHome = this.handleHome.bind(this)
         this.handleEnd = this.handleEnd.bind(this)
         this.handleEnter = this.handleEnter.bind(this)
+        this.handleRight = this.handleRight.bind(this)
+        this.handleSpace = this.handleSpace.bind(this)
         this.handleMouseActivity = this.handleMouseActivity.bind(this)
         this.handleItemMouseEnter = this.handleItemMouseEnter.bind(this)
         this.handleItemMouseLeave = this.handleItemMouseLeave.bind(this)
@@ -129,6 +138,7 @@ class _FastListContent extends React.PureComponent {
     }
 
     getKeymap() {
+        const {onRight} = this.props
         const {keyboardHover} = this.state
         const navigation = {
             'ArrowDown': this.handleArrowDown,
@@ -138,15 +148,19 @@ class _FastListContent extends React.PureComponent {
             'Home': this.handleHome,
             'End': this.handleEnd
         }
-        return keyboardHover !== NOT_HOVERED
-            ? {...navigation, 'Enter': this.handleEnter}
-            : navigation
+        if (keyboardHover === NOT_HOVERED) {
+            return navigation
+        }
+        return onRight
+            ? {...navigation, 'Enter': this.handleEnter, 'ArrowRight': this.handleRight}
+            : {...navigation, 'Enter': this.handleEnter}
     }
 
     renderList() {
         const {firstRenderedItem, lastRenderedItem, marginTop, marginBottom} = this.state
         return (
             <Keybinding keymap={this.getKeymap()}>
+                {this.renderSpaceKeybinding()}
                 <div
                     ref={this.initScrollable}
                     className={styles.list}>
@@ -159,11 +173,22 @@ class _FastListContent extends React.PureComponent {
         )
     }
 
-    // During keyboard navigation it keeps the mouse from the items: no hover, no tooltips, also for items scrolled under
-    // a resting cursor. It goes on any use of the mouse over it, as a click without moving would otherwise be lost.
-    renderMouseShield() {
+    // Drawn with the pointer, so it comes before a focused text field drawn since, such as a search box drawn again
+    // after a navigation, which would keep the space.
+    renderSpaceKeybinding() {
+        const {onSpace} = this.props
         const {keyboardHover} = this.state
-        return keyboardHover === NOT_HOVERED
+        return onSpace && keyboardHover !== NOT_HOVERED
+            ? <Keybinding keymap={{' ': this.handleSpace}}/>
+            : null
+    }
+
+    // During keyboard navigation it keeps the mouse from the items: no hover, no tooltips, also for items scrolled under
+    // a resting cursor, and after the keyboard left the list, so no item lights up under it. It goes on any use of the
+    // mouse over it, as a click without moving would otherwise be lost.
+    renderMouseShield() {
+        const {keyboardHover, keyboardLeft} = this.state
+        return keyboardHover === NOT_HOVERED && !keyboardLeft
             ? null
             : (
                 <div
@@ -224,11 +249,29 @@ class _FastListContent extends React.PureComponent {
         }
     }
 
+    // Laid out at once, as a browser stops the scroll to the start at the end of what is drawn: the list drawn
+    // for the items before could be too short to reach it.
     reset() {
         const {scrollable} = this.props
         scrollable.setScrollTop(0)
         this.update$.next()
-        this.setState({keyboardHover: NOT_HOVERED})
+        this.setState({
+            ...this.getLayout(0),
+            keyboardHover: this.takeKeyboardStart(),
+            keyboardLeft: false
+        }, this.scrollToKeyboardHover)
+    }
+
+    // A start belongs to the items it came with. It holds while they are drawn again, as after their heights are
+    // measured, and a later change of the items, such as a live update, starts with no pointer again.
+    takeKeyboardStart() {
+        const {items, startKeyboardAt} = this.props
+        const taken = this.keyboardStart
+        if (!startKeyboardAt || (startKeyboardAt === taken?.startKeyboardAt && items !== taken.items)) {
+            return NOT_HOVERED
+        }
+        this.keyboardStart = {startKeyboardAt, items}
+        return items.findIndex(startKeyboardAt)
     }
 
     getItemHeight() {
@@ -243,8 +286,17 @@ class _FastListContent extends React.PureComponent {
         this.moveKeyboardHover(start => start + 1)
     }
 
+    // With onUpFromTop, Up from the first item, or with no item to start from, takes the pointer away and says so,
+    // unless a popup over the list holds the keys.
     handleArrowUp() {
-        this.moveKeyboardHover(start => Math.max(start - 1, 0))
+        const {onUpFromTop, scrollable} = this.props
+        const {keyboardHover, keyboardLeft} = this.state
+        if (onUpFromTop && this.getNavigationStart(this.state) <= 0 && !isUnderOverlay(scrollable.getElement())) {
+            this.setState({keyboardHover: NOT_HOVERED, keyboardLeft: keyboardLeft || keyboardHover !== NOT_HOVERED})
+            onUpFromTop()
+        } else {
+            this.moveKeyboardHover(start => Math.max(start - 1, 0))
+        }
     }
 
     handlePageDown() {
@@ -266,8 +318,8 @@ class _FastListContent extends React.PureComponent {
 
     moveKeyboardHover(getTarget) {
         const {items} = this.props
-        this.setState(({keyboardHover}) => ({
-            keyboardHover: Math.min(getTarget(this.getNavigationStart(keyboardHover)), items.length - 1)
+        this.setState(state => ({
+            keyboardHover: Math.min(getTarget(this.getNavigationStart(state)), items.length - 1)
         }), this.scrollToKeyboardHover)
     }
 
@@ -278,10 +330,14 @@ class _FastListContent extends React.PureComponent {
         return Math.max(1, Math.floor((clientHeight + itemSpacing) / itemHeight) - 1)
     }
 
-    getNavigationStart(keyboardHover) {
-        return keyboardHover === NOT_HOVERED
-            ? this.getMouseHoverIndex()
-            : keyboardHover
+    // An item under the mouse is a start only while it shows its hover.
+    getNavigationStart({keyboardHover, keyboardLeft}) {
+        if (keyboardHover !== NOT_HOVERED) {
+            return keyboardHover
+        }
+        return keyboardLeft
+            ? NOT_HOVERED
+            : this.getMouseHoverIndex()
     }
 
     getMouseHoverIndex() {
@@ -291,12 +347,13 @@ class _FastListContent extends React.PureComponent {
             : NOT_HOVERED
     }
 
+    // The element's own offset: the scrollable hears of a scroll, such as reset's, only later, from its event.
     scrollToKeyboardHover() {
-        const {scrollable: {scrollTop, clientHeight, setScrollTop}} = this.props
+        const {scrollable: {getElement, clientHeight, setScrollTop}} = this.props
         const {keyboardHover} = this.state
         if (keyboardHover !== NOT_HOVERED) {
             const {top, bottom} = this.getDrawnItemBounds(keyboardHover) || this.getItemBounds(keyboardHover)
-            setScrollTop(Math.min(top, Math.max(scrollTop, bottom - clientHeight)))
+            setScrollTop(Math.min(top, Math.max(getElement().scrollTop, bottom - clientHeight)))
         }
     }
 
@@ -323,8 +380,20 @@ class _FastListContent extends React.PureComponent {
         onEnter && onEnter(items[keyboardHover])
     }
 
+    handleRight() {
+        const {items, onRight} = this.props
+        const {keyboardHover} = this.state
+        onRight(items[keyboardHover])
+    }
+
+    handleSpace() {
+        const {items, onSpace} = this.props
+        const {keyboardHover} = this.state
+        onSpace(items[keyboardHover])
+    }
+
     handleMouseActivity() {
-        this.setState({keyboardHover: NOT_HOVERED})
+        this.setState({keyboardHover: NOT_HOVERED, keyboardLeft: false})
     }
 
     handleItemMouseEnter(item) {
@@ -336,7 +405,12 @@ class _FastListContent extends React.PureComponent {
     }
 
     update() {
-        const {items, overflow, scrollable: {scrollTop, clientHeight}} = this.props
+        const {scrollable: {scrollTop}} = this.props
+        this.setState(this.getLayout(scrollTop))
+    }
+
+    getLayout(scrollTop) {
+        const {items, overflow, scrollable: {clientHeight}} = this.props
         const {itemHeight, itemSpacing} = this.getItemHeight()
         const firstVisibleItem = Math.max(0, Math.ceil(scrollTop / itemHeight))
         const lastVisibleItem = Math.min(items.length, Math.floor((scrollTop + clientHeight + itemSpacing) / itemHeight))
@@ -344,7 +418,7 @@ class _FastListContent extends React.PureComponent {
         const lastRenderedItem = Math.min(items.length, lastVisibleItem + overflow)
         const marginTop = firstRenderedItem * itemHeight
         const marginBottom = (items.length - lastRenderedItem) * itemHeight
-        this.setState({firstVisibleItem, lastVisibleItem, firstRenderedItem, lastRenderedItem, marginTop, marginBottom})
+        return {firstVisibleItem, lastVisibleItem, firstRenderedItem, lastRenderedItem, marginTop, marginBottom}
     }
 
     componentDidMount() {

@@ -27,6 +27,7 @@ publishers are `{key, publish$}` (an RxJS stream per routing key), subscribers a
 | `workerSession.SessionAppDissociated` | worker | ssh-gateway, gateway |
 | `workerSession.SessionExpiryNotified` | worker | gateway, ssh-gateway |
 | `workerSession.SessionExpiryClosed` | worker | gateway, ssh-gateway |
+| `workerSession.SessionUsageAdvice` | worker | gateway, ssh-gateway |
 | `workerInstance.*` (7 events) | worker | *(none — telemetry/parity)* |
 | `budget.UserBudgetExceeded` | budget | worker |
 | `budget.UserBudgetCleared` | budget | worker |
@@ -152,6 +153,15 @@ apiKey: null}`.
   cancels it.
 - **sub:** gateway (queue `gateway.sessionExpiryClosed`) — relays to the user's browser tabs as
   websocket event `workerSessionExpiryClosed` `{sessionId}` (toast).
+
+### `workerSession.SessionUsageAdvice` — `{username, sessionId, name, typeName, suggestedType, suggestedTypeName, pattern, peakCores, peakRamGiB, currentHourlyCost, suggestedHourlyCost, wasteRatePerHour}`
+- **pub:** worker — when a running session's accumulated waste against the cheapest type that fits it
+  passes `ADVICE_WASTE_THRESHOLD_USD` (see [usage advice](modules/worker/CLAUDE.md#usage-advice); gated by
+  `ADVICE_MODE=notify`, default `off`). Fires at most once per session — the transition is a guarded UPDATE.
+  `pattern` is `neverUsed`, `idle`, `oversized` or `gpuUnused`; `suggestedType` is an instance type id.
+- **sub:** gateway (queue `gateway.sessionUsageAdvice`) — relays to the user's browser tabs as websocket
+  event `workerSessionUsageAdvice` (the payload without `username`), which the GUI renders as a notification
+  with a Got it button. Also reaches ssh-gateway's `workerSession.*` wildcard binding (menu refresh only).
 
 ## `workerInstance.*` — worker instance lifecycle
 

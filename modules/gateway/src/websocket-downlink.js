@@ -1,4 +1,4 @@
-import {catchError, debounceTime, EMPTY, filter, firstValueFrom, groupBy, interval, map, mergeMap, scan, Subject, takeUntil} from 'rxjs'
+import {debounceTime, filter, groupBy, interval, map, mergeMap, Subject, takeUntil} from 'rxjs'
 import {v4 as uuid} from 'uuid'
 
 import {CLIENT_DOWN, CLIENT_UP, CLIENT_VERSION_MISMATCH, GUI_VERSION, SUBSCRIPTION_DOWN, SUBSCRIPTION_UP, USER_DOWN, USER_UP} from '#sepal/event/definitions'
@@ -10,7 +10,7 @@ const log = getLogger('websocket/downlink')
 
 const HEARTBEAT_INTERVAL_MS = 10 * 1000
 
-const initializeDownlink = ({servers, clients, wss, userStore, event$, guiVersion}) => {
+const initializeDownlink = ({servers, clients, wss, userQueue, guiVersion}) => {
 
     const heartbeatResponse$ = new Subject()
     const client$ = new Subject()
@@ -30,72 +30,6 @@ const initializeDownlink = ({servers, clients, wss, userStore, event$, guiVersio
         next: ({username, clientId}) => onClientDisconnected(username, clientId),
         error: error => log.error('Unexpected heartbeatResponse$ stream error', error),
         complete: () => log.error('Unexpected heartbeatResponse$ stream closed')
-    })
-
-    const user$ = client$.pipe(
-        groupBy(({username}) => username),
-        mergeMap(username$ => username$.pipe(
-            scan(({count}, {username, connected = false, disconnected = false}) => ({
-                username,
-                count: count + (connected ? 1 : 0) + (disconnected ? -1 : 0),
-                connected: !!(count === 0 && connected),
-                disconnected: !!(count === 1 && disconnected),
-            }), {
-                count: 0
-            })
-        ))
-    )
-
-    const userConnected$ = user$.pipe(
-        filter(({connected}) => connected),
-        mergeMap(({username}) =>
-            userStore.getUser$(username).pipe(
-                map(user => ({username, user})),
-                catchError(error => {
-                    log.error(`${userTag(username)} failed to get user`, error)
-                    return EMPTY
-                })
-            )
-        )
-    )
-
-    const userDisconnected$ = user$.pipe(
-        filter(({disconnected}) => disconnected),
-        mergeMap(({username}) =>
-            userStore.getUser$(username).pipe(
-                map(user => ({username, user})),
-                catchError(error => {
-                    log.error(`${userTag(username)} failed to get user`, error)
-                    return EMPTY
-                })
-            )
-        )
-    )
-
-    userConnected$.subscribe({
-        next: ({username, user}) => {
-            if (user) {
-                log.info(`${userTag(username)} connected`)
-                event$.next({type: USER_UP, data: {user}})
-            } else {
-                log.warn(`${userTag(username)} connected, but not found in user store`)
-            }
-        },
-        error: error => log.error('Unexpected userConnected$ stream error', error),
-        complete: () => log.error('Unexpected userConnected$ stream closed')
-    })
-
-    userDisconnected$.subscribe({
-        next: ({username, user}) => {
-            if (user) {
-                log.info(`${userTag(username)} disconnected`)
-                event$.next({type: USER_DOWN, data: {user}})
-            } else {
-                log.warn(`${userTag(username)} disconnected, but not found in user store`)
-            }
-        },
-        error: error => log.error('Unexpected userDisconnected$ stream error', error),
-        complete: () => log.error('Unexpected userDisconnected$ stream closed')
     })
 
     const clientDisconnected$ = clientId =>
@@ -122,8 +56,11 @@ const initializeDownlink = ({servers, clients, wss, userStore, event$, guiVersio
             complete: () => log.debug(`${clientTag(username, clientId)} heartbeat stopped`)
         })
 
+        if (clients.countForUser(username) === 0) {
+            log.info(`${userTag(username)} connected`)
+            userQueue.publish(username, USER_UP, {})
+        }
         clients.add(username, clientId, ws, sessionId)
-        client$.next({username, clientId, connected: true})
 
         ws.on('message', message => onClientMessage(username, clientId, message))
         ws.on('error', error => onClientError(username, clientId, error))
@@ -135,7 +72,7 @@ const initializeDownlink = ({servers, clients, wss, userStore, event$, guiVersio
         clients.send(clientId, {clientId})
         clients.send(clientId, {modules: {state: servers.list()}})
         guiVersion.version && clients.sendEventToClient(username, clientId, GUI_VERSION, {version: guiVersion.version})
-        event$.next({type: CLIENT_UP, data: {username, clientId}})
+        userQueue.publish(username, CLIENT_UP, {username, clientId})
     }
 
     const onClientMessage = (username, clientId, message) => {
@@ -179,12 +116,12 @@ const initializeDownlink = ({servers, clients, wss, userStore, event$, guiVersio
 
     const onSubscribed = (username, clientId, subscriptionId, module) => {
         clients.addSubscription(clientId, subscriptionId, module)
-        event$.next({type: SUBSCRIPTION_UP, data: {module, username, clientId, subscriptionId}})
+        userQueue.publish(username, SUBSCRIPTION_UP, {module, username, clientId, subscriptionId})
     }
 
     const onUnsubscribed = (username, clientId, subscriptionId, module) => {
         clients.removeSubscription(clientId, subscriptionId)
-        event$.next({type: SUBSCRIPTION_DOWN, data: {module, username, clientId, subscriptionId}})
+        userQueue.publish(username, SUBSCRIPTION_DOWN, {module, username, clientId, subscriptionId})
     }
 
     const onData = (username, clientId, subscriptionId, module, data) => {
@@ -193,9 +130,7 @@ const initializeDownlink = ({servers, clients, wss, userStore, event$, guiVersio
         } else {
             log.debug(`Forwarding message to ${moduleTag(module)}`)
         }
-        firstValueFrom(userStore.getUser$(username))
-            .then(user => servers.send(module, {user, clientId, subscriptionId, data}))
-            .catch(error => log.error(`${userTag(username)} failed to get user when forwarding message to ${moduleTag(module)}`, error))
+        userQueue.forward(username, module, {clientId, subscriptionId, data})
     }
 
     const onClientError = (username, clientId, error) => {
@@ -213,13 +148,17 @@ const initializeDownlink = ({servers, clients, wss, userStore, event$, guiVersio
         if (!clients.has(clientId)) {
             return
         }
-        client$.next({username, clientId, disconnected: true})
+        client$.next({clientId, disconnected: true})
         Object.entries(clients.getSubscriptions(clientId)).forEach(([subscriptionId, module]) => {
             clients.removeSubscription(clientId, subscriptionId)
-            event$.next({type: SUBSCRIPTION_DOWN, data: {module, username, clientId, subscriptionId}})
+            userQueue.publish(username, SUBSCRIPTION_DOWN, {module, username, clientId, subscriptionId})
         })
-        event$.next({type: CLIENT_DOWN, data: {username, clientId}})
+        userQueue.publish(username, CLIENT_DOWN, {username, clientId})
         clients.remove(clientId)
+        if (clients.countForUser(username) === 0) {
+            log.info(`${userTag(username)} disconnected`)
+            userQueue.publish(username, USER_DOWN, {})
+        }
     }
 
     const onGuiVersion = version => {

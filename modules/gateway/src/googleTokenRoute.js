@@ -1,35 +1,47 @@
 import express from 'express'
 
+import {
+    ACCESS_TOKEN_TYPE, GOOGLE_TOKEN_PATH, SANDBOX_SESSION_TOKEN_TYPE, SANDBOX_TOKEN_AUDIENCE, TOKEN_EXCHANGE_GRANT
+} from '#sepal/googleTokenExchange'
 import {getLogger} from '#sepal/log'
 
 import {GoogleTokenRefused} from './googleTokenExchange.js'
 
 const log = getLogger('googleTokenRoute')
 
-// Credentials files in sandboxes name it, so it does not move.
-export const GOOGLE_TOKEN_PATH = '/api/google/token'
+export {GOOGLE_TOKEN_PATH}
 
-// A token endpoint as google-auth's external_account_authorized_user credentials call it: an OAuth refresh-token grant
-// whose refresh token is a SEPAL API key, such as a sandbox's session key. Those credentials also send placeholder
-// client credentials as Basic authentication, which mean nothing here; the route is registered before the gateway's
-// authentication for that reason. Neither the key nor the token is logged.
+// The requested scope cannot expand the owner's existing Google grant.
 export const googleTokenRoute = exchange => [
     express.urlencoded({extended: false, limit: '4kb'}),
     async (req, res) => {
         res.set('Cache-Control', 'no-store')
         res.set('Pragma', 'no-cache')
-        const {grant_type: grantType, refresh_token: apiKey} = req.body ?? {}
-        if (grantType !== 'refresh_token') {
+        const body = req.body ?? {}
+        const {grant_type: grantType} = body
+        if (grantType !== TOKEN_EXCHANGE_GRANT) {
             res.status(BAD_REQUEST).json({error: 'unsupported_grant_type'})
             return
         }
+        if (body.audience !== SANDBOX_TOKEN_AUDIENCE
+            || body.subject_token_type !== SANDBOX_SESSION_TOKEN_TYPE
+            || body.requested_token_type !== ACCESS_TOKEN_TYPE
+            || body.actor_token !== undefined || body.actor_token_type !== undefined || body.resource !== undefined
+        ) {
+            res.status(BAD_REQUEST).json({error: 'invalid_request', error_description: 'Unsupported token exchange parameters.'})
+            return
+        }
+        const apiKey = body.subject_token
         if (typeof apiKey !== 'string' || !apiKey) {
             res.status(BAD_REQUEST).json({error: 'invalid_request', error_description: 'No SEPAL key was sent.'})
             return
         }
         try {
             const {accessToken, expiresIn} = await exchange.exchange(apiKey)
-            res.json({access_token: accessToken, token_type: 'Bearer', expires_in: expiresIn})
+            res.json({
+                access_token: accessToken, token_type: 'Bearer', expires_in: expiresIn,
+                issued_token_type: ACCESS_TOKEN_TYPE
+            })
         } catch (error) {
             if (error instanceof GoogleTokenRefused) {
                 res.status(BAD_REQUEST).json({error: 'invalid_grant', error_description: error.message})

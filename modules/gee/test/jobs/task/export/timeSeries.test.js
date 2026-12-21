@@ -22,7 +22,7 @@ const timeSeries = {
     toBands: () => timeSeries,
     regexpRename: () => timeSeries,
     clip: () => timeSeries,
-    select: () => 'time-series image',
+    select: () => state.chunkImage,
     bandNames: () => ({sort: () => 'sorted'})
 }
 const images = {select: () => images, distinct: () => 'distinct'}
@@ -68,7 +68,9 @@ mock.module('#sepal/ee/timeSeries/collection', {
         getCollection$: args => (state.getCollection = args, of(images))
     }
 })
-const imagery = ({startDate}) => rangesWithImagery.includes(startDate)
+// A range's scenes are clear unless their cloud cover is stated; a threshold leaves out cloudier ones.
+const imagery = ({startDate, cloudPercentageThreshold = 100}) =>
+    rangesWithImagery.includes(startDate) && (state.cloudCover[startDate] ?? 0) <= cloudPercentageThreshold
 mock.module('#sepal/ee/optical/collection', {
     exports: {
         hasImagery: imagery
@@ -81,7 +83,7 @@ mock.module('#sepal/ee/planet/collection', {
 })
 mock.module('#sepal/ee/radar/collection', {
     exports: {
-        hasImagery: imagery
+        hasRadarImagery: args => (state.radarCoverage = args, imagery(args))
     }
 })
 mock.module('#sepal/ee/recipe', {
@@ -175,10 +177,54 @@ const assertNothingExported = () => {
 beforeEach(() => {
     Object.assign(state, {
         catalogue: {}, aois: [], getInfoCalls: [], tilesLookedUp: [], tile: undefined, getCollection: undefined, export: undefined,
-        observed: [], unreadable: []
+        observed: [], unreadable: [], radarCoverage: undefined, chunkImage: 'time-series image', cloudCover: {}
     })
     tileIds = ['tile-0', 'tile-1']
     rangesWithImagery = []
+})
+
+it('uses ALOS-2 coverage to plan the requested radar export ranges', async () => {
+    const radarImage = {
+        ...image,
+        indicator: 'HH',
+        recipe: {
+            ...recipe,
+            model: {
+                ...recipe.model,
+                sources: {dataSets: {ALOS_2: ['ALOS_2']}},
+                options: {orbits: ['DESCENDING']}
+            }
+        }
+    }
+    const dateRanges = [
+        {startDate: '2020-01-01', endDate: '2020-02-01'},
+        {startDate: '2020-02-01', endDate: '2020-03-01'}
+    ]
+    rangesWithImagery = ['2020-02-01']
+
+    const planned = await lastValueFrom(timeSeriesChunks$({description: 'ts', image: radarImage, tileId: 'tile-1', dateRanges}))
+
+    assert.deepEqual(planned, {dateRanges: [dateRanges[1]]})
+    assertMatches(state.radarCoverage, {sensor: 'ALOS_2', orbits: ['DESCENDING']})
+})
+
+it('exports ALOS-2 ratio chunks with the wide NoData marker, whatever the runner asks for', async () => {
+    const ratio = 'ratio_HH_HV'
+    const radarImage = {
+        ...image,
+        indicator: ratio,
+        recipe: {
+            ...recipe,
+            model: {...recipe.model, sources: {dataSets: {ALOS_2: ['ALOS_2']}}}
+        }
+    }
+
+    await lastValueFrom(startTimeSeriesChunkExport$({
+        description: 'ts', image: radarImage, tileId: 'tile-1', tileIndex: 1,
+        startDate: '2020-01-01', endDate: '2020-02-01'
+    }, {sepalUser: {username: 'alice'}}))
+
+    assert.partialDeepStrictEqual(state.export.args, {image: 'time-series image', noData: -2147483648})
 })
 
 // The download reads an indicator of the collection, not the time series' image, but what that image requires concerns
@@ -470,6 +516,16 @@ describe('timeSeriesChunks$', () => {
         assert.equal(state.getInfoCalls.length, 1)
         assert.deepEqual(state.tilesLookedUp, ['tile-1'])
     })
+
+    it('leaves out a range whose scenes are all cloudier than the recipe includes', async () => {
+        rangesWithImagery = ['2020-01-01', '2020-04-01']
+        state.cloudCover = {'2020-01-01': 60, '2020-04-01': 20}
+        const cloudy = {...image, recipe: {...recipe, model: {...recipe.model, sources: {...recipe.model.sources, cloudPercentageThreshold: 50}}}}
+
+        const result = await lastValueFrom(timeSeriesChunks$({description: 'ts', image: cloudy, tileId: 'tile-1', dateRanges}))
+
+        assert.deepEqual(result, {dateRanges: [dateRanges[1]]})
+    })
 })
 
 describe('startTimeSeriesChunkExport$', () => {
@@ -504,4 +560,68 @@ describe('startTimeSeriesChunkExport$', () => {
 
         assert.equal(state.export.args.description, 'prefix_3_2020-01-01_2020-04-01')
     })
+
+    const SIGNED_16_BIT = [
+        ['optical', {LANDSAT: ['LANDSAT_8']}, 'ndvi'],
+        ['Sentinel-1', {SENTINEL_1: ['SENTINEL_1']}, 'VV'],
+        ['Planet', {PLANET: ['NICFI']}, 'ndvi'],
+        ['ALOS-2 non-ratio', {ALOS_2: ['ALOS_2']}, 'HH']
+    ]
+
+    for (const [collection, dataSets, indicator] of SIGNED_16_BIT) {
+        it(`exports ${collection} chunks with the signed 16-bit NoData marker the runner asks for`, async () => {
+            await lastValueFrom(startTimeSeriesChunkExport$({...request, image: imageOf(dataSets, indicator), int16NoData: true}, {sepalUser}))
+
+            assert.partialDeepStrictEqual(state.export.args, {image: 'time-series image', noData: -32769})
+        })
+    }
+
+    it('keeps the wide ALOS-2 ratio marker for a runner that asks for the signed 16-bit one', async () => {
+        await lastValueFrom(startTimeSeriesChunkExport$({...request, image: imageOf({ALOS_2: ['ALOS_2']}, 'ratio_HH_HV'), int16NoData: true}, {sepalUser}))
+
+        assert.equal(state.export.args.noData, -2147483648)
+    })
+
+    it('exports missing optical pixels with the NoData marker for a runner that asks for optical ones alone', async () => {
+        await lastValueFrom(startTimeSeriesChunkExport$({...request, opticalNoData: true}, {sepalUser}))
+
+        assert.equal(state.export.args.noData, -32769)
+    })
+
+    it('exports Sentinel-1 chunks without a NoData marker for a runner that asks for optical ones alone', async () => {
+        await lastValueFrom(startTimeSeriesChunkExport$({...request, image: imageOf({SENTINEL_1: ['SENTINEL_1']}, 'VV'), opticalNoData: true}, {sepalUser}))
+
+        assert.strictEqual(state.export.args.noData, null)
+    })
+
+    it('exports chunks without a NoData marker for a runner that asks for none', async () => {
+        await lastValueFrom(startTimeSeriesChunkExport$(request, {sepalUser}))
+
+        assert.strictEqual(state.export.args.noData, null)
+    })
+
+    it('exports regression chunks without a NoData marker for a runner that asks for none of theirs', async () => {
+        state.catalogue[CLASSIFICATION] = trainable()
+
+        await lastValueFrom(startTimeSeriesChunkExport$({
+            ...request, image: {...classifiedImage, indicator: 'regression'}, regressionDestinationChecked: true, opticalNoData: true, int16NoData: true
+        }, {sepalUser}))
+
+        assert.strictEqual(state.export.args.noData, null)
+    })
+
+    it('marks regression chunks from the Float32 they are stored as, for a runner that asks for it', async () => {
+        state.catalogue[CLASSIFICATION] = trainable()
+
+        await lastValueFrom(startTimeSeriesChunkExport$({
+            ...request, image: {...classifiedImage, indicator: 'regression'}, regressionDestinationChecked: true,
+            opticalNoData: true, int16NoData: true, regressionNoData: true
+        }, {sepalUser}))
+
+        assert.equal(state.export.args.image, 'time-series image')
+        assert.deepEqual(state.export.args.bandTypes, [{precision: 'float'}])
+        assert.equal('noData' in state.export.args, false)
+    })
 })
+
+const imageOf = (dataSets, indicator) => ({...image, indicator, recipe: {...recipe, model: {...recipe.model, sources: {dataSets}}}})

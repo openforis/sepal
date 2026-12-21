@@ -13,6 +13,7 @@ describe('instanceUsage component', () => {
             usageRepo: {
                 insertSample: async () => calls.push('insert'),
                 rollupHours: async () => calls.push('rollup'),
+                rollupMissingHistograms: async () => 0,
                 pruneSamples: async () => (calls.push('pruneSamples'), 0),
                 pruneHourly: async () => (calls.push('pruneHourly'), 0),
             },
@@ -29,5 +30,60 @@ describe('instanceUsage component', () => {
         assert.ok(calls.includes('pruneSamples'))
         assert.ok(calls.includes('pruneHourly'))
         component.stop()
+    })
+
+    it('the rollup job also rebuilds missing histograms while the samples are kept', async () => {
+        const rebuilt = []
+        const component = createInstanceUsageComponent({
+            sessionRepo: {sessions: async () => []},
+            usageRepo: {
+                insertSample: async () => {},
+                rollupHours: async () => {},
+                rollupMissingHistograms: async days => (rebuilt.push(days), 0),
+                pruneSamples: async () => 0,
+                pruneHourly: async () => 0,
+            },
+            stats: {containerStats: async () => ({}), gpuStats: async () => ''},
+            instanceTypes: [],
+            usageMetrics: {update: () => {}},
+            samplingIntervalSeconds: 3600,
+            sampleRetentionDays: 30,
+        })
+        component.start()
+        await flush()
+        component.stop()
+
+        assert.deepEqual(rebuilt, [30])
+    })
+
+    it('runs the usage advice job only when advice is enabled', async () => {
+        const runs = []
+        const start = mode => {
+            const component = createInstanceUsageComponent({
+                sessionRepo: {sessions: async () => []},
+                usageRepo: {
+                    insertSample: async () => {},
+                    rollupHours: async () => {},
+                    rollupMissingHistograms: async () => 0,
+                    pruneSamples: async () => 0,
+                    pruneHourly: async () => 0,
+                },
+                stats: {containerStats: async () => ({}), gpuStats: async () => ''},
+                instanceTypes: [],
+                usageMetrics: {update: () => {}},
+                samplingIntervalSeconds: 3600,
+                advice: {mode, run: async () => runs.push(mode)},
+            })
+            component.start()
+            return component
+        }
+
+        const off = start('off')
+        const log = start('log')
+        await flush()
+        off.stop()
+        log.stop()
+
+        assert.deepEqual(runs, ['log'])
     })
 })

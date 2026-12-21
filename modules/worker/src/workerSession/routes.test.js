@@ -46,6 +46,8 @@ const makeApi = () => ({
     extendNow: mock.fn(),
     openExtension: mock.fn(),
     dismissExpiry: mock.fn(),
+    dismissAdvice: mock.fn(),
+    instanceTypeAdvice: mock.fn(),
     expiryPage: mock.fn(),
     redeemExpiryToken: mock.fn(),
     closeSessionSelf: mock.fn(),
@@ -88,6 +90,8 @@ const expected = [
     ['post', '/sessions/session/:sessionId/extend-now', requireAuth, 'extendNow'],
     ['post', '/sessions/session/:sessionId/opened', requireAuth, 'openExtension'],
     ['post', '/sessions/session/:sessionId/dismiss-expiry', requireAuth, 'dismissExpiry'],
+    ['post', '/sessions/session/:sessionId/dismiss-advice', requireAuth, 'dismissAdvice'],
+    ['get', '/sessions/instance-type-advice', requireAuth, 'instanceTypeAdvice'],
     ['post', '/sessions/session/:sessionId/app', requireAuth, 'associateApp'],
     ['post', '/sessions/session/:sessionId/server/:endpoint', requireAuth, 'startServer'],
     ['delete', '/sessions/app', requireAuth, 'dissociateApp'],
@@ -97,8 +101,8 @@ const expected = [
     ['post', '/sessions/api-key-authenticate', requireAdmin, 'apiKeyAuthenticate'],
 ]
 
-test('registers exactly 30 routes', () => {
-    assert.equal(router.routes.length, 30)
+test('registers exactly 32 routes', () => {
+    assert.equal(router.routes.length, 32)
 })
 
 // The email links are clicked from a mail client, typically on a phone with no SEPAL session, so

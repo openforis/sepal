@@ -11,6 +11,7 @@ import {effectiveSettings, processingOfProducer} from '#sepal/recipe/changeAlert
 // (verify/changeAlertsCollectionMosaic.mjs).
 
 const mosaics = []
+let assetProperties
 const MOSAIC_TYPES = new Set(['MOSAIC', 'RADAR_MOSAIC', 'PLANET_MOSAIC'])
 
 const mosaic = {
@@ -47,7 +48,7 @@ const imageFactory = mock.fn(recipe => {
     return imageOf(recipe.id)
 })
 
-mock.module('#sepal/ee/asset', {exports: {assetProperties$: () => of({dateFormat: 1})}})
+mock.module('#sepal/ee/asset', {exports: {assetProperties$: () => of(assetProperties)}})
 mock.module('#sepal/ee/imageFactory', {
     exports: {
         default: imageFactory
@@ -58,8 +59,21 @@ const {default: changeAlerts} = await import('#sepal/ee/timeSeries/changeAlerts'
 const {recipeType} = await import('#sepal/recipe/recipeTypeRegistry')
 
 beforeEach(() => {
+    assetProperties = {dateFormat: 1}
     imageFactory.mock.resetCalls()
     mosaics.length = 0
+})
+
+it('refuses a reference asset fitted to ALOS-2 before constructing a monitoring mosaic', async () => {
+    assetProperties.recipe_sources = JSON.stringify({dataSetType: 'RADAR', dataSets: {ALOS_2: ['ALOS_2']}})
+    const recipe = changeAlertsRecipe({
+        sources: {band: 'VV', dataSetType: 'RADAR', dataSets: {SENTINEL_1: ['SENTINEL_1']}},
+        reference: {type: 'ASSET', id: 'users/x/segments', dateFormat: 1}
+    })
+
+    await assert.rejects(firstValueFrom(changeAlerts(recipe, {visualizationType: 'monitoring', mosaicType: 'latest'}).getImage$()),
+        {code: 'UNSUPPORTED_REFERENCE_RADAR_DATA_SETS'})
+    assert.deepEqual(mosaics, [])
 })
 
 for (const [scenario, sources] of [

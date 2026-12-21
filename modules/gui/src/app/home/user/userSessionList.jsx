@@ -12,6 +12,7 @@ import {select} from '~/store'
 import {msg, richMsg} from '~/translate'
 import {stopCurrentUserSession$} from '~/user'
 import {CrudItem} from '~/widget/crudItem'
+import {Icon} from '~/widget/icon'
 import {Layout} from '~/widget/layout'
 import {ListItem} from '~/widget/listItem'
 import {NoData} from '~/widget/noData'
@@ -78,9 +79,39 @@ class _UserSessionList extends React.Component {
                 <div className={styles.name}>
                     <span className={styles.user}>{session.username}</span>
                     {name}
+                    {this.renderAdvice(session)}
                 </div>
             )
-            : name
+            : (
+                <span className={styles.title}>
+                    {name}
+                    {this.renderAdvice(session)}
+                </span>
+            )
+    }
+
+    // The cheaper type the usage advice found, while the advice stands: the session's tag, an arrow, the
+    // suggested type's own tag, and a warning icon whose tooltip prices both.
+    renderAdvice(session) {
+        const suggestedType = session.advice?.suggestedType
+        return suggestedType
+            ? (
+                <span className={styles.advice}>
+                    <Icon name='arrow-right' variant='warning'/>
+                    <SessionName type={suggestedType.tag ?? suggestedType.name}/>
+                    <Icon
+                        name='triangle-exclamation'
+                        variant='warning'
+                        className={styles.adviceIcon}
+                        tooltip={msg('user.userSession.advice.badge', {
+                            type: suggestedType.tag ?? suggestedType.name,
+                            suggestedCost: format.dollarsPerHour(suggestedType.hourlyCost),
+                            currentCost: format.dollarsPerHour(session.advice.currentHourlyCost)
+                        })}
+                    />
+                </span>
+            )
+            : null
     }
 
     renderDescription(session) {

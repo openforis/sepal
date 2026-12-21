@@ -28,6 +28,17 @@ test('an operation that throws fails the task with what the error says to the us
     )
 })
 
+test('a task stopped after its operation put its result in place completes', async () => {
+    const abort = new AbortController()
+
+    const {result} = await run({signal: abort.signal, operation: async () => {
+        abort.abort()
+        return {completed: true}
+    }})
+
+    assert.equal(result.state, 'COMPLETED')
+})
+
 test('a task stopped while it runs is canceled, whatever the operation then throws', async () => {
     const abort = new AbortController()
 

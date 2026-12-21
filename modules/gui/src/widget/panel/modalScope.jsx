@@ -6,6 +6,8 @@ import {withContext} from '~/context'
 import {withEnabled} from '~/enabled'
 import {withTabDialogs} from '~/widget/tabs/tabContext'
 
+import {withApplicationDialogs} from './applicationDialogs'
+
 const Context = React.createContext()
 
 // Who a modal panel belongs to, for everything rendered within: 'recipe' keeps it to the tab of its recipe - shown,
@@ -19,18 +21,24 @@ export const ModalScope = ({scope, dialogId, children}) => {
 export const withModalScope = withContext(Context, 'modalScope')
 
 // Native inertness does not reach a document shortcut or a popup in the global portal. Both follow the same
-// owner: navigation stays enabled outside the tab, and within it only the top dialog can interact.
+// owner: while the application has a dialog open, only its top one can interact; otherwise navigation stays enabled
+// outside the tab, and within it only the top dialog can interact.
 export const withModalInteraction = () => composeHoC(
-    Component => function WithModalInteraction(props) {
+    Component => function WithModalInteraction({applicationDialogs, ...props}) {
         const {enabled, modalScope, tabDialogs} = props
-        const open = tabDialogs?.open
-        const interactive = modalScope?.scope === 'application' || !open?.length || open.at(-1) === modalScope?.dialogId
+        const dialogId = modalScope?.dialogId
+        const interactive = isTop(applicationDialogs?.open, dialogId)
+            && (modalScope?.scope === 'application' || isTop(tabDialogs?.open, dialogId))
         return <Component {...props} interactionEnabled={enabled !== false && interactive}/>
     },
     withEnabled(),
     withModalScope(),
-    withTabDialogs()
+    withTabDialogs(),
+    withApplicationDialogs()
 )
+
+const isTop = (open, dialogId) =>
+    !open?.length || open.at(-1) === dialogId
 
 ModalScope.propTypes = {
     children: PropTypes.any,

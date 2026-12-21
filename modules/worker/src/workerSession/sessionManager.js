@@ -33,6 +33,7 @@ import {allOpenSessions as _allOpenSessions} from './query/allOpenSessions.js'
 import {findSessionByApiKey as _findSessionByApiKey} from './query/findSessionByApiKey.js'
 import {generateUserSessionReport as _generateUserSessionReport} from './query/generateUserSessionReport.js'
 import {generateUserUsageReport as _generateUserUsageReport} from './query/generateUserUsageReport.js'
+import {instanceTypeAdvice as _instanceTypeAdvice} from './query/instanceTypeAdvice.js'
 import {mostRecentlyClosedSession as _mostRecentlyClosedSession} from './query/mostRecentlyClosedSession.js'
 import {mostRecentlyClosedSessionByUser as _mostRecentlyClosedSessionByUser} from './query/mostRecentlyClosedSessionByUser.js'
 import {sessionOrdinals} from './query/sessionOrdinals.js'
@@ -56,7 +57,8 @@ const log = getLogger('worker/sessionManager')
 //                       its latest resource-usage sample (optional — the report works without it).
 //   expiryPolicy     — the session-expiration settings (mode + every extension magnitude); the
 //                       single source for how far each event moves a deadline.
-//   instanceTypeById — instance types by id, for the expiry emails.
+//   instanceTypeById — instance types by id, for the expiry emails and the GPU memory share of the
+//                      usage chart.
 //   sendEmail        — outbound-email shim (../email.js); injectable so tests can assert sends.
 //   manageUrl        — session → the tokenised management link in the expiry email.
 //   expiryMetrics    — {wouldHaveClosed(session)}; the notify-mode counter worth watching during
@@ -69,6 +71,8 @@ const log = getLogger('worker/sessionManager')
 //   verdicts         — the sampler's latest busy verdict per session
 //                       (../instanceUsage/busyRegistry.js); the report labels each session with it.
 //                       Optional; absent reads as 'unknown'.
+//   advicePolicy     — the usage-advice policy; its mode gates the instance picker's hint
+//                       (defaults to off)
 //   clock            — () => Date (defaults to () => new Date())
 //   apiKeyGenerator  — { generate() } (defaults to createApiKeyGenerator())
 //   events           — { emitWorkerSessionActivated, emitWorkerSessionClosed } (defaults to the
@@ -88,6 +92,7 @@ const createSessionManager = ({
     sendEmail = () => {},
     manageUrl = () => null,
     expiryMetrics = null,
+    advicePolicy = {mode: 'off'},
     clock = () => new Date(),
     apiKeyGenerator = createApiKeyGenerator(),
     events: {
@@ -260,6 +265,15 @@ const createSessionManager = ({
         return dismissed
     }
 
+    // "Got it" on the usage advice: no email follows. The session itself is untouched.
+    const dismissUsageAdvice = async ({sessionId, username}) => {
+        const dismissed = await repo.dismissAdvice(sessionId, username)
+        if (dismissed) {
+            emitChanged({username})
+        }
+        return dismissed
+    }
+
     // The email link's extension, guarded on the notified_time its token was signed against so two
     // concurrent clicks redeem it once.
     const redeemExtension = async ({sessionId, notifiedTime}) => {
@@ -296,9 +310,13 @@ const createSessionManager = ({
     const userWorkerSessions = query => _userWorkerSessions(query, {repo})
     const generateUserSessionReport = query =>
         _generateUserSessionReport(query, {repo, appRepo, instanceManager, usageRepo, terminals, verdicts})
+    const instanceTypeAdvice = ({username, requirements}) =>
+        _instanceTypeAdvice({username, requirements}, {
+            usageRepo, catalog: instanceManager.getInstanceTypes(), policy: advicePolicy, clock,
+        })
     const generateUserUsageReport = query =>
         _generateUserUsageReport(query, {usageRepo, instanceManager, clock, hourlyRetentionDays: usageHourlyRetentionDays})
-    const sessionUsageHistory = query => _sessionUsageHistory(query, {repo, usageRepo, clock})
+    const sessionUsageHistory = query => _sessionUsageHistory(query, {repo, usageRepo, instanceTypeById, clock})
     const findSessionByApiKey = apiKey => _findSessionByApiKey(apiKey, {repo})
     const allOpenSessions = () => _allOpenSessions(null, {repo})
 
@@ -425,6 +443,7 @@ const createSessionManager = ({
         openExtension,
         manualExtension,
         dismissExpiryNotification,
+        dismissUsageAdvice,
         instanceDescription,
         redeemExtension,
         redeemTermination,
@@ -433,6 +452,7 @@ const createSessionManager = ({
         userWorkerSessions,
         generateUserSessionReport,
         generateUserUsageReport,
+        instanceTypeAdvice,
         sessionUsageHistory,
         findSessionByApiKey,
         allOpenSessions,

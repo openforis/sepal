@@ -5,10 +5,14 @@ import api from '~/apiRegistry'
 import {appList} from '~/apps'
 import {compose} from '~/compose'
 import {connect} from '~/connect'
+import format from '~/format'
+import {getLogger} from '~/log'
 import {select} from '~/store'
 import {withSubscriptions} from '~/subscription'
 import {msg} from '~/translate'
+import {Button} from '~/widget/button'
 import {Combo} from '~/widget/combo'
+import {Layout} from '~/widget/layout'
 import {Panel} from '~/widget/panel/panel'
 import {SessionName} from '~/widget/sessionName'
 
@@ -29,10 +33,15 @@ const mapStateToProps = () => ({
 // Without an app it picks the type of a new instance: no running instances, no requirements.
 // Running instances follow the store, which the session ws keeps live, so instances started or
 // stopped while the picker is open come and go; a picked instance that stops falls back to the default.
+const log = getLogger('instancePicker')
+
+const typeLabel = instanceType => instanceType.tag ?? instanceType.name
+
 class _InstancePicker extends React.Component {
     state = {
         report: null,
-        picked: null
+        picked: null,
+        advice: []
     }
 
     constructor(props) {
@@ -43,10 +52,15 @@ class _InstancePicker extends React.Component {
     }
 
     componentDidMount() {
-        const {addSubscription} = this.props
+        const {app, addSubscription} = this.props
         addSubscription(
             api.user.loadCurrentUserReport$({}).subscribe({
                 next: report => this.setState({report})
+            }),
+            // Advisory: without it the picker works exactly as before.
+            api.sessions.instanceTypeAdvice$(appRequirements(app)).subscribe({
+                next: ({advice}) => this.setState({advice}),
+                error: error => log.debug('No instance type advice', error)
             })
         )
     }
@@ -146,15 +160,53 @@ class _InstancePicker extends React.Component {
             )
         }
         return (
-            <Combo
-                label={msg('apps.instancePicker.instance')}
-                placeholder={msg('apps.instancePicker.placeholder')}
-                options={options}
-                value={value}
-                busyMessage={!report}
-                warningMessage={this.belowRequirementsMessage(options)}
-                onChange={this.onChange}
-            />
+            <Layout type='vertical' spacing='compact'>
+                <Combo
+                    label={msg('apps.instancePicker.instance')}
+                    placeholder={msg('apps.instancePicker.placeholder')}
+                    options={options}
+                    value={value}
+                    busyMessage={!report}
+                    warningMessage={this.belowRequirementsMessage(options)}
+                    onChange={this.onChange}
+                />
+                {this.renderAdvice(value)}
+            </Layout>
+        )
+    }
+
+    // What the user's last sessions on the selected type needed, and the cheaper type that fits it.
+    // Only for a new instance: a running one cannot change type.
+    renderAdvice(value) {
+        const {report, advice} = this.state
+        const typeId = value?.startsWith('type:') ? value.slice('type:'.length) : null
+        const typeAdvice = typeId && advice.find(({instanceType}) => instanceType === typeId)
+        const current = typeAdvice && report?.instanceTypes.find(({id}) => id === typeId)
+        const suggested = typeAdvice && report?.instanceTypes.find(({id}) => id === typeAdvice.suggestedType)
+        if (!current || !suggested) {
+            return null
+        }
+        return (
+            <Layout type='horizontal-nowrap' spacing='compact' className={styles.advice}>
+                <div>
+                    {msg('apps.instancePicker.advice', {
+                        sessions: typeAdvice.sessions,
+                        type: typeLabel(current),
+                        cores: typeAdvice.peakCores,
+                        ram: typeAdvice.peakRamGiB,
+                        suggested: typeLabel(suggested),
+                        suggestedCost: format.dollarsPerHour(suggested.hourlyCost),
+                        currentCost: format.dollarsPerHour(current.hourlyCost)
+                    })}
+                </div>
+                <Button
+                    look='default'
+                    shape='pill'
+                    size='small'
+                    label={msg('apps.instancePicker.useSuggested', {suggested: typeLabel(suggested)})}
+                    onClick={() => this.setState({picked: `type:${suggested.id}`})}
+                />
+            </Layout>
         )
     }
 

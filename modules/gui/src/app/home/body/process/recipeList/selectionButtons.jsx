@@ -5,6 +5,7 @@ import {Button} from '~/widget/button'
 import {ButtonGroup} from '~/widget/buttonGroup'
 import {ButtonPopup} from '~/widget/buttonPopup'
 import {CheckButton} from '~/widget/checkButton'
+import {Keybinding} from '~/widget/keybinding'
 
 import {itemsToMove} from './folderActions'
 import {FolderPicker} from './folderPicker'
@@ -33,6 +34,8 @@ export const SelectionButtons = ({
                 tooltip={msg('process.recipeList.move.tooltip')}>
                 {onBlur => (
                     <div className={styles.movePicker}>
+                        {/* Handed the key's event, onBlur would stay open while the focus is on its button or in it. */}
+                        <Keybinding keymap={{Escape: () => onBlur()}}/>
                         <FolderPicker
                             folders={folders}
                             folderId={folderId}
@@ -62,7 +65,6 @@ export const SelectionButtons = ({
             icon={edit ? 'xmark' : 'check'}
             label={msg('process.recipeList.selecting.label')}
             shape='pill'
-            keybinding={edit ? 'Escape' : ''}
             disabled={disabled}
             onClick={onToggleEdit}
         />

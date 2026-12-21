@@ -7,7 +7,7 @@ import {dirName} from '#sepal/path'
 import {createTestDb} from '#sepal/testSupport/db/testDb'
 
 import {SessionAppRepository} from './sessionAppRepository.js'
-import {close, createWorkerSession, NotificationState, State} from './workerSession.js'
+import {AdviceState, close, createWorkerSession, NotificationState, State} from './workerSession.js'
 import {WorkerSessionRepository} from './workerSessionRepository.js'
 
 // Session lifetime against real Postgres. Every deadline this repository writes comes from the database's
@@ -469,6 +469,93 @@ describe('WorkerSessionRepository', () => {
             assert.equal(stored.notificationState, NotificationState.NONE)
             assert.equal(stored.notifiedTime, null)
             assert.ok(stored.timeoutTime.getTime() > timeoutTime.getTime())
+        })
+    })
+
+    describe('the usage advice transitions', () => {
+        test('raises the advice once, recording the suggested type', async () => {
+            await repository.insert(activeSession())
+
+            const first = await repository.notifyAdvice(SESSION_ID, SUGGESTED_TYPE)
+            const second = await repository.notifyAdvice(SESSION_ID, SUGGESTED_TYPE)
+
+            const stored = await repository.getSession(SESSION_ID)
+            assert.equal(first, true)
+            assert.equal(second, false)
+            assert.equal(stored.adviceState, AdviceState.NOTIFIED)
+            assert.equal(stored.adviceInstanceType, SUGGESTED_TYPE)
+            assert.ok(stored.adviceTime instanceof Date)
+        })
+
+        test('leaves a closed session without advice', async () => {
+            await repository.insert(close(activeSession()))
+
+            const notified = await repository.notifyAdvice(SESSION_ID, SUGGESTED_TYPE)
+
+            const stored = await repository.getSession(SESSION_ID)
+            assert.equal(notified, false)
+            assert.equal(stored.adviceState, AdviceState.NONE)
+        })
+
+        test('emails and resolves only the advice they observed', async () => {
+            await repository.insert(activeSession())
+            await repository.notifyAdvice(SESSION_ID, SUGGESTED_TYPE)
+            const {adviceTime} = await repository.getSession(SESSION_ID)
+            const stale = new Date(adviceTime.getTime() - 60_000)
+
+            assert.equal(await repository.markAdviceEmailed(SESSION_ID, stale, SUGGESTED_TYPE), false)
+            assert.equal(await repository.resolveAdvice(SESSION_ID, stale), false)
+            assert.equal(await repository.resolveAdvice(SESSION_ID, adviceTime), true)
+            assert.equal((await repository.getSession(SESSION_ID)).adviceState, AdviceState.RESOLVED)
+        })
+
+        test('marks the advice emailed once', async () => {
+            await repository.insert(activeSession())
+            await repository.notifyAdvice(SESSION_ID, SUGGESTED_TYPE)
+            const {adviceTime} = await repository.getSession(SESSION_ID)
+
+            const first = await repository.markAdviceEmailed(SESSION_ID, adviceTime, SUGGESTED_TYPE)
+            const second = await repository.markAdviceEmailed(SESSION_ID, adviceTime, SUGGESTED_TYPE)
+
+            assert.equal(first, true)
+            assert.equal(second, false)
+            assert.equal((await repository.getSession(SESSION_ID)).adviceState, AdviceState.EMAILED)
+        })
+
+        test('emailing records the type the email suggested, so the badge names it too', async () => {
+            await repository.insert(activeSession())
+            await repository.notifyAdvice(SESSION_ID, SUGGESTED_TYPE)
+            const {adviceTime} = await repository.getSession(SESSION_ID)
+
+            await repository.markAdviceEmailed(SESSION_ID, adviceTime, 'M6aLarge')
+
+            assert.equal((await repository.getSession(SESSION_ID)).adviceInstanceType, 'M6aLarge')
+        })
+
+        test('lets only the owner dismiss the advice', async () => {
+            await repository.insert(activeSession())
+            await repository.notifyAdvice(SESSION_ID, SUGGESTED_TYPE)
+
+            const byAnother = await repository.dismissAdvice(SESSION_ID, ANOTHER_USERNAME)
+            const byOwner = await repository.dismissAdvice(SESSION_ID, USERNAME)
+
+            assert.equal(byAnother, false)
+            assert.equal(byOwner, true)
+            assert.equal((await repository.getSession(SESSION_ID)).adviceState, AdviceState.DISMISSED)
+        })
+
+        test('lists the advice raised before the cutoff and still unanswered', async () => {
+            await repository.insert(activeSession())
+            await repository.insert(activeSession({id: ANOTHER_SESSION_ID, instance: {id: 'i-2', host: HOST}}))
+            await repository.notifyAdvice(SESSION_ID, SUGGESTED_TYPE)
+            await repository.notifyAdvice(ANOTHER_SESSION_ID, SUGGESTED_TYPE)
+            await repository.dismissAdvice(ANOTHER_SESSION_ID, USERNAME)
+
+            const due = await repository.adviceDueForEmail(await secondsFromNow(60))
+            const notYet = await repository.adviceDueForEmail(await secondsFromNow(-60))
+
+            assert.deepEqual(due.map(({id}) => id), [SESSION_ID])
+            assert.deepEqual(notYet, [])
         })
     })
 
@@ -942,6 +1029,7 @@ describe('WorkerSessionRepository', () => {
     const ANOTHER_SESSION_ID = 's-2'
     const INSTANCE_ID = 'i-1'
     const INSTANCE_TYPE = 'T3aSmall'
+    const SUGGESTED_TYPE = 'T3aSmall'
     const HOST = 'host-1'
     const USERNAME = 'alice'
     const ANOTHER_USERNAME = 'bob'

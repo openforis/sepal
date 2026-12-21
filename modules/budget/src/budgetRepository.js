@@ -5,6 +5,7 @@ import {storedUsername} from '#sepal/username'
 import {firstOfYearMonth, monthOfYear as monthOf, plusOneMonth, year as yearOf} from './dateTime.js'
 import {
     budget as budgetDto,
+    budgetHistoryEntry as budgetHistoryEntryDto,
     budgetUpdateRequest as budgetUpdateRequestDto,
     instanceUse as instanceUseDto,
     storageUse as storageUseDto,
@@ -117,8 +118,10 @@ export class BudgetRepository {
         })
     }
 
-    updateBudget(username, budget) {
-        return this.#db.withConnection(async connection => {
+    // One transaction, so a budget is never changed without its history entry when recording fails.
+    updateBudget(username, budget, closedBy) {
+        return this.#withUserLock(username, async connection => {
+            const previousBudget = await this.#userBudget(connection, username)
             const params = [budget.instanceSpending, budget.storageSpending, budget.storageQuota, storedUsername(username)]
             const result = await connection.query(
                 `UPDATE user_budget
@@ -133,7 +136,10 @@ export class BudgetRepository {
                     params
                 )
             }
-            await this.#closeBudgetUpdateRequest(connection, username, budget)
+            const closed = await this.#closeBudgetUpdateRequest(connection, username, budget, closedBy)
+            if (!closed && !isSameBudget(previousBudget, budget)) {
+                await this.#insertChangeWithoutRequest(connection, {username, previousBudget, budget, closedBy})
+            }
         })
     }
 
@@ -164,7 +170,7 @@ export class BudgetRepository {
     }
 
     requestBudgetUpdate(username, message, requestedBudget) {
-        return this.#db.withConnection(async connection => {
+        return this.#withUserLock(username, async connection => {
             const result = await connection.query(
                 `UPDATE budget_update_request
                     SET requested_monthly_instance = $1, requested_monthly_storage = $2, requested_storage_quota = $3, message = $4, update_time = $5
@@ -199,6 +205,29 @@ export class BudgetRepository {
             )
             // Last PENDING row wins.
             return rows.reduce((_acc, row) => toBudgetUpdateRequest(row), null)
+        })
+    }
+
+    pendingRequestCount() {
+        return this.#db.withConnection(async connection => {
+            const {rows} = await connection.query(
+                'SELECT count(*)::integer AS count FROM budget_update_request WHERE state = $1', ['PENDING']
+            )
+            return rows[0].count
+        })
+    }
+
+    // Handled requests, and changes made without one, which have neither message nor requested budget.
+    budgetHistory(username) {
+        return this.#db.withConnection(async connection => {
+            const {rows} = await connection.query(
+                `SELECT *
+                    FROM budget_update_request
+                    WHERE username = $1 AND state = 'CLOSED'
+                    ORDER BY update_time DESC, creation_time DESC`,
+                [username]
+            )
+            return rows.map(toBudgetHistoryEntry)
         })
     }
 
@@ -239,6 +268,18 @@ export class BudgetRepository {
         })
     }
 
+    // Saves and requests for one user's budget run one at a time, each in its own transaction: under READ COMMITTED,
+    // the budget and pending request that one read could otherwise change before it commits. An advisory lock, since
+    // a user on the default budget has no row to lock.
+    #withUserLock(username, write) {
+        return this.#db.withTransaction(async connection => {
+            await connection.query(
+                'SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [`user_budget_${storedUsername(username)}`]
+            )
+            return await write(connection)
+        })
+    }
+
     #toStorageUse(row) {
         return storageUseDto({
             gbHours: row?.gb_hours ?? 0,
@@ -265,12 +306,30 @@ export class BudgetRepository {
         return toBudget(row)
     }
 
-    #closeBudgetUpdateRequest(connection, username, finalBudget) {
-        return connection.query(
+    async #closeBudgetUpdateRequest(connection, username, finalBudget, closedBy) {
+        const {rowCount} = await connection.query(
             `UPDATE budget_update_request
-                SET final_monthly_instance = $1, final_monthly_storage = $2, final_storage_quota = $3, update_time = $4, state = 'CLOSED'
-                WHERE username = $5 and state = 'PENDING'`,
-            [finalBudget.instanceSpending, finalBudget.storageSpending, finalBudget.storageQuota, this.#clock(), username]
+                SET final_monthly_instance = $1, final_monthly_storage = $2, final_storage_quota = $3, update_time = $4, closed_by = $5, state = 'CLOSED'
+                WHERE username = $6 and state = 'PENDING'`,
+            [
+                finalBudget.instanceSpending, finalBudget.storageSpending, finalBudget.storageQuota,
+                this.#clock(), storedUsername(closedBy), username,
+            ]
+        )
+        return rowCount > 0
+    }
+
+    #insertChangeWithoutRequest(connection, {username, previousBudget, budget, closedBy}) {
+        const now = this.#clock()
+        return connection.query(
+            `INSERT INTO budget_update_request(id, username, state, initial_monthly_instance, initial_monthly_storage, initial_storage_quota, final_monthly_instance, final_monthly_storage, final_storage_quota, closed_by, creation_time, update_time)
+                VALUES($1, $2, 'CLOSED', $3, $4, $5, $6, $7, $8, $9, $10, $10)`,
+            [
+                crypto.randomUUID(), storedUsername(username),
+                previousBudget.instanceSpending, previousBudget.storageSpending, previousBudget.storageQuota,
+                budget.instanceSpending, budget.storageSpending, budget.storageQuota,
+                storedUsername(closedBy), now,
+            ]
         )
     }
 
@@ -296,6 +355,34 @@ const toBudgetUpdateRequest = row => budgetUpdateRequestDto({
     creationTime: toDate(row.creation_time),
     updateTime: toDate(row.update_time),
 })
+
+const toBudgetHistoryEntry = row => budgetHistoryEntryDto({
+    id: row.id,
+    message: row.message,
+    previous: budgetDto({
+        instanceSpending: row.initial_monthly_instance,
+        storageSpending: row.initial_monthly_storage,
+        storageQuota: row.initial_storage_quota,
+    }),
+    requested: row.message === null ? null : budgetDto({
+        instanceSpending: row.requested_monthly_instance,
+        storageSpending: row.requested_monthly_storage,
+        storageQuota: row.requested_storage_quota,
+    }),
+    assigned: budgetDto({
+        instanceSpending: row.final_monthly_instance,
+        storageSpending: row.final_monthly_storage,
+        storageQuota: row.final_storage_quota,
+    }),
+    closedBy: row.closed_by,
+    creationTime: toDate(row.creation_time),
+    updateTime: toDate(row.update_time),
+})
+
+const isSameBudget = (budget, otherBudget) =>
+    budget.instanceSpending === otherBudget.instanceSpending
+        && budget.storageSpending === otherBudget.storageSpending
+        && budget.storageQuota === otherBudget.storageQuota
 
 const toDate = value => value ? new Date(value) : null
 

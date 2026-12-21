@@ -20,7 +20,7 @@ import {UserAccount} from './userAccount'
 import styles from './userBrowser.module.css'
 import {UserDetails} from './userDetails'
 import {UserList} from './userList'
-import {conflictingRecord, createUserWsHandler, newerRows, withoutStale, withPending, withRows} from './userListLive'
+import {conflictingRecord, createBudgetWsHandler, createUserWsHandler, newerRows, withoutStale, withPending, withRows} from './userListLive'
 
 const log = getLogger('userBrowser')
 
@@ -39,13 +39,16 @@ const getUserList$ = () => forkJoin([
     api.user.getBudgetReport$().pipe(
         catchError(() => of({}))
     ),
-    api.storage.getMostRecentEvents$().pipe(
-        catchError(() => of({}))
-    ),
+    getActivities$(),
     timer(SPINNER_COMFORT_DELAY_MS)
 ]).pipe(
     map(([users, budgets, activities]) => ({users, budgets, activities}))
 )
+
+const getActivities$ = () =>
+    api.storage.getMostRecentEvents$().pipe(
+        catchError(() => of({}))
+    )
 
 const combineRows = memoizeOne((users, budgets, activities) =>
     users.map(user => ({
@@ -82,11 +85,17 @@ class _UserBrowser extends React.Component {
     // Mounted on the first visit to the users section and kept, so the live subscription starts
     // with the first look at the list and follows it for the rest of the login.
     componentDidMount() {
-        const {stream, addSubscription} = this.props
+        const {stream} = this.props
         stream('LOAD_USER_LIST',
             getUserList$(),
             loaded => this.setLoaded(loaded)
         )
+        this.subscribeToUsers()
+        this.subscribeToBudgets()
+    }
+
+    subscribeToUsers() {
+        const {addSubscription} = this.props
         const onMessage = createUserWsHandler({
             onUser: user => this.holdRows([user]),
             onReconnect: () => this.reloadUsers()
@@ -100,16 +109,43 @@ class _UserBrowser extends React.Component {
         )
     }
 
-    // Changes missed while disconnected: user rows are held back like pushed ones, while budgets
-    // and activity, which no one edits here, are simply refreshed.
+    // Unlike user rows, budgets are shown as they come: an open account form restarts from them.
+    subscribeToBudgets() {
+        const {addSubscription} = this.props
+        const {downstream$, upstream$} = api.budget.ws()
+        const onMessage = createBudgetWsHandler({
+            onBudget: userBudget => this.setBudget(userBudget),
+            onReady: () => upstream$.next({watchUsers: true}),
+            onReconnect: () => this.reloadBudgets()
+        })
+        addSubscription(
+            downstream$.subscribe({
+                next: message => onMessage(message),
+                error: error => log.error('budget downstream$ error', error),
+                complete: () => log.error('budget downstream$ complete')
+            })
+        )
+    }
+
+    // Changes missed while disconnected: user rows are held back like pushed ones, while activity,
+    // which no one edits here, is simply refreshed.
     reloadUsers() {
         const {stream} = this.props
         stream('RELOAD_USER_LIST',
-            getUserList$(),
-            ({users, budgets, activities}) => {
+            forkJoin([api.user.getUserList$(), getActivities$()]),
+            ([users, activities]) => {
                 this.holdRows(users)
-                this.setStored({budgets, activities})
+                this.setStored({activities})
             }
+        )
+    }
+
+    reloadBudgets() {
+        const {stream} = this.props
+        stream('RELOAD_BUDGETS',
+            api.user.getBudgetReport$(),
+            budgets => this.setStored({budgets}),
+            error => log.error('Failed to reload the budgets', error)
         )
     }
 
@@ -122,6 +158,12 @@ class _UserBrowser extends React.Component {
         const builder = actionBuilder('UPDATE_USERS', stored)
         Object.entries(stored).forEach(([key, value]) => builder.set(['users', key], value))
         builder.dispatch()
+    }
+
+    setBudget({username, quota}) {
+        actionBuilder('UPDATE_USER_BUDGET', {username})
+            .set(['users', 'budgets', username], quota)
+            .dispatch()
     }
 
     holdRows(rows) {

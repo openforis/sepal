@@ -5,10 +5,11 @@ import {afterEach, beforeEach, describe, mock, test} from 'node:test'
 import {of, Subject} from 'rxjs'
 import {WebSocket} from 'ws'
 
-import {CLIENT_DOWN, CLIENT_UP, CLIENT_VERSION_MISMATCH, GUI_VERSION, USER_DOWN, USER_UP} from '#sepal/event/definitions'
+import {CLIENT_DOWN, CLIENT_UP, CLIENT_VERSION_MISMATCH, GUI_VERSION, SUBSCRIPTION_DOWN, SUBSCRIPTION_UP, USER_DOWN, USER_UP} from '#sepal/event/definitions'
 
 import {Clients} from './websocket-client.js'
 import {initializeDownlink} from './websocket-downlink.js'
+import {UserQueue} from './websocket-user-queue.js'
 
 test('file commands use the logged-in user and client, ignoring forged routing identities', async () => {
     const {connect, forwarded} = aDownlink()
@@ -26,12 +27,23 @@ test('file commands use the logged-in user and client, ignoring forged routing i
             data
         }))
     }
-    await closed()
+    await delivered()
 
     assert.deepEqual(forwarded, commands.map(data => ({
         module: 'user-files',
         message: {user: {username: 'alice'}, clientId, subscriptionId: 'files', data}
     })))
+})
+
+test('a user\'s first client announces the user before the client, and the last client leaves before the user', async () => {
+    const {connect, lifecycle} = aDownlink()
+    const socket = connect('alice')
+    subscribe(socket, 'user-files', 's1')
+
+    socket.emit('close')
+    await delivered()
+
+    assert.deepEqual(lifecycle(), [USER_UP, CLIENT_UP, SUBSCRIPTION_UP, SUBSCRIPTION_DOWN, CLIENT_DOWN, USER_DOWN])
 })
 
 describe('user presence', () => {
@@ -41,7 +53,7 @@ describe('user presence', () => {
         connect('alice')
 
         failing.emit('error', new Error('ECONNRESET'))
-        await closed()
+        await delivered()
 
         assert.deepEqual(userEvents(), [USER_UP])
     })
@@ -51,8 +63,9 @@ describe('user presence', () => {
         const failing = connect('alice')
 
         failing.emit('error', new Error('ECONNRESET'))
-        await closed()
+        await delivered()
         connect('alice')
+        await delivered()
 
         assert.deepEqual(userEvents(), [USER_UP, USER_DOWN, USER_UP])
     })
@@ -62,18 +75,19 @@ describe('heartbeat', () => {
     beforeEach(() => mock.timers.enable({apis: ['setInterval', 'setTimeout', 'Date']}))
     afterEach(() => mock.timers.reset())
 
-    test('a client that stops answering heartbeats is disconnected', () => {
+    test('a client that stops answering heartbeats is disconnected', async () => {
         const {connect, clientEvents} = aDownlink()
         const socket = connect('alice')
         mock.timers.tick(HEARTBEAT_INTERVAL_MS)
         answerHeartbeat(socket)
 
         mock.timers.tick(2 * HEARTBEAT_INTERVAL_MS)
+        await delivered()
 
         assert.deepEqual(clientEvents(), [CLIENT_UP, CLIENT_DOWN])
     })
 
-    test('a client that closes with a heartbeat timeout pending is disconnected once', () => {
+    test('a client that closes with a heartbeat timeout pending is disconnected once', async () => {
         const {connect, clientEvents} = aDownlink()
         const socket = connect('alice')
         mock.timers.tick(HEARTBEAT_INTERVAL_MS)
@@ -81,6 +95,7 @@ describe('heartbeat', () => {
 
         socket.emit('close')
         mock.timers.tick(3 * HEARTBEAT_INTERVAL_MS)
+        await delivered()
 
         assert.deepEqual(clientEvents(), [CLIENT_UP, CLIENT_DOWN])
     })
@@ -162,15 +177,16 @@ const aDownlink = () => {
     const guiVersion = {version: undefined, change$: new Subject()}
     event$.subscribe(event => allEvents.push(event))
     const events = () => allEvents.map(({type}) => type)
+    const servers = {
+        list: () => [],
+        send: (module, message) => forwarded.push({module, message})
+    }
+    const userStore = {getUser$: username => of({username})}
     initializeDownlink({
-        servers: {
-            list: () => [],
-            send: (module, message) => forwarded.push({module, message})
-        },
+        servers,
         clients: Clients(),
         wss,
-        userStore: {getUser$: username => of({username})},
-        event$,
+        userQueue: new UserQueue({userStore, event$, servers}),
         guiVersion
     })
     const connect = username => {
@@ -181,8 +197,7 @@ const aDownlink = () => {
     }
     const userEvents = () => events().filter(type => [USER_UP, USER_DOWN].includes(type))
     const clientEvents = () => events().filter(type => [CLIENT_UP, CLIENT_DOWN].includes(type))
-    const eventsOf = type => allEvents.filter(event => event.type === type)
-    return {connect, userEvents, clientEvents, eventsOf, forwarded, guiVersion}
+    return {connect, userEvents, clientEvents, lifecycle: events, forwarded, guiVersion}
 }
 
 // Like ws: terminate() emits 'close' asynchronously.
@@ -197,6 +212,9 @@ const aSocket = () => {
 
 const eventsSentTo = socket => socket.sent.filter(({event}) => event).map(({event}) => event)
 
+const subscribe = (socket, module, subscriptionId) =>
+    socket.emit('message', JSON.stringify({module, subscriptionId, subscribed: true}))
+
 const answerHeartbeat = socket => socket.emit('message', JSON.stringify({hb: Date.now()}))
 
-const closed = () => new Promise(resolve => setImmediate(resolve))
+const delivered = () => new Promise(resolve => setImmediate(resolve))

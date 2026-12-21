@@ -18,6 +18,10 @@ the normal event/hourly rebuild, while live budget checks calculate from usage d
 
 ## Routes
 - `GET /budget/report` [admin], `POST /budget` [admin], `POST /budget/requestUpdate` [user]
+- `GET /budget/history/:username` [admin] — closed `budget_update_request` rows, newest first, as
+  `{id, message, previous, requested, assigned, closedBy, creationTime, updateTime}`. A row without a message
+  (`requested` null too) is a change an admin made without a request; `closedBy` is null on rows closed before it
+  was recorded
 - `GET /budget/spending/:username` [admin] — internal 8-field Spending DTO (used by the ssh-gateway menu)
 - `POST /budget/check/:username` [admin] — internal live over-budget verdict
   `{username, exceeded, reason}`, `reason` ∈ `INSTANCE_BUDGET | STORAGE_BUDGET | STORAGE_QUOTA | null`.
@@ -29,7 +33,11 @@ the normal event/hourly rebuild, while live budget checks calculate from usage d
   WorkerSessionRequested event may not have arrived yet.
 - `GET /ws` — gateway virtual-websocket endpoint (module `budget`): pushes
   `{spending, budgetUpdateRequest}` to GUI subscribers on subscribe, on `{refresh: true}`, and on
-  every `spending$` emission (session/storage/budget changes + hourly rebuild)
+  every `spending$` emission (session/storage/budget changes + hourly rebuild).
+  Every subscriber also gets `pendingBudgetRequests`, the number pending over all users: with the snapshot on
+  subscribe and refresh, and on its own whenever any user's budget or budget request changes.
+  An admin subscription that sends `{watchUsers: true}` also gets `{userBudget: {username, quota}}`, `quota` being
+  the user's `GET /budget/report` entry, whenever any user's budget or budget request changes
 
 ## Events
 - Subscribes: workerSession.WorkerSessionRequested, workerSession.WorkerSessionActivated,

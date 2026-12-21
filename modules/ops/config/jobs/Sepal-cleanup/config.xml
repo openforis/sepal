@@ -1,7 +1,7 @@
 <?xml version='1.1' encoding='UTF-8'?>
 <project>
   <actions />
-  <description>Registry retention and garbage collection. Dry run is the default. Enable deletion only after all deployment checkouts use registry coordination and the dry-run plan has been reviewed.</description>
+  <description>Weekly registry retention and garbage collection. Check DRY_RUN on a manual run to preview the cleanup plan.</description>
   <keepDependencies>false</keepDependencies>
   <properties>
     <jenkins.model.BuildDiscarderProperty>
@@ -20,8 +20,8 @@
       <parameterDefinitions>
         <hudson.model.BooleanParameterDefinition>
           <name>DRY_RUN</name>
-          <description>Report retained images and proposed removals without deleting or stopping the registry. Keep checked until rollout acceptance is complete.</description>
-          <defaultValue>true</defaultValue>
+          <description>Preview the retained builds and proposed removals.</description>
+          <defaultValue>false</defaultValue>
         </hudson.model.BooleanParameterDefinition>
       </parameterDefinitions>
     </hudson.model.ParametersDefinitionProperty>

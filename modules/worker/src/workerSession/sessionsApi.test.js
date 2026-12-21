@@ -18,6 +18,8 @@ const sessionManager = {
     manualExtension: mock.fn(),
     openExtension: mock.fn(),
     dismissExpiryNotification: mock.fn(),
+    dismissUsageAdvice: mock.fn(),
+    instanceTypeAdvice: mock.fn(),
     redeemExtension: mock.fn(),
     redeemTermination: mock.fn(),
     instanceDescription: mock.fn(),
@@ -188,6 +190,29 @@ test('extendSession → 400 when hours missing', async () => {
     assert.equal(sessionManager.setSessionTimeoutHours.mock.callCount(), 0)
 })
 
+test('keep-alive accepts the 24 hour maximum', async () => {
+    const c = ctx({params: {sessionId: 's1'}, request: {body: {hours: 24}}})
+    await api.setKeepAlive(c)
+    assert.equal(c.status, 204)
+    assert.deepEqual(
+        callsOf(sessionManager.setSessionTimeoutHours),
+        [[{sessionId: 's1', hours: 24, username: 'alice'}]]
+    )
+})
+
+test('keep-alive above 24 hours → 400 and leaves the deadline alone, in query or body', async () => {
+    const requests = [
+        {query: {hours: '24.01'}},
+        {request: {body: {hours: 100000}}}
+    ]
+    for (const request of requests) {
+        const c = ctx({params: {sessionId: 's1'}, ...request})
+        await api.setKeepAlive(c)
+        assert.equal(c.status, 400)
+    }
+    assert.equal(sessionManager.setSessionTimeoutHours.mock.callCount(), 0)
+})
+
 // One-shots are acknowledged rather than fire-and-forget: a button that appears to work while
 // doing nothing is the worst available outcome.
 test('the Extend button reports whether the extension landed', async () => {
@@ -223,6 +248,15 @@ test('dismiss → 204, and does not extend', async () => {
         [[{sessionId: 's1', username: 'alice'}]]
     )
     assert.equal(sessionManager.setSessionTimeoutHours.mock.callCount(), 0)
+})
+
+test('dismissing usage advice → 204, for the caller', async () => {
+    const c = ctx({params: {sessionId: 's1'}})
+
+    await api.dismissAdvice(c)
+
+    assert.equal(c.status, 204)
+    assert.deepEqual(callsOf(sessionManager.dismissUsageAdvice), [[{sessionId: 's1', username: 'alice'}]])
 })
 
 // ── the email management link ────────────────────────────────────────────────
@@ -672,6 +706,7 @@ test('generateReportSelf → full report map with session + instanceType', async
         verdict: 'unknown',
         usage: null,
         expiry: {state: 'NONE', timeoutTime: null, notifiedTime: null, closeTime: null},
+        advice: null,
     })
     assert.equal(c.body.instanceTypes[0].path, 'sessions/instance-type/T3aSmall')
     // spending is NOT part of the report anymore — it is pushed by the budget module's ws
@@ -785,6 +820,17 @@ test('an unsampled session reports no terminals and an unknown verdict', () => {
     assert.equal(map.sessions[0].verdict, 'unknown')
 })
 
+const advisedReport = adviceState => ({
+    sessions: [pendingSession({
+        state: 'ACTIVE', instanceType: 'M6a4xlarge', apps: [],
+        adviceState, adviceTime: new Date('2026-08-02T11:00:00Z'), adviceInstanceType: 'T3aSmall',
+    })],
+    instanceTypes: [
+        {id: 'M6a4xlarge', name: 'm6a.4xlarge', tag: 'm16', cpuCount: 16, ramGiB: 64, description: '16 CPU, 64 GB', hourlyCost: 0.7704},
+        {id: 'T3aSmall', name: 't3a.small', tag: 't1', cpuCount: 2, ramGiB: 2, description: '2 CPU, 2 GB', hourlyCost: 0.0204},
+    ],
+})
+
 const notifiedReport = () => ({
     sessions: [pendingSession({
         state: 'ACTIVE', instanceType: 'T3aSmall', apps: [],
@@ -826,6 +872,22 @@ test('serializes the expiry cycle state and the stored deadline', () => {
         // notify mode: nothing will actually close, so there is no close time to count down to
         closeTime: null,
     })
+})
+
+test('reports raised usage advice with the suggested type and the current price', () => {
+    const map = api._internal.reportAsMap(advisedReport('NOTIFIED'), 'alice', true)
+
+    assert.partialDeepStrictEqual(map.sessions[0].advice, {
+        state: 'NOTIFIED',
+        suggestedType: {id: 'T3aSmall', tag: 't1', name: 't3a.small', description: '2 CPU, 2 GB', hourlyCost: 0.0204},
+        currentHourlyCost: 0.7704,
+    })
+})
+
+test('reports no advice once it is resolved', () => {
+    const map = api._internal.reportAsMap(advisedReport('RESOLVED'), 'alice', true)
+
+    assert.equal(map.sessions[0].advice, null)
 })
 
 test('closeTime appears only under enforcement', () => {
@@ -871,6 +933,19 @@ test('userUsageSelf → currentUser (lowercased), never a path param', async () 
         callsOf(sessionManager.generateUserUsageReport),
         [[{username: 'alice'}]]
     )
+})
+
+test('instance type advice reads the app requirements as numbers, for the caller', async () => {
+    const advice = {advice: [{instanceType: 'M6a4xlarge', suggestedType: 'M6aXlarge'}]}
+    sessionManager.instanceTypeAdvice.mock.mockImplementation(async () => advice)
+    const c = ctx({query: {minCpuCount: '4', minRamGiB: '16', minGpuCount: 'nonsense'}})
+
+    await api.instanceTypeAdvice(c)
+
+    assert.deepEqual(callsOf(sessionManager.instanceTypeAdvice), [[{
+        username: 'alice', requirements: {minCpuCount: 4, minRamGiB: 16, minGpuCount: 0},
+    }]])
+    assert.deepEqual(c.body, advice)
 })
 
 test('globalUsage → every user, body passthrough', async () => {

@@ -167,7 +167,7 @@ class _Combo extends React.Component {
     }
 
     editFilter(callback) {
-        this.setFilter(this.getSelectedOptionValue() || '', callback)
+        this.setFilter(String(this.getSelectedOptionValue() ?? ''), callback)
     }
 
     editFilterFromStart() {

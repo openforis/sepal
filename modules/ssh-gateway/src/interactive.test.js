@@ -271,6 +271,43 @@ describe('interactive$', () => {
         subscription.unsubscribe()
     })
 
+    // Ending the connection hands back to the terminal module, which clears the screen and
+    // reconnects: the message would only flash between "Restarting terminal..." redraws.
+    it('keeps the connection open on an exceeded budget', async () => {
+        sandboxInfo$.mock.mockImplementation(() => of({...info, exceededBudget: true}))
+        let completed = false
+        const subscription = interactive$(NEVER).subscribe({complete: () => completed = true})
+        await flushPromises()
+        assert.equal(completed, false)
+        assert.ok(callsOf(prompt).some(([text]) => text.includes('ENTER')))
+        subscription.unsubscribe()
+    })
+
+    it('checks an exceeded budget again every minute', async t => {
+        t.mock.timers.enable({apis: ['setInterval', 'setTimeout']})
+        sandboxInfo$.mock.mockImplementation(() => of({...info, exceededBudget: true}))
+        const subscription = interactive$(NEVER).subscribe()
+        t.mock.timers.tick(59_999)
+        assert.equal(sandboxInfo$.mock.callCount(), 1)
+        t.mock.timers.tick(1)
+        assert.equal(sandboxInfo$.mock.callCount(), 2)
+        t.mock.timers.tick(60_000)
+        assert.equal(sandboxInfo$.mock.callCount(), 3)
+        assert.ok(callsOf(print).map(([text]) => text).includes('\u001B[2J\u001B[3J\u001B[H'))
+        subscription.unsubscribe()
+    })
+
+    it('clears the screen and checks the budget again on Enter', async () => {
+        sandboxInfo$.mock.mockImplementationOnce(() => of({...info, exceededBudget: true}))
+        readLineQueue.push('')
+        const subscription = interactive$(NEVER).subscribe()
+        await flushPromises()
+        assert.equal(sandboxInfo$.mock.callCount(), 2)
+        assert.ok(callsOf(print).map(([text]) => text).includes('\u001B[2J\u001B[3J\u001B[H'))
+        assert.ok(callsOf(prompt).some(([text]) => text.includes('Select')))
+        subscription.unsubscribe()
+    })
+
     it('stops after y confirmation and prints the app list', async () => {
         info.sessions[0].apps = [{path: '/sandbox/shiny/foo', label: 'Foo'}]
         readLineQueue.push('1s', 'y')

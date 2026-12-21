@@ -21,7 +21,7 @@ export const defaultModel = {
         startDate: '2000-01-01',
         endDate: moment().format(DATE_FORMAT)
     },
-    sources: {},
+    sources: {cloudPercentageThreshold: 75},
     options: {
         ...defaultOpticalModel.compositeOptions,
         ...defaultRadarModel.options,

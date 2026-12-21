@@ -1,0 +1,66 @@
+.entry {
+    display: flex;
+    flex-direction: column;
+    gap: .5rem;
+}
+
+.entry:first-child {
+    padding-top: 1rem;
+    border-top: 1px solid var(--wireframe-color);
+}
+
+.note {
+    font-size: .8rem;
+    color: var(--text-muted-color);
+}
+
+.separator {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    font-size: .8rem;
+    color: var(--text-muted-color);
+}
+
+.line {
+    flex-grow: 1;
+    min-width: 1rem;
+    height: 1px;
+    background-color: var(--wireframe-color);
+}
+
+.limits {
+    border-collapse: collapse;
+    font-size: .8rem;
+    width: 100%;
+}
+
+.limits th,
+.limits td {
+    padding: .1rem .5rem;
+    text-align: right;
+    white-space: nowrap;
+}
+
+.limits th:first-child,
+.limits td:first-child {
+    padding-left: 2rem;
+    text-align: left;
+}
+
+.limits th {
+    font-weight: normal;
+    color: var(--text-muted-color);
+}
+
+.limits .satisfied {
+    color: var(--success-color);
+}
+
+.limits .partlySatisfied {
+    color: var(--warning-color);
+}
+
+.limits .refused {
+    color: var(--error-color);
+}

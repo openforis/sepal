@@ -25,6 +25,7 @@ const makeApi = () => ({
     requestUpdate: mock.fn(),
     spending: mock.fn(),
     check: mock.fn(),
+    history: mock.fn(),
 })
 
 const find = (routes, method, path) => routes.find(r => r.method === method && r.path === path)
@@ -43,10 +44,11 @@ const expected = [
     ['post', '/budget/requestUpdate', requireAuth, 'requestUpdate'],
     ['get', '/budget/spending/:username', requireAdmin, 'spending'],
     ['post', '/budget/check/:username', requireAdmin, 'check'],
+    ['get', '/budget/history/:username', requireAdmin, 'history'],
 ]
 
-test('registers exactly 5 routes', () => {
-    assert.equal(router.routes.length, 5)
+test('registers exactly 6 routes', () => {
+    assert.equal(router.routes.length, 6)
 })
 
 for (const [method, path, guard, handler] of expected) {
@@ -172,4 +174,27 @@ test('POST /budget/check/:username hit by an admin → handler called', async ()
     const c = ctx(userHeader(['application_admin']))
     await runChain(route, c)
     assert.equal(api.check.mock.callCount(), 1)
+})
+
+test('GET /budget/history/:username with no sepal-user header → 401, handler not called', async () => {
+    const route = find(router.routes, 'get', '/budget/history/:username')
+    const c = ctx()
+    await runChain(route, c)
+    assert.equal(c.status, 401)
+    assert.equal(api.history.mock.callCount(), 0)
+})
+
+test('GET /budget/history/:username hit by a plain user → 403, handler not called', async () => {
+    const route = find(router.routes, 'get', '/budget/history/:username')
+    const c = ctx(userHeader([]))
+    await runChain(route, c)
+    assert.equal(c.status, 403)
+    assert.equal(api.history.mock.callCount(), 0)
+})
+
+test('GET /budget/history/:username hit by an admin → handler called', async () => {
+    const route = find(router.routes, 'get', '/budget/history/:username')
+    const c = ctx(userHeader(['application_admin']))
+    await runChain(route, c)
+    assert.equal(api.history.mock.callCount(), 1)
 })

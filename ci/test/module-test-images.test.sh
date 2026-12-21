@@ -64,7 +64,7 @@ check "a test change changes the gateway test image" 'changes_test_image gateway
 check "a User route change changes the composed Gateway test image" 'changes_test_image gateway modules/user/src/routes.js'
 check "a code change changes the GUI test image" 'changes_test_image gui modules/gui/src/apps.js'
 check "a library change changes the GUI test image" 'changes_test_image gui lib/js/shared/src/log.js'
-check "a test change changes the GUI test image" 'changes_test_image gui modules/gui/src/apps.test.js'
+check "a test change changes the GUI test image" 'changes_test_image gui modules/gui/test/apps.test.js'
 
 function image_id { docker image inspect --format '{{.Id}}' "$1"; }
 
@@ -134,7 +134,7 @@ check "development dependencies stay out of production" \
 check "test files stay out of production" \
     '! has "$gee" "test -e test -o -e verify" && has "$TEST_PROJECT/gee" "test -d test -a -d verify"'
 check "the GUI's production image serves the build without its sources and tools" \
-    'has "$gui" "test -d \$MODULE/dist -a ! -e \$MODULE/node_modules -a ! -e \$MODULE/src" && has "$TEST_PROJECT/gui" "test -e node_modules/vitest"'
+    'has "$gui" "test -d \$MODULE/dist -a ! -e \$MODULE/node_modules -a ! -e \$MODULE/src -a ! -e \$MODULE/test" && has "$TEST_PROJECT/gui" "test -e node_modules/vitest -a -f test/apps.test.js -a -f test/setup.js"'
 
 "$WORKSPACE/ci/test-images.sh" build lib-js-shared > "$WORK/out" 2>&1 || { tail -20 "$WORK/out"; exit 1; }
 # The backends' logger colours its output whatever NO_COLOR says

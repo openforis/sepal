@@ -32,7 +32,7 @@ class _UsageMenuButton extends React.Component {
     }
 
     getOptions() {
-        const {activator: {activatables: {userReport, userSessions, globalUsage, globalSessions}}} = this.props
+        const {budgetExceeded, activator: {activatables: {userReport, userSessions, globalUsage, globalSessions}}} = this.props
         // Only admins have the global panels, so only they get activatables for them.
         const globalOptions = [
             globalUsage?.activate && this.option({value: 'globalUsage', label: msg('user.report.globalUsage'), icon: 'users'}, globalUsage),
@@ -43,15 +43,15 @@ class _UsageMenuButton extends React.Component {
                 ? [...globalOptions, {key: 'separator', group: true}]
                 : []),
             this.option({value: 'userReport', label: msg('user.report.title'), icon: 'chart-bar'}, userReport),
-            this.option({value: 'userSessions', label: msg('user.report.sessions.title'), icon: 'server'}, userSessions)
+            this.option({value: 'userSessions', label: msg('user.report.sessions.title'), icon: 'server'}, userSessions, budgetExceeded)
         ]
     }
 
     // The panels show figures that drift between pushes, so each opens on fresh ones.
-    option(entry, {activate, canActivate}) {
+    option(entry, {activate, canActivate}, disabled = false) {
         return {
             ...entry,
-            disabled: !canActivate,
+            disabled: disabled || !canActivate,
             onSelect: () => {
                 refreshBudget()
                 refreshSessions()
@@ -67,6 +67,7 @@ export const UsageMenuButton = compose(
 )
 
 UsageMenuButton.propTypes = {
+    budgetExceeded: PropTypes.any,
     className: PropTypes.string,
     hint: PropTypes.any,
     label: PropTypes.string

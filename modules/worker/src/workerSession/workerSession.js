@@ -17,6 +17,9 @@
 //   activeTime            — Date | null (PENDING → ACTIVE; the cap's fallback anchor)
 //   notificationState     — 'NONE' | 'NOTIFIED' | 'DISMISSED' | 'EMAILED'
 //   notifiedTime          — Date | null (anchors the email escalation and the grace clock)
+//   adviceState           — 'NONE' | 'NOTIFIED' | 'DISMISSED' | 'EMAILED' | 'RESOLVED'
+//   adviceTime            — Date | null (when the usage advice was raised; anchors its email)
+//   adviceInstanceType    — instance type id the advice suggested, or null
 //   apiKey                — credential; NEVER serialise (stripped from events / responses)
 
 import crypto from 'node:crypto'
@@ -36,6 +39,16 @@ const NotificationState = Object.freeze({
     EMAILED: 'EMAILED',
 })
 
+// The usage-advice cycle (instanceUsage/adviseSessions.js): raised at most once per session.
+// RESOLVED means the session grew into its type before the email was due, so none was sent.
+const AdviceState = Object.freeze({
+    NONE: 'NONE',
+    NOTIFIED: 'NOTIFIED',
+    DISMISSED: 'DISMISSED',
+    EMAILED: 'EMAILED',
+    RESOLVED: 'RESOLVED',
+})
+
 // `instance` is the { id, host } object; `host` is a top-level convenience field that tracks
 // instance.host.
 
@@ -53,6 +66,9 @@ const createWorkerSession = ({
     activeTime = null,
     notificationState = NotificationState.NONE,
     notifiedTime = null,
+    adviceState = AdviceState.NONE,
+    adviceTime = null,
+    adviceInstanceType = null,
     apiKey = null,
 }) => Object.freeze({
     id,
@@ -69,6 +85,9 @@ const createWorkerSession = ({
     activeTime,
     notificationState,
     notifiedTime,
+    adviceState,
+    adviceTime,
+    adviceInstanceType,
     apiKey,
 })
 
@@ -105,6 +124,7 @@ const createApiKeyGenerator = () => ({
 })
 
 export {
+    AdviceState,
     close,
     createApiKeyGenerator,
     createWorkerSession,

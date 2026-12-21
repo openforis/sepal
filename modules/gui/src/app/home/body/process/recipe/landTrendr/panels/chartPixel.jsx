@@ -1,6 +1,7 @@
 import React from 'react'
 import {Subject, takeUntil} from 'rxjs'
 
+import {radarCollectionSensor} from '#sepal/recipe/collectionType'
 import {compose} from '~/compose'
 import {selectFrom} from '~/stateUtils'
 import {msg} from '~/translate'
@@ -13,6 +14,7 @@ import {withRecipe} from '../../../recipeContext'
 import {ChartPixelPanelHeader} from '../../charts/chartPixelPanelHeader'
 import {exportableChart, PixelChartExport} from '../../charts/pixelChartExport'
 import {loadLandTrendrSegments$, RecipeActions} from '../landTrendrRecipe'
+import {indexLabel} from '../sourcesRequirements'
 import styles from './chartPixel.module.css'
 import {landTrendrChart, landTrendrExportRecords} from './landTrendrChart'
 import {LandTrendrGraph} from './landTrendrGraph'
@@ -44,6 +46,7 @@ class _ChartPixel extends React.Component {
 
     renderPanel() {
         const {recipe, latLng, index} = this.props
+        const radar = radarCollectionSensor(recipe.model?.sources?.dataSets)
         const {chart} = this.state
         const loading = !chart
         return (
@@ -52,7 +55,7 @@ class _ChartPixel extends React.Component {
                 placement='center'>
                 <ChartPixelPanelHeader
                     latLng={latLng}
-                    suffix={index ? index.toUpperCase() : null}/>
+                    suffix={index ? `${indexLabel(index)}${radar ? ' (dB)' : ''}` : null}/>
 
                 <Panel.Content
                     className={loading ? styles.loading : null}

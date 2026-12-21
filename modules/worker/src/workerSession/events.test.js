@@ -5,6 +5,7 @@ import {
     emitSessionAppAssociated,
     emitSessionExpiryClosed,
     emitSessionExpiryNotified,
+    emitSessionUsageAdvice,
     emitWorkerSessionActivated,
     emitWorkerSessionClosed,
     sessionChanged$,
@@ -138,5 +139,35 @@ describe('SessionExpiryNotified', () => {
             apps: [], terminals: 0, ordinal: null, name: null, typeName: null, extensionMinutes: null,
         }
         assert.deepEqual(published, [expected])
+    })
+})
+
+describe('SessionUsageAdvice', () => {
+    const ADVICE = {
+        username: 'alice', sessionId: 's-1', name: 'crazy-banana', typeName: 'm16',
+        suggestedType: 'M6aXlarge', suggestedTypeName: 'm4', pattern: 'oversized',
+        peakCores: 2, peakRamGiB: 6, currentHourlyCost: 0.7704, suggestedHourlyCost: 0.1926,
+        wasteRatePerHour: 0.5778,
+    }
+
+    it('publishes exactly the advice fields, dropping anything else', () => {
+        const publisher = WORKER_SESSION_PUBLISHERS
+            .find(({key}) => key === 'workerSession.SessionUsageAdvice')
+        const published = []
+        const subscription = publisher.publish$.subscribe(value => published.push(value))
+
+        emitSessionUsageAdvice({...ADVICE, apiKey: 'secret'})
+        subscription.unsubscribe()
+
+        assert.deepEqual(published, [ADVICE])
+    })
+
+    it('tells the user\'s tabs the session changed', () => {
+        const collected = collect()
+
+        emitSessionUsageAdvice(ADVICE)
+        collected.unsubscribe()
+
+        assert.deepEqual(collected.seen, [{username: 'alice'}])
     })
 })

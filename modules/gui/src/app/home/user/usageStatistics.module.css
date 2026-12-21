@@ -47,15 +47,24 @@
     height: .75rem;
 }
 
-/* Hovering a month shows its usage per instance type. */
-.table tr.month {
-    cursor: default;
+/* Clicking a month shows its usage per instance type, and clicking a type its top users. */
+.table tr.month,
+.table tr.expandable {
+    cursor: pointer;
 }
 
-.table tr.month:hover td {
+.table tr.month:hover td,
+.table tr.month.open td,
+.table tr.expandable:hover td,
+.table tr.expandable.expanded td {
     color: var(--look-highlight-color);
     background-color: var(--look-highlight-background-color);
 }
+
+.table tr.user td:first-child {
+    padding-left: 1.5rem;
+}
+
 
 .meterExample {
     display: flex;
