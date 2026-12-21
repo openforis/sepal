@@ -41,7 +41,7 @@ class _BudgetMonitor extends React.Component {
     }
 
     onMessage({data}) {
-        data !== undefined && this.onData(data)
+        data?.spending && this.onData(data)
     }
 
     // budgetExceeded is stored because the app list and the usage button read it. The

@@ -74,6 +74,42 @@
     margin-left: var(--border-width);
 }
 
+.menu .link {
+    position: relative;
+    width: var(--button-size);
+}
+
+.menu .badge {
+    position: absolute;
+    /* centered on the same spot whatever its width */
+    top: 2px;
+    right: 2px;
+    transform: translate(50%, -50%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    font-size: 10px;
+    font-weight: bold;
+    line-height: 1;
+    color: white;
+    background-color: hsl(0, 75%, 45%);
+    pointer-events: none;
+}
+
+/* a hidden bar has no room for the count: only a dot is left of it */
+.menu.floating:not(:hover) .badge {
+    min-width: 10px;
+    width: 10px;
+    height: 10px;
+    padding: 0;
+    font-size: 0;
+}
+
 /* hide button icons when bar is hidden */
 .menu.floating:not(:hover) button svg {
     opacity: 0;

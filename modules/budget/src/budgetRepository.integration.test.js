@@ -270,6 +270,16 @@ describe('BudgetRepository', () => {
             assert.equal(request, null)
         })
 
+        test('counts the pending requests of all users', async () => {
+            await repository.requestBudgetUpdate(OWNER, 'mine', limits(9))
+            await repository.requestBudgetUpdate(ANOTHER_OWNER, 'mine too', limits(9))
+            await repository.updateBudget(OWNER, limits(9), ADMIN)
+
+            const count = await repository.pendingRequestCount()
+
+            assert.equal(count, 1)
+        })
+
         test('applies the new budget and closes the pending request with the granted figures', async () => {
             await repository.updateDefaultBudget(budget({instanceSpending: 1, storageSpending: 1, storageQuota: 1}))
             await repository.requestBudgetUpdate(OWNER, 'want', budget({instanceSpending: 9, storageSpending: 9, storageQuota: 9}))

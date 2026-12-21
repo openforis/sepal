@@ -208,6 +208,15 @@ export class BudgetRepository {
         })
     }
 
+    pendingRequestCount() {
+        return this.#db.withConnection(async connection => {
+            const {rows} = await connection.query(
+                'SELECT count(*)::integer AS count FROM budget_update_request WHERE state = $1', ['PENDING']
+            )
+            return rows[0].count
+        })
+    }
+
     // Handled requests, and changes made without one, which have neither message nor requested budget.
     budgetHistory(username) {
         return this.#db.withConnection(async connection => {

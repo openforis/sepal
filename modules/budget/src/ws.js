@@ -23,7 +23,9 @@ const createBudgetWsProtocol = ({budgetManager, spending$, budgetChange$}) =>
 
         const sendSnapshot = async ({username, clientId, subscriptionId}) => {
             try {
-                send({clientId, subscriptionId, data: asPayload(await budgetManager.userSpending(username))})
+                const spending = await budgetManager.userSpending(username)
+                const pendingBudgetRequests = await budgetManager.commands.pendingRequestCount()
+                send({clientId, subscriptionId, data: {...asPayload(spending), pendingBudgetRequests}})
             } catch (error) {
                 log.error(`Failed to send spending snapshot for ${username}`, error)
             }
@@ -41,6 +43,17 @@ const createBudgetWsProtocol = ({budgetManager, spending$, budgetChange$}) =>
                 if (watchesUsers) {
                     send({clientId, subscriptionId, data})
                 }
+            }
+        }
+
+        const broadcastPendingRequests = async () => {
+            try {
+                const pendingBudgetRequests = await budgetManager.commands.pendingRequestCount()
+                for (const username of subscribedUsernames()) {
+                    send({username, data: {pendingBudgetRequests}})
+                }
+            } catch (error) {
+                log.error('Failed to broadcast the number of pending budget requests', error)
             }
         }
 
@@ -105,7 +118,10 @@ const createBudgetWsProtocol = ({budgetManager, spending$, budgetChange$}) =>
         budgetChange$
             .pipe(takeUntil(stop$))
             .subscribe({
-                next: change => onBudgetChange(change),
+                next: change => {
+                    onBudgetChange(change)
+                    broadcastPendingRequests()
+                },
             })
 
         return message => {

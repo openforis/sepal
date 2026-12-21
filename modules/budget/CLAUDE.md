@@ -34,6 +34,8 @@ the normal event/hourly rebuild, while live budget checks calculate from usage d
 - `GET /ws` — gateway virtual-websocket endpoint (module `budget`): pushes
   `{spending, budgetUpdateRequest}` to GUI subscribers on subscribe, on `{refresh: true}`, and on
   every `spending$` emission (session/storage/budget changes + hourly rebuild).
+  Every subscriber also gets `pendingBudgetRequests`, the number pending over all users: with the snapshot on
+  subscribe and refresh, and on its own whenever any user's budget or budget request changes.
   An admin subscription that sends `{watchUsers: true}` also gets `{userBudget: {username, quota}}`, `quota` being
   the user's `GET /budget/report` entry, whenever any user's budget or budget request changes
 

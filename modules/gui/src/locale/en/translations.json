@@ -467,6 +467,7 @@
       "expand": "Always show menu",
       "help": "Open SEPAL documentation in a new tab/window",
       "logout": "Logout",
+      "pendingBudgetRequests": "{count, plural, one {# pending budget update request} other {# pending budget update requests}}",
       "process": "Process",
       "tasks": "Tasks",
       "terminal": "Terminal",

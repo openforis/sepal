@@ -121,6 +121,9 @@ const createBudgetCommands = ({repo, hostingService, userClient, events, clock})
     const budgetHistory = async username =>
         repo.budgetHistory(username)
 
+    const pendingRequestCount = async () =>
+        repo.pendingRequestCount()
+
     return {
         budgetHistory,
         checkUserInstanceSpending,
@@ -129,6 +132,7 @@ const createBudgetCommands = ({repo, hostingService, userClient, events, clock})
         generateSpendingReport,
         generateUserSpendingReport,
         loadSpendingReport,
+        pendingRequestCount,
         requestBudgetUpdate,
         updateBudget,
         updateSpendingReport,
