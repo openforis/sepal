@@ -22,7 +22,7 @@ describe('BudgetRepository', () => {
 
     before(async () => {
         configureNoLogging()
-        testDb = await createTestDb({name: 'budget_repository', migrations: MIGRATIONS_PATH})
+        testDb = await createTestDb({name: 'budget_repository', migrations: MIGRATIONS_PATH, connections: 2})
     })
 
     beforeEach(async () => {
@@ -381,6 +381,54 @@ describe('BudgetRepository', () => {
         })
     })
 
+    // Racing is a matter of timing, so each case is tried by many users.
+    describe('writes for the same user at the same time', () => {
+        beforeEach(() => {
+            let seconds = 0
+            repository = new BudgetRepository(testDb.db, () => new Date(at('06-01').getTime() + 1000 * seconds++))
+        })
+
+        test('each saved budget is recorded as following the one before it', async () => {
+            for (const username of RACING_USERS) {
+                await Promise.all([
+                    repository.updateBudget(username, limits(5), ADMIN),
+                    repository.updateBudget(username, limits(7), ADMIN)
+                ])
+
+                const [last, first] = await repository.budgetHistory(username)
+                assert.deepEqual(first.previous, limits(0))
+                assert.deepEqual(last.previous, first.assigned)
+                assert.deepEqual(await repository.userBudget(username), last.assigned)
+            }
+        })
+
+        test('a request holds the budget in force when it was made', async () => {
+            for (const username of RACING_USERS) {
+                await repository.updateBudget(username, limits(1), ADMIN)
+                await Promise.all([
+                    repository.updateBudget(username, limits(5), ADMIN),
+                    repository.requestBudgetUpdate(username, 'more', limits(9))
+                ])
+                await repository.updateBudget(username, limits(6), ADMIN)
+
+                const [last, before] = await repository.budgetHistory(username)
+                assert.deepEqual(last.previous, before.assigned)
+            }
+        })
+
+        test('two first requests leave a single pending one', async () => {
+            for (const username of RACING_USERS) {
+                await Promise.all([
+                    repository.requestBudgetUpdate(username, 'more', limits(8)),
+                    repository.requestBudgetUpdate(username, 'more', limits(9))
+                ])
+
+                const rows = await storedRequests(username)
+                assert.equal(rows.length, 1)
+            }
+        })
+    })
+
     describe('updateDefaultBudget', () => {
         test('keeps the default budget as a single row', async () => {
             await repository.updateDefaultBudget(budget({instanceSpending: 1, storageSpending: 2, storageQuota: 3}))
@@ -427,6 +475,7 @@ describe('BudgetRepository', () => {
     const OWNER = 'alice'
     const ANOTHER_OWNER = 'bob'
     const ADMIN = 'admin'
+    const RACING_USERS = Array.from({length: 30}, (_, i) => `racer${i}`)
     const INSTANCE_TYPE = 't2.small'
 
     const MIGRATIONS_PATH = join(dirName(import.meta.url), '../migrations')

@@ -120,7 +120,7 @@ export class BudgetRepository {
 
     // One transaction, so a budget is never changed without its history entry when recording fails.
     updateBudget(username, budget, closedBy) {
-        return this.#db.withTransaction(async connection => {
+        return this.#withUserLock(username, async connection => {
             const previousBudget = await this.#userBudget(connection, username)
             const params = [budget.instanceSpending, budget.storageSpending, budget.storageQuota, storedUsername(username)]
             const result = await connection.query(
@@ -170,7 +170,7 @@ export class BudgetRepository {
     }
 
     requestBudgetUpdate(username, message, requestedBudget) {
-        return this.#db.withConnection(async connection => {
+        return this.#withUserLock(username, async connection => {
             const result = await connection.query(
                 `UPDATE budget_update_request
                     SET requested_monthly_instance = $1, requested_monthly_storage = $2, requested_storage_quota = $3, message = $4, update_time = $5
@@ -256,6 +256,18 @@ export class BudgetRepository {
                 })
             }
             return report
+        })
+    }
+
+    // Saves and requests for one user's budget run one at a time, each in its own transaction: under READ COMMITTED,
+    // the budget and pending request that one read could otherwise change before it commits. An advisory lock, since
+    // a user on the default budget has no row to lock.
+    #withUserLock(username, write) {
+        return this.#db.withTransaction(async connection => {
+            await connection.query(
+                'SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [`user_budget_${storedUsername(username)}`]
+            )
+            return await write(connection)
         })
     }
 
