@@ -15,7 +15,7 @@
         "sepal": "../../lib/js/shared"
     },
     "devDependencies": {
-        "@koa/router": "^15.7.2",
+        "@koa/router": "^16.0.0",
         "koa": "^3.3.1",
         "koa-bodyparser": "^4.4.1"
     },
