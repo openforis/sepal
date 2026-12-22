@@ -4700,13 +4700,9 @@
                 },
                 "label": "Strong scatterers"
               },
-              "strongScattererValue1": {
-                "label": "VV threshold",
-                "tooltip": "The threshold to consider VV a strong scatterer when performing Lee-Sigma spatial speckle filtering"
-              },
-              "strongScattererValue2": {
-                "label": "VH threshold",
-                "tooltip": "The threshold to consider VH a strong scatterer when performing Lee-Sigma spatial speckle filtering"
+              "strongScattererThreshold": {
+                "label": "{band} threshold",
+                "tooltip": "The threshold to consider {band} a strong scatterer when performing Lee-Sigma spatial speckle filtering"
               },
               "snicSize": {
                 "label": "Seed spacing",
