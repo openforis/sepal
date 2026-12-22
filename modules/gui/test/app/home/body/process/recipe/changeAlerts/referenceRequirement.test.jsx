@@ -1919,7 +1919,7 @@ describe('reference-owned PRC values and consumer drafts', () => {
         await act(async () => summary.click())
         expect(field(label)).not.toBe(null)
         expect(field(label).classList.contains(widgetStyles.disabled)).toBe(true)
-        const thresholdLabel = 'process.radarMosaic.panel.options.form.spatialSpeckleFilterOptions.strongScattererValue1.label'
+        const thresholdLabel = 'process.radarMosaic.panel.options.form.spatialSpeckleFilterOptions.strongScattererThreshold.label {"band":"VV"}'
         const threshold = field(thresholdLabel)
         expect(threshold.querySelector('input').disabled).toBe(false)
         expect(explanationOf(thresholdLabel)).toContain('process.changeAlerts.processing.NOT_RECORDED')
@@ -2820,7 +2820,7 @@ const option = label => [...document.querySelectorAll('[data-hook="option"]')].f
 const buttonNamed = (within, name) => [...within.querySelectorAll('button')].find(button => button.textContent === name)
 
 // The field a label names.
-const field = label => container.querySelector(`[data-label="${label}"]`)
+const field = label => [...container.querySelectorAll('[data-label]')].find(element => element.dataset.label === label) ?? null
 
 // What a field's label says of it: its errors, warnings or tooltip, as the tooltip of the icon marking them.
 const saidOf = (label, kind) => {
