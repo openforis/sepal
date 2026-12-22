@@ -6953,6 +6953,8 @@
         "updatedOn": "Updated {time}"
       },
       "budgetRequest": {
+        "less": "less",
+        "more": "more",
         "requested": "Requested"
       },
       "editDetails": {
