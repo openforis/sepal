@@ -43,9 +43,11 @@
 
 /* horizontal */
 
+/* Sized by its content rather than by both edges, so content that grows widens it, and the next measurement
+   centres it again. */
 .box.horizontal-center {
     left: calc(var(--left) * 1px);
-    right: calc(var(--right) * 1px);
+    width: max-content;
     max-width: calc(var(--max-width) * 1px - 2 * var(--edge-clearance));
 }
 

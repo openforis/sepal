@@ -65,6 +65,45 @@
     padding-left: 1.5rem;
 }
 
+/* The breakdown is as wide whichever rows it shows, so listing a type's top users does not widen it. The label
+   column takes a username's fixed width (truncatedUsername) plus a user row's padding; the cost and network
+   columns their widest values, such as "$ 8.88M" and "88.8 MB/s", plus padding: a user's average rate can
+   exceed its type's, and a user's smaller cost can take more digits. Widths include the padding. */
+.breakdown .table th:first-child,
+.breakdown .table td:first-child {
+    box-sizing: border-box;
+    width: calc(15ch + 2rem);
+}
+
+.breakdown .table th:nth-child(3),
+.breakdown .table td:nth-child(3) {
+    box-sizing: border-box;
+    width: 5.5em;
+}
+
+.breakdown .table th:last-child,
+.breakdown .table td:last-child {
+    box-sizing: border-box;
+    width: 6.5em;
+}
+
+/* Scrolls what does not fit between its month and the screen's edges, with scrollbars that take no room, so
+   one appearing does not narrow it. Stretched to the floating box, whose height is capped: centred in it, as the
+   box centres its content, a taller breakdown would stick out above it. */
+.breakdown {
+    align-self: stretch;
+    display: flex;
+    min-width: 0;
+    border: 1px solid var(--tooltip-border-color);
+    border-radius: 6px;
+    color: var(--tooltip-text-color);
+    background-color: var(--tooltip-background-color);
+    box-shadow: 0 0 1rem var(--shadow-medium-color);
+}
+
+.breakdownContent {
+    padding: .5rem .75rem;
+}
 
 .meterExample {
     display: flex;

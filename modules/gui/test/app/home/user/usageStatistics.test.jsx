@@ -39,10 +39,10 @@ useLayoutBoxes()
 
 const TOOLTIP_DELAY_MS = 750
 const TOOLTIP_CLOSE_MS = 1000
-// How long the pointer may be outside an open breakdown, crossing the gap between a row and its tooltip, say.
+// How long the pointer may be outside an open breakdown, crossing the gap between a row and the breakdown, say.
 const POINTER_GRACE_MS = 250
 
-let root, container, restoreStore
+let root, container, restoreStore, clipboardDescriptor
 
 beforeEach(() => {
     gateway.usage$.mockReset().mockReturnValue(of(usage))
@@ -55,6 +55,10 @@ afterEach(() => {
     container.remove()
     restoreStore()
     vi.useRealTimers()
+    if (clipboardDescriptor) {
+        Object.defineProperty(navigator, 'clipboard', clipboardDescriptor)
+        clipboardDescriptor = null
+    }
 })
 
 describe('the usage statistics', () => {
@@ -100,7 +104,7 @@ describe('the usage statistics', () => {
 
         clicked(monthRow('Aug 2026'))
 
-        expect(rows(openTooltip())).toEqual([
+        expect(rows(openBreakdown())).toEqual([
             ['t1', '10', '$ 0.20', 'avg 12%, max 96%', 'avg 35%, max 50%', NOT_AVAILABLE, '1.00 kB/s'],
             ['m3.medium', '2', '—', 'avg 50%, max 80%', 'avg 60%, max 70%', NOT_AVAILABLE, '—']
         ])
@@ -109,7 +113,7 @@ describe('the usage statistics', () => {
     it('shows nothing more when a month is only hovered', () => {
         render()
 
-        expect(hovered(monthRow('Aug 2026'), tooltip => tooltip)).toBeNull()
+        expect(hovered(monthRow('Aug 2026'), () => openBreakdown())).toBeNull()
     })
 
     it('places the average and maximum of a metric along its line, in the colour of the metric', () => {
@@ -178,7 +182,7 @@ describe('the global usage statistics', () => {
         clicked(monthRow('Aug 2026'))
         left(monthRow('Aug 2026'))
 
-        expect(rows(openTooltip()).map(([type]) => type)).toEqual(['t1', 'm3.medium'])
+        expect(rows(openBreakdown()).map(([type]) => type)).toEqual(['t1', 'm3.medium'])
     })
 
     it('list an instance type\'s top users under it when it is clicked in the open breakdown', () => {
@@ -187,7 +191,7 @@ describe('the global usage statistics', () => {
 
         clicked(typeRow('t1'))
 
-        expect(rows(openTooltip())).toEqual([
+        expect(rows(openBreakdown())).toEqual([
             ['t1', '10', '$ 0.20', 'avg 12%, max 96%', 'avg 35%, max 50%', NOT_AVAILABLE, '1.00 kB/s'],
             ['alice', '7', '$ 0.14', 'avg 30%, max 96%', 'avg 40%, max 50%', NOT_AVAILABLE, '1.00 kB/s'],
             ['bob', '3', '$ 0.06', 'avg 2%, max 5%', 'avg 20%, max 25%', NOT_AVAILABLE, '—'],
@@ -214,6 +218,17 @@ describe('the global usage statistics', () => {
         expect(breakdownLabels()).toEqual(['t1', 'm3.medium'])
     })
 
+    it('copy a top user\'s username when it is clicked', () => {
+        const writeText = stubClipboard()
+        render({global: true})
+        clicked(monthRow('Aug 2026'))
+        clicked(typeRow('t1'))
+
+        clicked(usernameLabel('alice'))
+
+        expect(writeText).toHaveBeenCalledWith('alice')
+    })
+
     it('show a breakdown again with no type expanded', () => {
         render({global: true})
         clicked(monthRow('Aug 2026'))
@@ -232,7 +247,7 @@ describe('the global usage statistics', () => {
         clicked(monthRow('Aug 2026'))
         left(monthRow('Aug 2026'))
 
-        expect(openTooltip()).toBeNull()
+        expect(openBreakdown()).toBeNull()
     })
 
     it('close the open breakdown on a click elsewhere', () => {
@@ -242,7 +257,7 @@ describe('the global usage statistics', () => {
         clicked(headerCell('user.userDetails.form.usage.month'))
         left(monthRow('Aug 2026'))
 
-        expect(openTooltip()).toBeNull()
+        expect(openBreakdown()).toBeNull()
     })
 
     it('close the open breakdown once the pointer leaves it', () => {
@@ -251,7 +266,7 @@ describe('the global usage statistics', () => {
 
         pointerAwayFor(monthRow('Aug 2026'), headerCell('user.userDetails.form.usage.month'), POINTER_GRACE_MS)
 
-        expect(openTooltip()).toBeNull()
+        expect(openBreakdown()).toBeNull()
     })
 
     it('keep the breakdown open when the pointer is back within a moment', () => {
@@ -259,9 +274,9 @@ describe('the global usage statistics', () => {
         clicked(monthRow('Aug 2026'))
 
         pointerAwayFor(monthRow('Aug 2026'), headerCell('user.userDetails.form.usage.month'), POINTER_GRACE_MS / 2)
-        pointerAwayFor(headerCell('user.userDetails.form.usage.month'), openTooltip(), POINTER_GRACE_MS)
+        pointerAwayFor(headerCell('user.userDetails.form.usage.month'), openBreakdown(), POINTER_GRACE_MS)
 
-        expect(openTooltip()).not.toBeNull()
+        expect(openBreakdown()).not.toBeNull()
     })
 
     it('keep the breakdown open when its own edge is clicked', async () => {
@@ -269,10 +284,10 @@ describe('the global usage statistics', () => {
         clicked(monthRow('Aug 2026'))
         await aligned()
 
-        clicked(openTooltip())
+        clicked(openBreakdown())
         left(monthRow('Aug 2026'))
 
-        expect(openTooltip()).not.toBeNull()
+        expect(openBreakdown()).not.toBeNull()
     })
 
     it('close the open breakdown on Escape', () => {
@@ -282,7 +297,7 @@ describe('the global usage statistics', () => {
         act(() => document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'})))
         left(monthRow('Aug 2026'))
 
-        expect(openTooltip()).toBeNull()
+        expect(openBreakdown()).toBeNull()
     })
 })
 
@@ -358,12 +373,23 @@ const monthRow = month => [...container.querySelectorAll('tbody > tr')].find(row
 
 const headerCell = label => [...container.querySelectorAll('th')].find(({textContent}) => textContent === label)
 
-const typeRow = tag => [...openTooltip().querySelectorAll('tbody > tr')].find(row => row.firstChild.textContent === tag)
+const typeRow = tag => [...openBreakdown().querySelectorAll('tbody > tr')].find(row => row.firstChild.textContent === tag)
 
-// The open tooltip; null when there is none.
-const openTooltip = () => document.querySelector('.rc-tooltip:not(.rc-tooltip-hidden) .rc-tooltip-inner')
+// The open breakdown, the table by instance type; null when there is none.
+const openBreakdown = () => [...document.querySelectorAll('table')]
+    .find(table => table.querySelector('th')?.textContent === 'user.userDetails.form.usage.instanceType')
+    ?.parentElement ?? null
 
-const breakdownLabels = () => rows(openTooltip()).map(([label]) => label)
+const usernameLabel = username => [...openBreakdown().querySelectorAll('span')].find(span => span.textContent === username)
+
+const stubClipboard = () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard') ?? {value: undefined, configurable: true}
+    Object.defineProperty(navigator, 'clipboard', {value: {writeText}, configurable: true})
+    return writeText
+}
+
+const breakdownLabels = () => rows(openBreakdown()).map(([label]) => label)
 
 const clicked = element => {
     vi.useFakeTimers()
