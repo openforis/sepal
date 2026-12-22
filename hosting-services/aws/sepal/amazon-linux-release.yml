@@ -1,7 +1,7 @@
 # Runs before a deployment changes anything. A host on an Amazon Linux release behind AMAZON_LINUX_RELEASEVER, from
 # aws-common/env, fails the deployment, unless AMAZON_LINUX_RELEASE_ACTION is ignore (deploy it as it is) or update
-# (upgrade it first): bin/deploy --ignore-version and --update-version. A host that isn't behind only reports a newer
-# release.
+# (upgrade it first, and reboot it when the upgrade needs it): bin/deploy --ignore-version and --update-version. A host
+# that isn't behind only reports a newer release.
 - name: Check the Amazon Linux release
   hosts: all
   user: ec2-user
@@ -113,9 +113,10 @@
       failed_when: needs_reboot.rc not in [0, 1]
       when: upgrade is changed
 
-    - name: Report a needed reboot
-      debug:
-        msg: "{{ host_name }} needs a reboot to run the upgraded kernel and system libraries"
+    # Before the prepare: the upgrade already restarted Docker and every container, and the deployment recreates them
+    - name: Reboot to run the upgraded kernel and system libraries
+      reboot:
+        msg: Rebooting after the upgrade to Amazon Linux {{ target_release }}
       when: upgrade is changed and needs_reboot.rc == 1
 
     - name: Report a release newer than {{ target_release }}
