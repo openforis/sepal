@@ -1,8 +1,52 @@
 .message {
-    padding-left: .75rem;
-    border-left: 2px solid var(--info-color);
+    display: flex;
     font-size: .9rem;
+    line-height: 1.5;
     color: var(--info-color);
+}
+
+.caret {
+    flex-shrink: 0;
+    width: 1rem;
+    height: 1.5em;
+    margin-right: .25rem;
+    padding: 0;
+    border: none;
+    background: none;
+    font: inherit;
+    color: var(--info-color);
+    cursor: pointer;
+}
+
+.caret:disabled {
+    cursor: default;
+}
+
+.expanded svg {
+    transform: rotateZ(90deg);
+    transition: 100ms ease-in-out;
+}
+
+.collapsed svg {
+    transform: none;
+    transition: 100ms ease-in-out;
+}
+
+.text {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+}
+
+.collapsedText {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+}
+
+/* The browser's own highlight is blue too, so that selected text would hardly stand out. */
+.text::selection {
+    background-color: var(--info-color);
+    color: white;
 }

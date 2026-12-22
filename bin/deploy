@@ -29,7 +29,7 @@ function usage() {
     echo "  -l, --local       deploy using the local working tree instead of the sources the build was made from."
     echo "  -w, --wait        wait for a build that doesn't exist yet, checking every minute."
     echo "  -i, --ignore-version  deploy hosts on an Amazon Linux release behind the one in aws-common/env as they are."
-    echo "  -u, --update-version  upgrade hosts on an Amazon Linux release behind the one in aws-common/env to it."
+    echo "  -u, --update-version  upgrade hosts on an Amazon Linux release behind the one in aws-common/env to it, rebooting those that need it."
     echo "  -S, --sequential  run one playbook at a time, instead of one per host at once, stopping at the first failure."
     echo "  -h, --help        print this usage."
     echo ""

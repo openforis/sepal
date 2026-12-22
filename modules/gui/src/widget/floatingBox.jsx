@@ -67,7 +67,7 @@ class _FloatingBox extends React.Component {
     }
 
     render() {
-        const {className, onBlur, interactionEnabled} = this.props
+        const {className, autoBlurTimeout, onBlur, interactionEnabled} = this.props
         const {left, right, maxWidth, hPlacement, flipped} = this.getCorrectedHorizontalPosition()
         const {top, bottom, maxHeight, vPlacement} = this.getCorrectedVerticalPosition()
 
@@ -91,6 +91,7 @@ class _FloatingBox extends React.Component {
                         disabled={!interactionEnabled}
                         inert={!interactionEnabled}
                         onClick={this.onClick}
+                        autoBlurTimeout={autoBlurTimeout}
                         onBlur={onBlur}
                         exclude={this.getExcludedElements()}
                         ref={this.ref}
@@ -442,6 +443,7 @@ export const FloatingBox = compose(
 )
 
 FloatingBox.propTypes = {
+    autoBlurTimeout: PropTypes.number,
     children: PropTypes.any.isRequired,
     className: PropTypes.string,
     element: PropTypes.object,

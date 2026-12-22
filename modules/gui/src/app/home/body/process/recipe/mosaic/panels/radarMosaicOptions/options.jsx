@@ -230,9 +230,13 @@ class _Options extends React.Component {
     }
 
     renderSpatialSpeckleFilterOptions() {
-        const {showStrongScatterers, inputs: {spatialSpeckleFilter, kernelSize, sigma, strongScatterers, strongScattererValue1, strongScattererValue2, snicSize, snicCompactness}} = this.props
+        const {
+            sensor, showStrongScatterers,
+            inputs: {spatialSpeckleFilter, kernelSize, sigma, strongScatterers, strongScattererValue1, strongScattererValue2, snicSize, snicCompactness}
+        } = this.props
         return (
             <SpatialSpeckleFilterOptions
+                sensor={sensor}
                 spatialSpeckleFilter={spatialSpeckleFilter.value}
                 showStrongScatterers={showStrongScatterers}
                 inputs={{kernelSize, sigma, strongScatterers, strongScattererValue1, strongScattererValue2, snicSize, snicCompactness}}

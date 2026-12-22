@@ -1,0 +1,24 @@
+.username {
+    display: block;
+    width: 15ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+/* Over what follows it, on a background of its own, without taking more room. */
+.username:hover {
+    overflow: visible;
+}
+
+.username:hover .text {
+    position: relative;
+    z-index: 1;
+    padding-right: .5rem;
+    background-color: var(--tooltip-background-color);
+}
+
+.copied {
+    color: var(--success-color);
+}
