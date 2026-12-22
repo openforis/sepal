@@ -1,6 +1,7 @@
 import PropTypes from 'prop-types'
 import React from 'react'
 
+import {radarPolarisations, SENTINEL_1} from '#sepal/recipe/radar/sensors'
 import {compose} from '~/compose'
 import {msg} from '~/translate'
 import {withActivators} from '~/widget/activation/activator'
@@ -12,8 +13,10 @@ import styles from './options.module.css'
 import {SubformDetails} from './subformDetails'
 
 const KERNEL_SIZES = [3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25]
+const STRONG_SCATTERER_FIELDS = ['strongScattererValue1', 'strongScattererValue2']
 
 const _SpatialSpeckleFilterOptions = ({
+    sensor,
     spatialSpeckleFilter,
     showStrongScatterers = true,
     inputs,
@@ -21,17 +24,30 @@ const _SpatialSpeckleFilterOptions = ({
 }) => {
     const names = filterFields({spatialSpeckleFilter, inputs, showStrongScatterers})
     const editable = names.some(name => !inputs[name].referenceOwned)
-    const fields = names.map(name => ({
-        label: msg(['process.radarMosaic.panel.options.form.spatialSpeckleFilterOptions', name, 'label']),
-        tooltip: inputs[name].presentation?.(msg(['process.radarMosaic.panel.options.form.spatialSpeckleFilterOptions', name, 'label'])).tooltip,
-        value: inputs[name].value
+    const bands = radarPolarisations(sensor ?? SENTINEL_1)
+    const thresholds = Object.fromEntries(STRONG_SCATTERER_FIELDS.map((name, index) => {
+        const band = bands[index]
+        return [name, {
+            label: msg('process.radarMosaic.panel.options.form.spatialSpeckleFilterOptions.strongScattererThreshold.label', {band}),
+            tooltip: msg('process.radarMosaic.panel.options.form.spatialSpeckleFilterOptions.strongScattererThreshold.tooltip', {band})
+        }]
     }))
+    const fields = names.map(name => {
+        const label = thresholds[name]?.label ?? msg(['process.radarMosaic.panel.options.form.spatialSpeckleFilterOptions', name, 'label'])
+        return {label, tooltip: inputs[name].presentation?.(label).tooltip, value: inputs[name].value}
+    })
     return (
         <React.Fragment>
             <SubformDetails
                 fields={fields}
                 onClick={editable ? () => spatialSpeckleFilterOptions.activate() : undefined}/>
-            {editable ? <SpatialSpeckleFilterOptionsPanel spatialSpeckleFilter={spatialSpeckleFilter} showStrongScatterers={showStrongScatterers} inputsToUpdate={inputs}/> : null}
+            {editable ? (
+                <SpatialSpeckleFilterOptionsPanel
+                    spatialSpeckleFilter={spatialSpeckleFilter}
+                    showStrongScatterers={showStrongScatterers}
+                    thresholds={thresholds}
+                    inputsToUpdate={inputs}/>
+            ) : null}
         </React.Fragment>
     )
 }
@@ -46,7 +62,7 @@ const filterFields = ({spatialSpeckleFilter, inputs, showStrongScatterers = true
     (spatialSpeckleFilter === 'LEE_SIGMA' ? ['sigma'] : []),
     (spatialSpeckleFilter === 'SNIC' ? ['snicSize', 'snicCompactness'] : []),
     (spatialSpeckleFilter !== 'NONE' && showStrongScatterers ? ['strongScatterers'] : []),
-    (spatialSpeckleFilter !== 'NONE' && (!showStrongScatterers || inputs.strongScatterers?.value === 'RETAIN') ? ['strongScattererValue1', 'strongScattererValue2'] : []),
+    (spatialSpeckleFilter !== 'NONE' && (!showStrongScatterers || inputs.strongScatterers?.value === 'RETAIN') ? STRONG_SCATTERER_FIELDS : []),
 ].flat()
 
 SpatialSpeckleFilterOptions.propTypes = {
@@ -59,6 +75,7 @@ SpatialSpeckleFilterOptions.propTypes = {
         strongScattererValue1: PropTypes.object.isRequired,
         strongScattererValue2: PropTypes.object.isRequired,
     }).isRequired,
+    sensor: PropTypes.string,
     spatialSpeckleFilter: PropTypes.any.isRequired,
     showStrongScatterers: PropTypes.bool,
 }
@@ -158,21 +175,17 @@ class _SpatialSpeckleFilterOptionsPanel extends React.Component {
     }
 
     renderStrongScattererValues() {
-        const {inputs: {strongScattererValue1, strongScattererValue2}} = this.props
+        const {inputs, thresholds} = this.props
         return (
             <Layout type='horizontal-nowrap'>
-                <Form.Input
-                    label={msg('process.radarMosaic.panel.options.form.spatialSpeckleFilterOptions.strongScattererValue1.label')}
-                    tooltip={msg('process.radarMosaic.panel.options.form.spatialSpeckleFilterOptions.strongScattererValue1.tooltip')}
-                    input={strongScattererValue1}
-                    {...strongScattererValue1.presentation?.(msg('process.radarMosaic.panel.options.form.spatialSpeckleFilterOptions.strongScattererValue1.label'), msg('process.radarMosaic.panel.options.form.spatialSpeckleFilterOptions.strongScattererValue1.tooltip'))}
-                />
-                <Form.Input
-                    label={msg('process.radarMosaic.panel.options.form.spatialSpeckleFilterOptions.strongScattererValue2.label')}
-                    tooltip={msg('process.radarMosaic.panel.options.form.spatialSpeckleFilterOptions.strongScattererValue2.tooltip')}
-                    input={strongScattererValue2}
-                    {...strongScattererValue2.presentation?.(msg('process.radarMosaic.panel.options.form.spatialSpeckleFilterOptions.strongScattererValue2.label'), msg('process.radarMosaic.panel.options.form.spatialSpeckleFilterOptions.strongScattererValue2.tooltip'))}
-                />
+                {Object.entries(thresholds).map(([name, {label, tooltip}]) => (
+                    <Form.Input
+                        key={name}
+                        label={label}
+                        tooltip={tooltip}
+                        input={inputs[name]}
+                        {...inputs[name].presentation?.(label, tooltip)}/>
+                ))}
             </Layout>
         )
     }
